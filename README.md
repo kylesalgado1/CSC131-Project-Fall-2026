@@ -25,6 +25,14 @@ If your network blocks the connection (campus Wi-Fi often does), use `npx expo s
 
 Expo Go can't run everything. Remote push notifications and background location need a development build (see below).
 
+### Local UI prototype
+
+Run `npm run web`, then open **http://localhost:8082**. This standalone browser prototype lives in `web/Prototype.tsx` and `web/prototype.css`, entered through `index.web.js`. Phone launches keep using `index.js` and the React Native app.
+
+The prototype includes a schematic route map, departure selection and countdown, reminder presets, a list of departure alternatives with an optional chart, calendar-based scheduled trips (Once, Weekdays or Custom), saved places, alert preferences, and Device/Light/Dark appearance. Home defaults to the next upcoming scheduled trip, with quick planning as its fallback; change that in Settings.
+
+All routes, traffic estimates, and reminders are simulated. No API, account, device location, or notification permissions are required. Trips and preferences stay in this browser’s local storage under `waitItOut.localPrototype.v2`; no data is sent to the backend. **First visit** replays the quick-start screen. **Simulate traffic** moves a confirmed future departure and its reminder earlier; **Undo** restores the previous time and leaves future simulated updates enabled. The toolbar also switches preview sizes.
+
 ### Try the verdict screen
 
 The app's main screen asks the backend whether to leave now or wait, and shows the answer with both choices, the arrival times, how sure the app is, and any heads-up such as rain.

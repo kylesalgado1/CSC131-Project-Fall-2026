@@ -1,0 +1,1913 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import './prototype.css';
+
+type Tab = 'home' | 'trips' | 'settings';
+type Page = 'main' | 'predictions' | 'edit' | 'places' | 'alerts';
+type Repeat = 'Once' | 'Weekdays' | 'Custom';
+type Trip = {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+  date: string;
+  arrival: string;
+  repeat: Repeat;
+  days: number[];
+};
+type Place = { id: string; name: string; address: string };
+type Departure = {
+  at: number;
+  drive: number;
+  confirmed: boolean;
+  reminder: number;
+};
+type Update = { before: Departure; after: Departure };
+type Preferences = {
+  theme: 'system' | 'light' | 'dark';
+  home: 'next' | 'quick';
+  departure: boolean;
+  traffic: boolean;
+  delay: boolean;
+};
+type Saved = {
+  trips: Trip[];
+  places: Place[];
+  preferences: Preferences;
+  welcomed: boolean;
+  quick: Trip;
+  departure: Departure | null;
+  departureTrip?: string;
+  notice: Update | null;
+};
+const KEY = 'waitItOut.localPrototype.v2';
+const localDate = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+    2,
+    '0',
+  )}-${String(date.getDate()).padStart(2, '0')}`;
+const parseDate = (date: string) => new Date(`${date}T12:00:00`);
+const addDays = (date: string, days: number) => {
+  const value = parseDate(date);
+  value.setDate(value.getDate() + days);
+  return localDate(value);
+};
+const time = (value: number) =>
+  new Date(value).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+const today = () => localDate();
+const defaultTrip = (): Trip => ({
+  id: 'quick',
+  name: 'Quick drive',
+  from: 'Current location',
+  to: '',
+  date: today(),
+  arrival: '',
+  repeat: 'Once',
+  days: [1, 2, 3, 4, 5],
+});
+const initial = (): Saved => ({
+  trips: [],
+  places: [
+    { id: 'home', name: 'Home', address: 'Suisun City' },
+    { id: 'work', name: 'Work', address: 'Sacramento' },
+  ],
+  preferences: {
+    theme: 'system',
+    home: 'next',
+    departure: true,
+    traffic: true,
+    delay: true,
+  },
+  welcomed: false,
+  quick: defaultTrip(),
+  departure: null,
+  notice: null,
+});
+function read(): Saved {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    if (
+      saved &&
+      Array.isArray(saved.trips) &&
+      Array.isArray(saved.places) &&
+      saved.preferences &&
+      saved.quick
+    ) {
+      return { ...initial(), ...saved };
+    }
+  } catch {
+    /* A fresh prototype also works with storage disabled. */
+  }
+  return initial();
+}
+const matches = (trip: Trip, date: string) =>
+  date >= trip.date &&
+  (trip.repeat === 'Once'
+    ? trip.date === date
+    : trip.repeat === 'Weekdays'
+    ? [1, 2, 3, 4, 5].includes(parseDate(date).getDay())
+    : trip.days.includes(parseDate(date).getDay()));
+function arrivalAt(trip: Trip, date = trip.date) {
+  return trip.arrival
+    ? new Date(`${date}T${trip.arrival}:00`).getTime()
+    : Date.now() + 95 * 60000;
+}
+function nextScheduled(trips: Trip[], now: number): Trip | undefined {
+  const dates = Array.from({ length: 15 }, (_, index) =>
+    addDays(today(), index),
+  );
+  for (const date of dates) {
+    const candidates = trips
+      .filter(trip => matches(trip, date) && arrivalAt(trip, date) > now)
+      .sort((a, b) => a.arrival.localeCompare(b.arrival));
+    if (candidates.length) {
+      return { ...candidates[0], date };
+    }
+  }
+  return undefined;
+}
+const recommend = (trip: Trip): Departure => ({
+  at: Math.max(Date.now() + 5 * 60000, arrivalAt(trip) - 45 * 60000),
+  drive: 35,
+  confirmed: false,
+  reminder: 5,
+});
+
+function Icon({ name, size = 22 }: { name: string; size?: number }) {
+  const paths: Record<string, ReactNode> = {
+    home: (
+      <>
+        <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z" />
+      </>
+    ),
+    calendar: (
+      <>
+        <rect x="3" y="5" width="18" height="16" rx="3" />
+        <path d="M7 3v4m10-4v4M3 11h18M7 15h2m4 0h2m-8 3h2" />
+      </>
+    ),
+    settings: (
+      <>
+        <path d="m10 3-1 3-3 1-3 3 2 2-1 3 2 3 3-1 2 4h3l1-3 3-1 3-3-2-2 1-3-2-3-3 1-2-4Z" />
+        <circle cx="12" cy="12" r="3" />
+      </>
+    ),
+    arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+    back: <path d="m14 5-7 7 7 7" />,
+    chevron: <path d="m9 5 7 7-7 7" />,
+    clock: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </>
+    ),
+    car: (
+      <>
+        <path d="m4 10 2-6h12l2 6M3 10h18v8H3zM5 18v3m14-3v3M7 14h1m8 0h1" />
+      </>
+    ),
+    bell: (
+      <>
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+      </>
+    ),
+    pin: (
+      <>
+        <path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z" />
+        <circle cx="12" cy="10" r="2" />
+      </>
+    ),
+    plus: <path d="M12 5v14M5 12h14" />,
+    check: <path d="m5 12 4 4L19 6" />,
+    close: <path d="m6 6 12 12M6 18 18 6" />,
+    layers: (
+      <>
+        <path d="m12 3 10 5-10 5L2 8ZM2 12l10 5 10-5M2 16l10 5 10-5" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name] ?? paths.pin}
+    </svg>
+  );
+}
+function RouteMap({ trip, onEdit }: { trip: Trip; onEdit: () => void }) {
+  return (
+    <div className="route-map">
+      <svg
+        viewBox="0 0 400 245"
+        preserveAspectRatio="xMidYMid slice"
+        role="img"
+        aria-label={`Sample route preview from ${trip.from} to ${
+          trip.to || 'your destination'
+        }. Schematic map, not a navigable route.`}
+      >
+        <defs>
+          <pattern
+            id="blocks"
+            width="54"
+            height="40"
+            patternTransform="rotate(-18)"
+            patternUnits="userSpaceOnUse"
+          >
+            <rect width="54" height="40" fill="var(--map)" />
+            <path
+              d="M0 0h54v40H0Z"
+              fill="none"
+              stroke="var(--map-road)"
+              strokeWidth="6"
+            />
+          </pattern>
+        </defs>
+        <rect width="400" height="245" fill="url(#blocks)" />
+        <path
+          d="M290-20c-90 70 18 98-70 161s-85 84-79 120"
+          stroke="var(--map-water)"
+          fill="none"
+          strokeWidth="26"
+        />
+        <path
+          d="m-20 181 170-42 104-5 166-65M85-30l21 135 49 164"
+          stroke="var(--map-road)"
+          fill="none"
+          strokeWidth="15"
+        />
+        <path
+          d="m-20 181 170-42 104-5 166-65M85-30l21 135 49 164"
+          stroke="#d7c6a1"
+          fill="none"
+          strokeWidth="2"
+        />
+        <path
+          d="M34 210h60v35H34ZM312 143h73v58h-73ZM10 75h55v35H10Z"
+          fill="var(--map-park)"
+          rx="10"
+        />
+        <text x="270" y="214" className="map-label">
+          SACRAMENTO
+        </text>
+        <text x="25" y="163" className="map-small">
+          West Sacramento
+        </text>
+        <text x="264" y="116" className="map-small">
+          Midtown
+        </text>
+        <path
+          d="M105 190 144 181Q158 178 162 164L175 151Q181 139 197 140L268 141Q285 140 286 150L289 155"
+          fill="none"
+          stroke="white"
+          strokeWidth="10"
+        />
+        <path
+          d="M105 190 144 181Q158 178 162 164L175 151Q181 139 197 140L268 141Q285 140 286 150L289 155"
+          fill="none"
+          stroke="#2376e5"
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
+        <circle
+          cx="105"
+          cy="203"
+          r="8"
+          fill="#2376e5"
+          stroke="white"
+          strokeWidth="3"
+        />
+        <circle
+          cx="289"
+          cy="109"
+          r="8"
+          fill="#123d64"
+          stroke="white"
+          strokeWidth="3"
+        />
+      </svg>
+      <div className="route-fields">
+        <button onClick={onEdit} aria-label="Edit starting location">
+          <span className="route-dot" />
+          <span>
+            <small>From</small>
+            <strong>{trip.from}</strong>
+          </span>
+          <span className="edit-label">Edit</span>
+        </button>
+        <button onClick={onEdit} aria-label="Edit destination">
+          <Icon name="pin" size={14} />
+          <span>
+            <small>To</small>
+            <strong>{trip.to || 'Where are you headed?'}</strong>
+          </span>
+          <span className="edit-label">Edit</span>
+        </button>
+      </div>
+      <span className="map-demo">Schematic · sample route</span>
+      <button className="map-edit" onClick={onEdit} aria-label="Edit trip">
+        <Icon name="layers" size={16} />
+      </button>
+    </div>
+  );
+}
+function Section({ children, label }: { children: ReactNode; label?: string }) {
+  return (
+    <section className="settings-section">
+      {label && <h3 className="section-label">{label}</h3>}
+      <div className="group">{children}</div>
+    </section>
+  );
+}
+function Row({
+  title,
+  detail,
+  icon,
+  onClick,
+}: {
+  title: string;
+  detail?: string;
+  icon?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button className="setting-row" onClick={onClick}>
+      {icon && (
+        <span className="row-icon">
+          <Icon name={icon} size={19} />
+        </span>
+      )}
+      <span className="row-copy">
+        {title}
+        {detail && <small>{detail}</small>}
+      </span>
+      <Icon name="chevron" size={15} />
+    </button>
+  );
+}
+function Toggle({
+  title,
+  description,
+  value,
+  onChange,
+}: {
+  title: string;
+  description: string;
+  value: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <button
+      className="toggle-row"
+      role="switch"
+      aria-checked={value}
+      onClick={onChange}
+    >
+      <span>
+        <strong>{title}</strong>
+        <small>{description}</small>
+      </span>
+      <span className={`switch ${value ? 'on' : ''}`}>
+        <span />
+      </span>
+    </button>
+  );
+}
+
+export default function Prototype() {
+  const [saved, setSaved] = useState<Saved>(read);
+  const [tab, setTab] = useState<Tab>('home');
+  const [page, setPage] = useState<Page>('main');
+  const [welcome, setWelcome] = useState(!saved.welcomed);
+  const [welcomeArrival, setWelcomeArrival] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [selectedDate, setSelectedDate] = useState(today());
+  const [week, setWeek] = useState(today());
+  const [draft, setDraft] = useState<Trip>(defaultTrip);
+  const [editMode, setEditMode] = useState<'quick' | 'schedule'>('quick');
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [reminderDraft, setReminderDraft] = useState(5);
+  const [chart, setChart] = useState(false);
+  const [toast, setToast] = useState('');
+  const [viewport, setViewport] = useState<'standard' | 'compact' | 'large'>(
+    'standard',
+  );
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
+  const [placeDraft, setPlaceDraft] = useState<Place | null>(null);
+  const [activeScheduled, setActiveScheduled] = useState<string | null>(null);
+  const [showQuick, setShowQuick] = useState(false);
+  const modalOpen = reminderOpen || placeDraft !== null;
+  useEffect(() => {
+    if (!modalOpen) {
+      return;
+    }
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = document.querySelector<HTMLElement>(
+      '.phone-shell [role=dialog]',
+    );
+    const focusable = () => [
+      ...(dialog?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled)',
+      ) ?? []),
+    ];
+    focusable()[0]?.focus();
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setReminderOpen(false);
+        setPlaceDraft(null);
+      }
+      if (event.key === 'Tab') {
+        const elements = focusable();
+        const target = event.shiftKey
+          ? elements[elements.length - 1]
+          : elements[0];
+        if (
+          event.shiftKey
+            ? document.activeElement === elements[0]
+            : document.activeElement === elements[elements.length - 1]
+        ) {
+          event.preventDefault();
+          target?.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('keydown', handleKey);
+      previous?.focus();
+    };
+  }, [modalOpen]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(saved));
+    } catch {
+      /* State remains usable for this session. */
+    }
+  }, [saved]);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    if (!toast) {
+      return;
+    }
+    const timer = setTimeout(() => setToast(''), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  const dark =
+    saved.preferences.theme === 'dark' ||
+    (saved.preferences.theme === 'system' && systemDark);
+  const next = nextScheduled(saved.trips, now);
+  const selectedScheduled = saved.trips.find(
+    trip => trip.id === activeScheduled,
+  );
+  const trip =
+    !showQuick && selectedScheduled
+      ? { ...selectedScheduled, date: selectedDate }
+      : !showQuick && saved.preferences.home === 'next' && next
+      ? next
+      : saved.quick;
+  const tripKey = `${trip.id}:${trip.date}:${trip.from}:${trip.to}:${trip.arrival}`;
+  const estimate = useMemo(
+    () =>
+      recommend({
+        ...defaultTrip(),
+        id: trip.id,
+        date: trip.date,
+        from: trip.from,
+        to: trip.to,
+        arrival: trip.arrival,
+      }),
+    [trip.id, trip.date, trip.from, trip.to, trip.arrival],
+  );
+  const departure =
+    saved.departure && saved.departureTrip === tripKey
+      ? saved.departure
+      : estimate;
+  const validDeparture = departure.at > now;
+  const minutes = Math.max(0, Math.ceil((departure.at - now) / 60000));
+  const countdown =
+    minutes >= 60
+      ? `${Math.floor(minutes / 60)} hr${
+          minutes % 60 ? ` ${minutes % 60} min` : ''
+        }`
+      : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  const changePreferences = (value: Partial<Preferences>) =>
+    setSaved(current => ({
+      ...current,
+      preferences: { ...current.preferences, ...value },
+    }));
+  function navigate(nextTab: Tab) {
+    setTab(nextTab);
+    setPage('main');
+    setPlaceDraft(null);
+  }
+  function editTrip(mode: 'quick' | 'schedule', value?: Trip) {
+    setEditMode(mode);
+    setDraft(
+      value ?? {
+        ...defaultTrip(),
+        id: `trip-${Date.now()}`,
+        date: selectedDate,
+      },
+    );
+    setPage('edit');
+  }
+  function saveTrip(event: FormEvent) {
+    event.preventDefault();
+    if (editMode === 'schedule') {
+      setSaved(current => ({
+        ...current,
+        trips: [
+          ...current.trips.filter(item => item.id !== draft.id),
+          { ...draft, name: draft.name || draft.to },
+        ],
+        departure: null,
+        notice: null,
+      }));
+      setSelectedDate(draft.date);
+      setWeek(draft.date);
+      setTab('trips');
+      setActiveScheduled(null);
+      setShowQuick(false);
+      setToast('Trip saved on this browser.');
+    } else {
+      setSaved(current => ({
+        ...current,
+        quick: { ...draft, id: 'quick' },
+        departure: null,
+        notice: null,
+      }));
+      setShowQuick(true);
+      setActiveScheduled(null);
+      setTab('home');
+    }
+    setPage('main');
+  }
+  function finishWelcome(event: FormEvent) {
+    event.preventDefault();
+    setSaved(current => ({
+      ...current,
+      welcomed: true,
+      departure: null,
+      notice: null,
+    }));
+    setWelcome(false);
+    setShowQuick(true);
+    setToast('Your sample departure is ready.');
+  }
+  function selectDeparture(value: Departure) {
+    if (value.at <= Date.now()) {
+      setToast('That departure has passed. Choose a future time.');
+      return;
+    }
+    setSaved(current => ({
+      ...current,
+      departure: { ...value, confirmed: true },
+      departureTrip: tripKey,
+      notice: null,
+    }));
+    setPage('main');
+    setTab('home');
+    setToast('Departure confirmed. Reminder is simulated.');
+  }
+  function simulateTraffic() {
+    if (!trip.to || !departure.confirmed || !validDeparture) {
+      setToast('Confirm a future departure first to preview a traffic update.');
+      return;
+    }
+    const after = {
+      ...departure,
+      at: Math.max(now + 60000, departure.at - 10 * 60000),
+      drive: departure.drive + 10,
+    };
+    setSaved(current => ({
+      ...current,
+      departure: after,
+      departureTrip: tripKey,
+      notice: { before: departure, after },
+    }));
+  }
+  function undoUpdate() {
+    if (saved.notice) {
+      setSaved(current => ({
+        ...current,
+        departure: current.notice!.before,
+        notice: null,
+      }));
+      setToast('Previous departure restored. Automatic updates stay on.');
+    }
+  }
+  function openReminder() {
+    setReminderDraft(departure.reminder);
+    setReminderOpen(true);
+  }
+  const reminderLabel =
+    departure.reminder < 0
+      ? 'Off'
+      : departure.reminder === 0
+      ? 'At departure'
+      : `${departure.reminder} min before`;
+  function alternatives() {
+    return [-30, -15, 0, 15].map((offset, index) => {
+      const drive = [58, 44, estimate.drive, 38][index];
+      return { ...departure, at: estimate.at + offset * 60000, drive };
+    });
+  }
+  function pageHeader(title: string, back: () => void = () => setPage('main')) {
+    return (
+      <header className="page-header">
+        <button className="icon-button" aria-label="Back" onClick={back}>
+          <Icon name="back" />
+        </button>
+        <h1>{title}</h1>
+        <span className="header-spacer" />
+      </header>
+    );
+  }
+  function renderWelcome() {
+    return (
+      <div className="welcome-page">
+        <div className="welcome-logo">
+          <Icon name="car" size={27} />
+        </div>
+        <span className="eyebrow">WAIT IT OUT</span>
+        <h1>
+          A better time
+          <br />
+          to hit the road.
+        </h1>
+        <p>
+          Less time in traffic.
+          <br />
+          More time for everything else.
+        </p>
+        <div className="welcome-illustration">
+          <RouteMap
+            trip={saved.quick}
+            onEdit={() => document.getElementById('welcome-to')?.focus()}
+          />
+        </div>
+        <form onSubmit={finishWelcome}>
+          <label htmlFor="welcome-to">Where are you headed?</label>
+          <div className="input-icon">
+            <Icon name="pin" size={18} />
+            <input
+              id="welcome-to"
+              required
+              placeholder="Place or address"
+              value={saved.quick.to}
+              onChange={event =>
+                setSaved(current => ({
+                  ...current,
+                  quick: { ...current.quick, to: event.target.value },
+                }))
+              }
+              list="places"
+            />
+          </div>
+          <div className="quick-picks">
+            {['Home', 'Work', 'Sacramento State'].map(place => (
+              <button
+                key={place}
+                type="button"
+                onClick={() =>
+                  setSaved(current => ({
+                    ...current,
+                    quick: { ...current.quick, to: place },
+                  }))
+                }
+              >
+                {place}
+              </button>
+            ))}
+          </div>
+          {welcomeArrival ? (
+            <label className="arrival-input">
+              Arrive by{' '}
+              <input
+                type="time"
+                value={saved.quick.arrival}
+                onChange={event =>
+                  setSaved(current => ({
+                    ...current,
+                    quick: { ...current.quick, arrival: event.target.value },
+                  }))
+                }
+              />
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setWelcomeArrival(false);
+                  setSaved(current => ({
+                    ...current,
+                    quick: { ...current.quick, arrival: '' },
+                  }));
+                }}
+              >
+                Remove
+              </button>
+            </label>
+          ) : (
+            <button
+              className="text-button arrival-add"
+              type="button"
+              onClick={() => setWelcomeArrival(true)}
+            >
+              + Add an arrival time <span>Optional</span>
+            </button>
+          )}
+          <button className="primary" type="submit">
+            Find my best time <Icon name="arrow" size={18} />
+          </button>
+        </form>
+        <button
+          className="welcome-skip text-button"
+          onClick={() => {
+            setWelcome(false);
+            setSaved(current => ({ ...current, welcomed: true }));
+          }}
+        >
+          Explore first
+        </button>
+        <small className="welcome-note">
+          No account or questionnaire. Just your next drive.
+        </small>
+      </div>
+    );
+  }
+  function renderHome() {
+    return (
+      <>
+        <header className="home-header">
+          <div className="header-brand">
+            <span className="brand-icon">
+              <Icon name="car" size={24} />
+            </span>
+            <span>Wait It Out</span>
+            <span className="demo-tag">DEMO</span>
+          </div>
+          <div className="header-greeting">
+            <span>
+              {trip.id === 'quick'
+                ? 'A little planning. A smoother drive.'
+                : 'YOUR NEXT DRIVE'}
+            </span>
+            {trip.id !== 'quick' && (
+              <strong>
+                {trip.name}{' '}
+                <span>
+                  ·{' '}
+                  {parseDate(trip.date).toLocaleDateString([], {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                  })}
+                </span>
+              </strong>
+            )}
+          </div>
+        </header>
+        <RouteMap
+          trip={trip}
+          onEdit={() =>
+            editTrip(trip.id === 'quick' ? 'quick' : 'schedule', trip)
+          }
+        />
+        <div className="home-content">
+          <div className="route-caption">
+            <span>
+              <span className="small-dot" /> Sample route & traffic
+            </span>
+            <button
+              className="text-button"
+              onClick={() =>
+                editTrip(trip.id === 'quick' ? 'quick' : 'schedule', trip)
+              }
+            >
+              Edit trip <Icon name="chevron" size={12} />
+            </button>
+          </div>
+          {!trip.to ? (
+            <section className="card empty-home">
+              <span className="empty-symbol">
+                <Icon name="pin" size={26} />
+              </span>
+              <h2>Where to next?</h2>
+              <p>Choose a destination. We’ll find a better time to leave.</p>
+              <button
+                className="primary"
+                onClick={() => editTrip('quick', saved.quick)}
+              >
+                Plan a quick drive <Icon name="arrow" size={18} />
+              </button>
+              <button
+                className="text-button centered"
+                onClick={() => editTrip('schedule')}
+              >
+                Schedule a future trip
+              </button>
+            </section>
+          ) : (
+            <>
+              {saved.notice && (
+                <aside className="traffic-notice" role="status">
+                  <span className="notice-icon">
+                    <Icon name="car" size={20} />
+                  </span>
+                  <div>
+                    <strong>Traffic has picked up</strong>
+                    <p>
+                      Departure moved to {time(saved.notice.after.at)}. Your
+                      reminder moved too.
+                    </p>
+                  </div>
+                  <button onClick={undoUpdate}>Undo</button>
+                </aside>
+              )}
+              <section
+                className={`card departure-card ${
+                  departure.confirmed ? 'confirmed' : ''
+                }`}
+              >
+                <div className="card-kicker">
+                  <span className="kicker-icon">
+                    <Icon
+                      name={departure.confirmed ? 'check' : 'clock'}
+                      size={15}
+                    />
+                  </span>
+                  {departure.confirmed
+                    ? 'YOUR DEPARTURE IS SET'
+                    : 'YOUR BEST TIME TO LEAVE'}
+                </div>
+                <h1>
+                  {departure.confirmed ? (
+                    minutes === 0 ? (
+                      'Time to head out'
+                    ) : (
+                      <>
+                        Leaving in
+                        <br />
+                        <span>{countdown}</span>
+                      </>
+                    )
+                  ) : (
+                    <>
+                      Leave at
+                      <br />
+                      <span>{time(departure.at)}</span>
+                    </>
+                  )}
+                </h1>
+                <p className="departure-reason">
+                  {departure.confirmed
+                    ? `${time(departure.at)} departure · You’re all set.`
+                    : 'A lighter drive. A little more time for you.'}
+                </p>
+                <div className="trip-metrics">
+                  <div>
+                    <Icon name="car" size={20} />
+                    <span>
+                      <strong>{departure.drive} min</strong>
+                      <small>Drive time</small>
+                    </span>
+                  </div>
+                  <span className="metric-divider" />
+                  <div>
+                    <Icon name="pin" size={20} />
+                    <span>
+                      <strong>
+                        {time(departure.at + departure.drive * 60000)}
+                      </strong>
+                      <small>Estimated arrival</small>
+                    </span>
+                  </div>
+                </div>
+                <div className="reminder-line">
+                  <Icon name="bell" size={17} />
+                  <span>
+                    Reminder <strong>{reminderLabel}</strong>
+                  </span>
+                  <button className="text-button" onClick={openReminder}>
+                    Edit
+                  </button>
+                </div>
+                {departure.confirmed ? (
+                  <button
+                    className="secondary"
+                    onClick={() => setPage('predictions')}
+                  >
+                    Change departure <Icon name="arrow" size={16} />
+                  </button>
+                ) : (
+                  <button
+                    className="primary"
+                    onClick={() => selectDeparture(departure)}
+                  >
+                    Confirm departure <Icon name="arrow" size={18} />
+                  </button>
+                )}
+                <small className="demo-footnote">
+                  Sample estimate · Reminder preview only
+                </small>
+              </section>
+              <section className="other-times">
+                <div className="section-heading">
+                  <h2>Other departure times</h2>
+                  <span>Drive time</span>
+                </div>
+                <div className="time-list">
+                  {alternatives()
+                    .filter(
+                      option => option.at !== departure.at && option.at > now,
+                    )
+                    .slice(0, 2)
+                    .map(option => (
+                      <button
+                        className="time-option"
+                        key={option.at}
+                        onClick={() => {
+                          setPage('predictions');
+                        }}
+                      >
+                        <span>{time(option.at)}</span>
+                        <span>
+                          {option.drive} min <Icon name="chevron" size={14} />
+                        </span>
+                      </button>
+                    ))}
+                </div>
+                <button
+                  className="text-button predictions-link"
+                  onClick={() => setPage('predictions')}
+                >
+                  See traffic predictions <Icon name="arrow" size={16} />
+                </button>
+              </section>
+              {trip.id === 'quick' && (
+                <button
+                  className="schedule-prompt"
+                  onClick={() =>
+                    editTrip('schedule', {
+                      ...trip,
+                      id: `trip-${Date.now()}`,
+                      name: trip.to,
+                      arrival: trip.arrival || '09:00',
+                    })
+                  }
+                >
+                  <span className="schedule-icon">
+                    <Icon name="calendar" />
+                  </span>
+                  <span>
+                    <strong>Making this drive again?</strong>
+                    <small>Plan it ahead in Trips.</small>
+                  </span>
+                  <Icon name="plus" size={18} />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </>
+    );
+  }
+  function renderTrips() {
+    const dayTrips = saved.trips
+      .filter(item => matches(item, selectedDate))
+      .sort((a, b) => a.arrival.localeCompare(b.arrival));
+    return (
+      <div className="interior-page">
+        <header className="large-header">
+          <span className="eyebrow">A LITTLE AHEAD OF THE ROAD</span>
+          <div>
+            <h1>Trips</h1>
+            <button
+              className="add-button"
+              aria-label="Add trip"
+              onClick={() => editTrip('schedule')}
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+          <p>Your plans, with time to spare.</p>
+        </header>
+        <div className="calendar-heading">
+          <button
+            className="icon-button"
+            aria-label="Previous week"
+            onClick={() => setWeek(addDays(week, -7))}
+          >
+            <Icon name="back" size={17} />
+          </button>
+          <strong>
+            {parseDate(week).toLocaleDateString([], {
+              month: 'long',
+              year: 'numeric',
+            })}
+          </strong>
+          <button
+            className="icon-button"
+            aria-label="Next week"
+            onClick={() => setWeek(addDays(week, 7))}
+          >
+            <Icon name="chevron" size={17} />
+          </button>
+        </div>
+        <div className="calendar-strip">
+          {Array.from({ length: 7 }, (_, index) => addDays(week, index)).map(
+            date => (
+              <button
+                key={date}
+                className={selectedDate === date ? 'active' : ''}
+                aria-pressed={selectedDate === date}
+                onClick={() => setSelectedDate(date)}
+              >
+                <small>
+                  {parseDate(date)
+                    .toLocaleDateString([], { weekday: 'short' })
+                    .slice(0, 1)}
+                </small>
+                <strong>{parseDate(date).getDate()}</strong>
+                <span
+                  className={
+                    saved.trips.some(item => matches(item, date))
+                      ? 'has-trip'
+                      : ''
+                  }
+                />
+              </button>
+            ),
+          )}
+        </div>
+        <div className="day-heading">
+          <h2>
+            {selectedDate === today()
+              ? 'Today'
+              : parseDate(selectedDate).toLocaleDateString([], {
+                  weekday: 'long',
+                  month: 'short',
+                  day: 'numeric',
+                })}
+          </h2>
+          <button
+            className="text-button"
+            onClick={() => {
+              setSelectedDate(today());
+              setWeek(today());
+            }}
+          >
+            Today
+          </button>
+        </div>
+        {dayTrips.length ? (
+          dayTrips.map(item => (
+            <article className="card scheduled-card" key={item.id}>
+              <div className="scheduled-top">
+                <span className="schedule-icon">
+                  <Icon name="calendar" size={20} />
+                </span>
+                <div>
+                  <h3>{item.name}</h3>
+                  <p>
+                    {item.from} → {item.to}
+                  </p>
+                </div>
+                <button
+                  className="text-button"
+                  onClick={() => editTrip('schedule', item)}
+                  aria-label={`Edit ${item.name}`}
+                >
+                  Edit
+                </button>
+              </div>
+              <div className="scheduled-time">
+                <span>
+                  Arrive by{' '}
+                  <strong>{time(arrivalAt(item, selectedDate))}</strong>
+                </span>
+                <span className="repeat-tag">
+                  {item.repeat === 'Once'
+                    ? 'One time'
+                    : item.repeat === 'Weekdays'
+                    ? 'Weekdays'
+                    : 'Custom repeat'}
+                </span>
+              </div>
+              <button
+                className="secondary"
+                onClick={() => {
+                  setActiveScheduled(item.id);
+                  setShowQuick(false);
+                  setSaved(current => ({
+                    ...current,
+                    departure: null,
+                    notice: null,
+                  }));
+                  setTab('home');
+                }}
+              >
+                See departure <Icon name="arrow" size={16} />
+              </button>
+            </article>
+          ))
+        ) : (
+          <div className="empty-trips">
+            <span className="empty-symbol">
+              <Icon name="calendar" size={30} />
+            </span>
+            <h2>A little room in your day.</h2>
+            <p>
+              No drives planned for this date.
+              <br />
+              Add one and leave the timing to us.
+            </p>
+            <button className="primary" onClick={() => editTrip('schedule')}>
+              Plan a trip <Icon name="plus" size={17} />
+            </button>
+          </div>
+        )}
+        <p className="subtle-note">Trips are saved only in this browser.</p>
+      </div>
+    );
+  }
+  function renderSettings() {
+    return (
+      <div className="interior-page settings-page">
+        <header className="large-header">
+          <span className="eyebrow">MAKE IT YOURS</span>
+          <h1>Settings</h1>
+          <p>A few preferences. A smoother routine.</p>
+        </header>
+        <Section>
+          <Row
+            title="Saved places"
+            detail={`${saved.places.length} saved places`}
+            icon="pin"
+            onClick={() => setPage('places')}
+          />
+          <Row
+            title="Alerts & reminders"
+            detail="Departure and traffic preferences"
+            icon="bell"
+            onClick={() => setPage('alerts')}
+          />
+        </Section>
+        <Section label="APPEARANCE">
+          <div className="segmented">
+            {(['system', 'light', 'dark'] as const).map(value => (
+              <button
+                key={value}
+                aria-pressed={saved.preferences.theme === value}
+                className={saved.preferences.theme === value ? 'selected' : ''}
+                onClick={() => changePreferences({ theme: value })}
+              >
+                {value === 'system'
+                  ? 'Device'
+                  : value === 'light'
+                  ? 'Light'
+                  : 'Dark'}
+              </button>
+            ))}
+          </div>
+        </Section>
+        <Section label="HOME OPENS TO">
+          {(
+            [
+              {
+                value: 'next',
+                title: 'Next scheduled trip',
+                detail: 'Have your next departure ready.',
+              },
+              {
+                value: 'quick',
+                title: 'Quick trip planning',
+                detail: 'Start with somewhere new.',
+              },
+            ] as const
+          ).map(item => (
+            <button
+              className="choice-row"
+              key={item.value}
+              aria-pressed={saved.preferences.home === item.value}
+              onClick={() => {
+                changePreferences({ home: item.value });
+                setShowQuick(false);
+                setActiveScheduled(null);
+                setSaved(current => ({
+                  ...current,
+                  departure: null,
+                  notice: null,
+                }));
+              }}
+            >
+              <span>
+                <strong>{item.title}</strong>
+                <small>{item.detail}</small>
+              </span>
+              <span
+                className={`radio ${
+                  saved.preferences.home === item.value ? 'checked' : ''
+                }`}
+              />
+            </button>
+          ))}
+        </Section>
+        <p className="subtle-note">
+          No upcoming trip? Home opens to quick planning.
+        </p>
+        <Section label="ABOUT THIS PREVIEW">
+          <div className="about-preview">
+            <span className="demo-tag">LOCAL PROTOTYPE</span>
+            <p>
+              Sample maps, drive times, and reminders. No live traffic, location
+              tracking, account, or real notifications.
+            </p>
+            <button
+              className="text-button"
+              onClick={() => {
+                setWelcome(true);
+                setWelcomeArrival(false);
+                setPage('main');
+                setTab('home');
+              }}
+            >
+              Replay quick start <Icon name="arrow" size={14} />
+            </button>
+          </div>
+        </Section>
+      </div>
+    );
+  }
+  function renderEditor() {
+    return (
+      <div className="editor-page">
+        {pageHeader(
+          editMode === 'schedule'
+            ? saved.trips.some(item => item.id === draft.id)
+              ? 'Edit trip'
+              : 'New trip'
+            : 'Edit drive',
+        )}
+        <form onSubmit={saveTrip}>
+          <p className="form-intro">
+            {editMode === 'schedule'
+              ? 'Make a plan. We’ll help with the timing.'
+              : 'A new destination, a better departure.'}
+          </p>
+          {editMode === 'schedule' && (
+            <label>
+              Trip name <span>Optional</span>
+              <input
+                value={draft.name === 'Quick drive' ? '' : draft.name}
+                placeholder="Work, dinner, a day out…"
+                onChange={event =>
+                  setDraft(current => ({
+                    ...current,
+                    name: event.target.value,
+                  }))
+                }
+              />
+            </label>
+          )}
+          <div className="form-group">
+            <label>
+              From
+              <input
+                required
+                value={draft.from}
+                list="places"
+                onChange={event =>
+                  setDraft(current => ({
+                    ...current,
+                    from: event.target.value,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              To
+              <input
+                required
+                autoFocus={!draft.to}
+                value={draft.to}
+                list="places"
+                placeholder="Place or address"
+                onChange={event =>
+                  setDraft(current => ({ ...current, to: event.target.value }))
+                }
+              />
+            </label>
+          </div>
+          <div className="form-pair">
+            <label>
+              Date
+              <input
+                required
+                type="date"
+                min={today()}
+                value={draft.date}
+                onChange={event =>
+                  setDraft(current => ({
+                    ...current,
+                    date: event.target.value,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Arrive by <span>{editMode === 'quick' ? 'Optional' : ''}</span>
+              <input
+                required={editMode === 'schedule'}
+                type="time"
+                value={draft.arrival}
+                onChange={event =>
+                  setDraft(current => ({
+                    ...current,
+                    arrival: event.target.value,
+                  }))
+                }
+              />
+            </label>
+          </div>
+          {editMode === 'schedule' && (
+            <fieldset>
+              <legend>Repeat</legend>
+              <div className="segmented">
+                {(['Once', 'Weekdays', 'Custom'] as const).map(value => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={draft.repeat === value}
+                    className={draft.repeat === value ? 'selected' : ''}
+                    onClick={() =>
+                      setDraft(current => ({ ...current, repeat: value }))
+                    }
+                  >
+                    {value}
+                  </button>
+                ))}
+              </div>
+              {draft.repeat === 'Custom' && (
+                <div className="custom-days">
+                  {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(
+                    (day, index) => (
+                      <button
+                        key={day}
+                        type="button"
+                        aria-label={day}
+                        aria-pressed={draft.days.includes(index)}
+                        className={draft.days.includes(index) ? 'active' : ''}
+                        onClick={() =>
+                          setDraft(current => ({
+                            ...current,
+                            days: current.days.includes(index)
+                              ? current.days.filter(value => value !== index)
+                              : [...current.days, index],
+                          }))
+                        }
+                      >
+                        {day.slice(0, 1)}
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+            </fieldset>
+          )}
+          <div className="form-summary">
+            <Icon name="clock" size={18} />
+            <p>
+              {editMode === 'schedule'
+                ? 'Your departure is based on the arrival time you choose. Drive times in this preview are simulated.'
+                : 'Your arrival deadline helps us find a departure that fits. Leave it blank if your time is flexible.'}
+            </p>
+          </div>
+          <button
+            className="primary"
+            type="submit"
+            disabled={draft.repeat === 'Custom' && draft.days.length === 0}
+          >
+            {editMode === 'schedule' ? 'Save trip' : 'Find my best time'}
+            <Icon name="check" size={18} />
+          </button>
+          {saved.trips.some(item => item.id === draft.id) && (
+            <button
+              className="danger-button"
+              type="button"
+              onClick={() => {
+                setSaved(current => ({
+                  ...current,
+                  trips: current.trips.filter(item => item.id !== draft.id),
+                  departure: null,
+                  notice: null,
+                }));
+                setActiveScheduled(null);
+                setTab('trips');
+                setPage('main');
+                setToast('Trip deleted.');
+              }}
+            >
+              Delete trip
+            </button>
+          )}
+        </form>
+      </div>
+    );
+  }
+  function renderPredictions() {
+    return (
+      <div className="predictions-page">
+        {pageHeader('Choose a departure')}
+        <div className="page-padding">
+          <span className="eyebrow">A LITTLE FLEXIBILITY GOES A LONG WAY</span>
+          <h2>Find your sweet spot.</h2>
+          <p className="page-description">
+            {trip.from} → {trip.to}
+            <br />
+            Sample traffic estimates for your drive.
+          </p>
+          <div className="prediction-columns">
+            <span>Departure</span>
+            <span>Drive</span>
+            <span>Arrival</span>
+          </div>
+          <div className="prediction-list">
+            {alternatives().map((option, index) => (
+              <button
+                key={option.at}
+                className={`prediction-row ${index === 2 ? 'recommended' : ''}`}
+                disabled={option.at <= now}
+                onClick={() => selectDeparture(option)}
+              >
+                <span>
+                  <strong>{time(option.at)}</strong>
+                  <small>
+                    {index === 2
+                      ? 'Recommended'
+                      : option.at <= now
+                      ? 'Already passed'
+                      : 'Choose time'}
+                  </small>
+                </span>
+                <strong>{option.drive} min</strong>
+                <span>
+                  {time(option.at + option.drive * 60000)}
+                  <Icon name="chevron" size={13} />
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="prediction-reminder">
+            <Icon name="bell" size={18} />
+            <span>Reminder: {reminderLabel}</span>
+            <button className="text-button" onClick={openReminder}>
+              Edit
+            </button>
+          </div>
+          <button
+            className="secondary chart-toggle"
+            aria-expanded={chart}
+            onClick={() => setChart(value => !value)}
+          >
+            {chart ? 'Hide' : 'Show'} traffic chart{' '}
+            <Icon name="layers" size={17} />
+          </button>
+          {chart && (
+            <div className="traffic-chart">
+              <p>
+                Estimated drive time <span>minutes</span>
+              </p>
+              <svg
+                viewBox="0 0 320 160"
+                role="img"
+                aria-label="Sample drive times: 58, 44, 35 and 38 minutes across four departure options"
+              >
+                <path
+                  d="M30 20v110h265M30 70h265M30 20h265"
+                  stroke="var(--border)"
+                  fill="none"
+                />
+                <path
+                  d="M35 25 115 57 195 83 275 75V130H35Z"
+                  fill="var(--blue-soft)"
+                />
+                <path
+                  d="M35 25 115 57 195 83 275 75"
+                  stroke="var(--blue)"
+                  strokeWidth="3"
+                  fill="none"
+                />
+                {alternatives().map((option, index) => (
+                  <g key={option.at}>
+                    <circle
+                      cx={35 + index * 80}
+                      cy={[25, 57, 83, 75][index]}
+                      r="5"
+                      fill="var(--blue)"
+                    />
+                    <text x={35 + index * 80} y="149" textAnchor="middle">
+                      {time(option.at)}
+                    </text>
+                    <text
+                      x={35 + index * 80}
+                      y={[15, 47, 73, 65][index]}
+                      textAnchor="middle"
+                    >
+                      {option.drive}
+                    </text>
+                  </g>
+                ))}
+              </svg>
+            </div>
+          )}
+          <p className="subtle-note">
+            Tap a time to confirm it. You can change your departure or reminder
+            anytime.
+          </p>
+        </div>
+      </div>
+    );
+  }
+  function renderPlaces() {
+    return (
+      <div>
+        {pageHeader('Profile')}
+        <div className="page-padding">
+          <span className="eyebrow">YOUR FAMILIAR PLACES</span>
+          <h2>A few shortcuts home.</h2>
+          <p className="page-description">
+            Save the places you drive to most. No account needed.
+          </p>
+          <Section label="SAVED PLACES">
+            {saved.places.map(place => (
+              <Row
+                key={place.id}
+                title={place.name}
+                detail={place.address}
+                icon={place.name === 'Home' ? 'home' : 'pin'}
+                onClick={() => setPlaceDraft(place)}
+              />
+            ))}
+            <Row
+              title="Add a place"
+              icon="plus"
+              onClick={() =>
+                setPlaceDraft({
+                  id: `place-${Date.now()}`,
+                  name: '',
+                  address: '',
+                })
+              }
+            />
+          </Section>
+          <p className="subtle-note">
+            Saved locally in this browser. Addresses are prototype labels, not
+            geocoded locations.
+          </p>
+        </div>
+      </div>
+    );
+  }
+  function renderAlerts() {
+    return (
+      <div>
+        {pageHeader('Alerts & reminders')}
+        <div className="page-padding">
+          <span className="eyebrow">A HEADS-UP, WHEN IT HELPS</span>
+          <h2>Stay one step ahead.</h2>
+          <Section>
+            <Toggle
+              title="Departure reminders"
+              description="A nudge before it’s time to go."
+              value={saved.preferences.departure}
+              onChange={() =>
+                changePreferences({ departure: !saved.preferences.departure })
+              }
+            />
+            <Toggle
+              title="Traffic updates"
+              description="Know when conditions change."
+              value={saved.preferences.traffic}
+              onChange={() =>
+                changePreferences({ traffic: !saved.preferences.traffic })
+              }
+            />
+            <Toggle
+              title="Delay alerts"
+              description="A heads-up if you may arrive late."
+              value={saved.preferences.delay}
+              onChange={() =>
+                changePreferences({ delay: !saved.preferences.delay })
+              }
+            />
+          </Section>
+          <Section label="AUTOMATIC DEPARTURE UPDATES">
+            <div className="about-preview">
+              <span className="auto-label">
+                <Icon name="check" size={16} /> Always on for confirmed
+                departures
+              </span>
+              <p>
+                When sample traffic changes, the departure and reminder move
+                together. Undo restores the previous time; future updates remain
+                on.
+              </p>
+              <button className="secondary" onClick={simulateTraffic}>
+                Preview a traffic update <Icon name="arrow" size={16} />
+              </button>
+            </div>
+          </Section>
+          <p className="subtle-note">
+            These controls save your preferences only. This local prototype does
+            not send notifications.
+          </p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={`prototype-workspace ${dark ? 'dark-preview' : ''}`}>
+      <header className="preview-toolbar">
+        <a href="/" className="preview-wordmark">
+          <Icon name="car" size={18} /> Wait It Out <span>/ local studio</span>
+        </a>
+        <div className="preview-tools">
+          <select
+            aria-label="Preview phone size"
+            value={viewport}
+            onChange={event =>
+              setViewport(event.target.value as typeof viewport)
+            }
+          >
+            <option value="compact">Compact · 375</option>
+            <option value="standard">Standard · 390</option>
+            <option value="large">Large · 430</option>
+          </select>
+          <button onClick={simulateTraffic}>Simulate traffic</button>
+          <button onClick={() => setWelcome(true)}>First visit</button>
+        </div>
+      </header>
+      <div className="studio-caption">
+        <span>LESS TRAFFIC. MORE LIFE.</span>
+        <p>Your next drive, thoughtfully timed.</p>
+      </div>
+      <main
+        className={`phone-shell ${viewport}`}
+        data-theme={dark ? 'dark' : 'light'}
+      >
+        <div className="status-bar">
+          <span>
+            {new Date(now).toLocaleTimeString([], {
+              hour: 'numeric',
+              minute: '2-digit',
+            })}
+          </span>
+          <div className="camera-pill" />
+          <span className="status-symbols">
+            ▮▮▮ <span>◔</span>
+            <span className="battery" />
+          </span>
+        </div>
+        <div
+          inert={modalOpen}
+          className={`phone-scroll ${welcome ? 'welcome-scroll' : ''}`}
+          key={`${welcome}-${page}-${tab}`}
+        >
+          {welcome
+            ? renderWelcome()
+            : page === 'edit'
+            ? renderEditor()
+            : page === 'predictions'
+            ? renderPredictions()
+            : page === 'places'
+            ? renderPlaces()
+            : page === 'alerts'
+            ? renderAlerts()
+            : tab === 'home'
+            ? renderHome()
+            : tab === 'trips'
+            ? renderTrips()
+            : renderSettings()}
+        </div>
+        {!welcome && page === 'main' && (
+          <nav
+            inert={modalOpen}
+            className="floating-nav"
+            aria-label="Main navigation"
+          >
+            {(
+              [
+                { value: 'home', icon: 'home', label: 'Home' },
+                { value: 'trips', icon: 'calendar', label: 'Trips' },
+                { value: 'settings', icon: 'settings', label: 'Settings' },
+              ] as const
+            ).map(item => (
+              <button
+                key={item.value}
+                className={tab === item.value ? 'active' : ''}
+                aria-current={tab === item.value ? 'page' : undefined}
+                onClick={() => navigate(item.value)}
+              >
+                <Icon name={item.icon} size={21} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className="home-indicator" />
+        {toast && (
+          <div className="toast" role="status">
+            {toast}
+          </div>
+        )}
+        {reminderOpen && (
+          <div
+            className="sheet-backdrop"
+            onClick={() => setReminderOpen(false)}
+          >
+            <section
+              className="bottom-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="reminder-title"
+              onClick={event => event.stopPropagation()}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  setReminderOpen(false);
+                }
+              }}
+            >
+              <div className="sheet-handle" />
+              <div className="sheet-title">
+                <h2 id="reminder-title">Departure reminder</h2>
+                <button
+                  className="icon-button"
+                  aria-label="Close reminder"
+                  onClick={() => setReminderOpen(false)}
+                  autoFocus
+                >
+                  <Icon name="close" size={19} />
+                </button>
+              </div>
+              <p>A little nudge before you hit the road.</p>
+              {[0, 5, 10, 15, -1].map(value => (
+                <label key={value} className="reminder-choice">
+                  <span>
+                    {value < 0
+                      ? 'No reminder'
+                      : value === 0
+                      ? 'At departure'
+                      : `${value} minutes before`}
+                  </span>
+                  <input
+                    type="radio"
+                    name="reminder"
+                    checked={reminderDraft === value}
+                    onChange={() => setReminderDraft(value)}
+                  />
+                </label>
+              ))}
+              <button
+                className="primary"
+                onClick={() => {
+                  setSaved(current => ({
+                    ...current,
+                    departure: { ...departure, reminder: reminderDraft },
+                    departureTrip: tripKey,
+                  }));
+                  setReminderOpen(false);
+                  setToast(
+                    'Reminder preference saved. No real notification is sent.',
+                  );
+                }}
+              >
+                Save reminder <Icon name="check" size={17} />
+              </button>
+              <small className="demo-footnote">
+                Local preview · No real notification
+              </small>
+            </section>
+          </div>
+        )}
+        {placeDraft && (
+          <div className="sheet-backdrop">
+            <form
+              className="bottom-sheet place-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="place-title"
+              onSubmit={event => {
+                event.preventDefault();
+                setSaved(current => ({
+                  ...current,
+                  places: [
+                    ...current.places.filter(item => item.id !== placeDraft.id),
+                    placeDraft,
+                  ],
+                }));
+                setPlaceDraft(null);
+              }}
+            >
+              <div className="sheet-handle" />
+              <div className="sheet-title">
+                <h2 id="place-title">Saved place</h2>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close saved place"
+                  onClick={() => setPlaceDraft(null)}
+                >
+                  <Icon name="close" size={19} />
+                </button>
+              </div>
+              <label>
+                Name
+                <input
+                  required
+                  autoFocus
+                  placeholder="Home, work, your favorite spot"
+                  value={placeDraft.name}
+                  onChange={event =>
+                    setPlaceDraft(current => ({
+                      ...current!,
+                      name: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label>
+                Address
+                <input
+                  required
+                  placeholder="Place or address"
+                  value={placeDraft.address}
+                  onChange={event =>
+                    setPlaceDraft(current => ({
+                      ...current!,
+                      address: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <button className="primary" type="submit">
+                Save place <Icon name="check" size={17} />
+              </button>
+              {saved.places.some(item => item.id === placeDraft.id) && (
+                <button
+                  type="button"
+                  className="danger-button"
+                  onClick={() => {
+                    setSaved(current => ({
+                      ...current,
+                      places: current.places.filter(
+                        item => item.id !== placeDraft.id,
+                      ),
+                    }));
+                    setPlaceDraft(null);
+                  }}
+                >
+                  Remove place
+                </button>
+              )}
+            </form>
+          </div>
+        )}
+        <datalist id="places">
+          {saved.places.map(place => (
+            <option key={place.id} value={place.name}>
+              {place.address}
+            </option>
+          ))}
+          <option value="Sacramento State" />
+          <option value="Current location" />
+        </datalist>
+      </main>
+      <footer className="studio-footer">
+        <span className="small-dot" /> LOCAL ONLY{' '}
+        <span>Sample route & traffic · No real notifications</span>
+      </footer>
+    </div>
+  );
+}
