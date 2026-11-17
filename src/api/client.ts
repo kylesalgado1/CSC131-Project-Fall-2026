@@ -56,22 +56,24 @@ export async function fetchVerdict(
 ): Promise<VerdictResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let response: Response;
   try {
-    response = await fetchFn(`${baseUrl}/verdict`, {
+    const response = await fetchFn(`${baseUrl}/verdict`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(request),
       signal: controller.signal,
     });
-  } catch {
+    if (!response.ok) {
+      throw errorForStatus(response.status);
+    }
+    // Keep the timeout active while downloading and reading the answer too.
+    return (await response.json()) as VerdictResponse;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
     throw errorFor('network');
   } finally {
     clearTimeout(timer);
   }
-
-  if (!response.ok) {
-    throw errorForStatus(response.status);
-  }
-  return (await response.json()) as VerdictResponse;
 }

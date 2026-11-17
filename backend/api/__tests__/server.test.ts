@@ -40,6 +40,32 @@ describe('GET /health', () => {
 });
 
 describe('POST /verdict', () => {
+  it('still returns a whole-minute recommendation when optional feeds never respond', async () => {
+    const app = buildServer({
+      providers: {
+        baseline: clearing,
+        live: { getAdjustment: () => new Promise(() => {}) },
+        weather: { getHourly: () => new Promise(() => {}) },
+      },
+      now: () => NOW,
+    });
+    try {
+      const res = await post(app, trip);
+      assert.equal(res.statusCode, 200);
+      const { verdict } = res.json();
+      assert.equal(verdict.action, 'wait');
+      assert.equal(verdict.waitMinutes, 60);
+      assert.equal(verdict.confidence, 'Medium');
+      assert.equal(
+        Date.parse(verdict.recommended.departAt) -
+          Date.parse(verdict.generatedAt),
+        verdict.waitMinutes * 60_000,
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
   it('returns the verdict and the slots behind it', async () => {
     const res = await post(serverWith(), {
       ...trip,
