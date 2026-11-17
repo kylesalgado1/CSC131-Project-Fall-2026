@@ -5,6 +5,16 @@ import './prototype.css';
 type Tab = 'home' | 'trips' | 'settings';
 type Page = 'main' | 'predictions' | 'edit' | 'places' | 'alerts';
 type Repeat = 'Once' | 'Weekdays' | 'Custom';
+const tripColors = {
+  Blue: '#528bff',
+  Purple: '#a578f5',
+  Pink: '#ed6399',
+  Orange: '#f29a48',
+  Green: '#48c490',
+} as const;
+type TripColor = keyof typeof tripColors;
+const defaultTripColor: TripColor = 'Blue';
+
 type Trip = {
   id: string;
   name: string;
@@ -14,6 +24,7 @@ type Trip = {
   arrival: string;
   repeat: Repeat;
   days: number[];
+  color?: TripColor;
 };
 type Place = { id: string; name: string; address: string };
 type Departure = {
@@ -1069,30 +1080,52 @@ export default function Prototype() {
         </div>
         <div className="calendar-strip">
           {Array.from({ length: 7 }, (_, index) => addDays(week, index)).map(
-            date => (
-              <button
-                key={date}
-                aria-pressed={selectedDate === date}
-                aria-label={parseDate(date).toLocaleDateString([], {
-                  weekday: 'long',
-                  month: 'long',
-                  day: 'numeric',
-                })}
-                onClick={() => setSelectedDate(date)}
-              >
-                <small>
-                  {parseDate(date).toLocaleDateString([], { weekday: 'short' })}
-                </small>
-                <strong>{parseDate(date).getDate()}</strong>
-                <span
-                  className={
-                    saved.trips.some(item => matches(item, date))
-                      ? 'has-trip'
-                      : ''
+            date => {
+              const trips = saved.trips.filter(item => matches(item, date));
+              const colors = new Set(
+                trips.map(item => item.color ?? defaultTripColor),
+              );
+              return (
+                <button
+                  key={date}
+                  aria-pressed={selectedDate === date}
+                  aria-label={parseDate(date).toLocaleDateString([], {
+                    weekday: 'long',
+                    month: 'long',
+                    day: 'numeric',
+                  })}
+                  aria-describedby={
+                    trips.length ? `trip-count-${date}` : undefined
                   }
-                />
-              </button>
-            ),
+                  onClick={() => setSelectedDate(date)}
+                >
+                  <small>
+                    {parseDate(date).toLocaleDateString([], {
+                      weekday: 'short',
+                    })}
+                  </small>
+                  <strong>{parseDate(date).getDate()}</strong>
+                  <span className="trip-markers" aria-hidden="true">
+                    {[...colors].map(color => (
+                      <span
+                        key={color}
+                        style={{ backgroundColor: tripColors[color] }}
+                      />
+                    ))}
+                  </span>
+                  <span
+                    className="calendar-trip-count"
+                    id={`trip-count-${date}`}
+                  >
+                    {trips.length > 0
+                      ? `${trips.length} ${
+                          trips.length === 1 ? 'trip' : 'trips'
+                        }`
+                      : ''}
+                  </span>
+                </button>
+              );
+            },
           )}
         </div>
         <div className="day-heading">
@@ -1113,7 +1146,12 @@ export default function Prototype() {
           dayTrips.map(item => (
             <article className="card scheduled-card" key={item.id}>
               <div className="scheduled-top">
-                <span className="schedule-icon">
+                <span
+                  className="schedule-icon trip-color-icon"
+                  style={{
+                    backgroundColor: tripColors[item.color ?? defaultTripColor],
+                  }}
+                >
                   <Icon name="calendar" size={20} />
                 </span>
                 <div>
@@ -1441,6 +1479,31 @@ export default function Prototype() {
                   )}
                 </div>
               )}
+            </fieldset>
+          )}
+          {editMode === 'schedule' && (
+            <fieldset>
+              <legend>Trip color</legend>
+              <div className="trip-color-options">
+                {(Object.keys(tripColors) as TripColor[]).map(color => (
+                  <label key={color}>
+                    <input
+                      type="radio"
+                      name="trip-color"
+                      checked={(draft.color ?? defaultTripColor) === color}
+                      onChange={() =>
+                        setDraft(current => ({ ...current, color }))
+                      }
+                    />
+                    <span
+                      className="trip-color-swatch"
+                      style={{ backgroundColor: tripColors[color] }}
+                      aria-hidden="true"
+                    />
+                    {color}
+                  </label>
+                ))}
+              </div>
             </fieldset>
           )}
           <div className="form-summary">

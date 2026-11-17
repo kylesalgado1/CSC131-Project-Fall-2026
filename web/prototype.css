@@ -723,16 +723,58 @@ button:active:not(:disabled) {
   color: inherit;
   font-weight: 750;
 }
-.calendar-strip button > span {
-  height: 4px;
-  width: 4px;
-  border-radius: 50%;
+.trip-markers {
+  display: flex;
+  justify-content: center;
+  gap: 1px;
+  width: min(calc(100% - 6px), 54px);
+  height: 6px;
 }
-.has-trip {
-  background: var(--blue);
+.trip-markers > span {
+  width: 9px;
+  min-width: 0;
+  border: 1px solid #18283b;
+  border-radius: 2px;
 }
-.calendar-strip button[aria-pressed='true'] .has-trip {
-  background: currentColor;
+.calendar-trip-count {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.trip-color-icon {
+  color: #101b30;
+}
+.trip-color-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.trip-color-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.trip-color-options label:has(input:checked) {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.trip-color-options input[type='radio'] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.trip-color-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
 }
 .day-heading {
   display: flex;
