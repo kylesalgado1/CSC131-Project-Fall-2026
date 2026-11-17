@@ -582,6 +582,7 @@ export default function Prototype() {
       value ?? {
         ...defaultTrip(),
         id: `trip-${Date.now()}`,
+        name: '',
         date: selectedDate < today() ? today() : selectedDate,
       },
     );
@@ -590,6 +591,11 @@ export default function Prototype() {
   function saveTrip(event: FormEvent) {
     event.preventDefault();
     if (editMode === 'schedule') {
+      const existing = saved.trips.find(item => item.id === draft.id);
+      const viewedDate =
+        tab === 'home' && trip.id === draft.id ? trip.date : selectedDate;
+      const keepViewedDate =
+        existing && matches(existing, viewedDate) && matches(draft, viewedDate);
       setSaved(current => ({
         ...current,
         trips: [
@@ -599,10 +605,18 @@ export default function Prototype() {
         departure: null,
         notice: null,
       }));
-      const firstDate = Array.from({ length: 7 }, (_, index) =>
-        addDays(draft.date, index),
-      ).find(date => matches(draft, date));
-      setSelectedDate(firstDate ?? draft.date);
+      if (keepViewedDate) {
+        setSelectedDate(viewedDate);
+      } else {
+        const start =
+          draft.repeat !== 'Once' && draft.date < today()
+            ? today()
+            : draft.date;
+        const firstDate = Array.from({ length: 7 }, (_, index) =>
+          addDays(start, index),
+        ).find(date => matches(draft, date));
+        setSelectedDate(firstDate ?? draft.date);
+      }
       setTab('trips');
       setActiveScheduled(null);
       setShowQuick(false);
@@ -1370,11 +1384,14 @@ export default function Prototype() {
     );
   }
   function renderEditor() {
+    const existing = saved.trips.find(item => item.id === draft.id);
+    const minDate =
+      existing && existing.date < today() ? existing.date : today();
     return (
       <div className="editor-page">
         {pageHeader(
           editMode === 'schedule'
-            ? saved.trips.some(item => item.id === draft.id)
+            ? existing
               ? 'Edit trip'
               : 'New trip'
             : 'Edit drive',
@@ -1389,7 +1406,7 @@ export default function Prototype() {
             <label>
               Trip name <span>Optional</span>
               <input
-                value={draft.name === 'Quick drive' ? '' : draft.name}
+                value={draft.name}
                 placeholder="Work, dinner, a day out…"
                 onChange={event =>
                   setDraft(current => ({
@@ -1449,11 +1466,13 @@ export default function Prototype() {
           </button>
           <div className="form-pair">
             <label>
-              Date
+              {editMode === 'schedule' && draft.repeat !== 'Once'
+                ? 'Start date'
+                : 'Date'}
               <input
                 required
                 type="date"
-                min={today()}
+                min={minDate}
                 value={draft.date}
                 onChange={event =>
                   setDraft(current => ({
@@ -1566,7 +1585,7 @@ export default function Prototype() {
             {editMode === 'schedule' ? 'Save trip' : 'Find my best time'}
             <Icon name="check" size={18} />
           </button>
-          {saved.trips.some(item => item.id === draft.id) && (
+          {existing && (
             <button
               className="danger-button"
               type="button"
