@@ -35,6 +35,7 @@ type Saved = {
   places: Place[];
   preferences: Preferences;
   welcomed: boolean;
+  recentDestinations: string[];
   quick: Trip;
   departure: Departure | null;
   departureTrip?: string;
@@ -75,13 +76,14 @@ const initial = (): Saved => ({
     { id: 'work', name: 'Work', address: 'Sacramento' },
   ],
   preferences: {
-    theme: 'system',
+    theme: 'dark',
     home: 'next',
     departure: true,
     traffic: true,
     delay: true,
   },
   welcomed: false,
+  recentDestinations: [],
   quick: defaultTrip(),
   departure: null,
   notice: null,
@@ -111,9 +113,7 @@ const matches = (trip: Trip, date: string) =>
     ? [1, 2, 3, 4, 5].includes(parseDate(date).getDay())
     : trip.days.includes(parseDate(date).getDay()));
 function arrivalAt(trip: Trip, date = trip.date) {
-  return trip.arrival
-    ? new Date(`${date}T${trip.arrival}:00`).getTime()
-    : Date.now() + 95 * 60000;
+  return new Date(`${date}T${trip.arrival}:00`).getTime();
 }
 function nextScheduled(trips: Trip[], now: number): Trip | undefined {
   const dates = Array.from({ length: 15 }, (_, index) =>
@@ -129,12 +129,22 @@ function nextScheduled(trips: Trip[], now: number): Trip | undefined {
   }
   return undefined;
 }
-const recommend = (trip: Trip): Departure => ({
-  at: Math.max(Date.now() + 5 * 60000, arrivalAt(trip) - 45 * 60000),
-  drive: 35,
-  confirmed: false,
-  reminder: 5,
-});
+const rememberDestination = (recent: string[], destination: string) =>
+  [destination, ...recent.filter(value => value !== destination)].slice(0, 3);
+
+function recommend(date: string, arrival: string, now: number): Departure {
+  const preferred = arrival
+    ? new Date(`${date}T${arrival}:00`).getTime() - 45 * 60000
+    : date > localDate(new Date(now))
+    ? new Date(`${date}T08:00:00`).getTime()
+    : now + 50 * 60000;
+  return {
+    at: Math.max(now + 5 * 60000, preferred),
+    drive: 35,
+    confirmed: false,
+    reminder: 5,
+  };
+}
 
 function Icon({ name, size = 22 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
@@ -248,7 +258,7 @@ function RouteMap({ trip, onEdit }: { trip: Trip; onEdit: () => void }) {
         />
         <path
           d="m-20 181 170-42 104-5 166-65M85-30l21 135 49 164"
-          stroke="#d7c6a1"
+          stroke="var(--map-edge)"
           fill="none"
           strokeWidth="2"
         />
@@ -267,15 +277,15 @@ function RouteMap({ trip, onEdit }: { trip: Trip; onEdit: () => void }) {
           Midtown
         </text>
         <path
-          d="M105 190 144 181Q158 178 162 164L175 151Q181 139 197 140L268 141Q285 140 286 150L289 155"
+          d="M105 203 144 181Q158 178 162 164L175 151Q181 139 197 140L262 137Q278 137 281 123L289 109"
           fill="none"
-          stroke="white"
+          stroke="var(--map-halo)"
           strokeWidth="10"
         />
         <path
-          d="M105 190 144 181Q158 178 162 164L175 151Q181 139 197 140L268 141Q285 140 286 150L289 155"
+          d="M105 203 144 181Q158 178 162 164L175 151Q181 139 197 140L262 137Q278 137 281 123L289 109"
           fill="none"
-          stroke="#2376e5"
+          stroke="var(--map-route)"
           strokeWidth="5"
           strokeLinecap="round"
         />
@@ -283,16 +293,16 @@ function RouteMap({ trip, onEdit }: { trip: Trip; onEdit: () => void }) {
           cx="105"
           cy="203"
           r="8"
-          fill="#2376e5"
-          stroke="white"
+          fill="var(--map-route)"
+          stroke="var(--map-halo)"
           strokeWidth="3"
         />
         <circle
           cx="289"
           cy="109"
           r="8"
-          fill="#123d64"
-          stroke="white"
+          fill="var(--map-route)"
+          stroke="var(--map-halo)"
           strokeWidth="3"
         />
       </svg>
@@ -389,7 +399,9 @@ export default function Prototype() {
   const [tab, setTab] = useState<Tab>('home');
   const [page, setPage] = useState<Page>('main');
   const [welcome, setWelcome] = useState(!saved.welcomed);
-  const [welcomeArrival, setWelcomeArrival] = useState(false);
+  const [welcomeArrival, setWelcomeArrival] = useState(
+    Boolean(saved.quick.arrival),
+  );
   const [now, setNow] = useState(Date.now());
   const [selectedDate, setSelectedDate] = useState(today());
   const [week, setWeek] = useState(today());
@@ -399,9 +411,9 @@ export default function Prototype() {
   const [reminderDraft, setReminderDraft] = useState(5);
   const [chart, setChart] = useState(false);
   const [toast, setToast] = useState('');
-  const [viewport, setViewport] = useState<'standard' | 'compact' | 'large'>(
-    'standard',
-  );
+  const [viewport, setViewport] = useState<
+    'responsive' | 'standard' | 'compact' | 'large'
+  >('responsive');
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
@@ -487,22 +499,28 @@ export default function Prototype() {
       ? next
       : saved.quick;
   const tripKey = `${trip.id}:${trip.date}:${trip.from}:${trip.to}:${trip.arrival}`;
+  const trafficNotice = saved.departureTrip === tripKey ? saved.notice : null;
+  const [estimateAnchor, setEstimateAnchor] = useState(Date.now);
   const estimate = useMemo(
     () =>
-      recommend({
-        ...defaultTrip(),
-        id: trip.id,
-        date: trip.date,
-        from: trip.from,
-        to: trip.to,
-        arrival: trip.arrival,
-      }),
-    [trip.id, trip.date, trip.from, trip.to, trip.arrival],
+      recommend(trip.date, trip.arrival, Math.max(estimateAnchor, Date.now())),
+    [trip.date, trip.arrival, estimateAnchor],
   );
+  useEffect(() => {
+    if (estimate.at <= now) {
+      setEstimateAnchor(now);
+    }
+  }, [estimate.at, now]);
+  const matchingDeparture =
+    saved.departureTrip === tripKey ? saved.departure : null;
   const departure =
-    saved.departure && saved.departureTrip === tripKey
-      ? saved.departure
-      : estimate;
+    matchingDeparture?.confirmed ||
+    (matchingDeparture && matchingDeparture.at > now)
+      ? matchingDeparture
+      : {
+          ...estimate,
+          reminder: matchingDeparture?.reminder ?? estimate.reminder,
+        };
   const validDeparture = departure.at > now;
   const minutes = Math.max(0, Math.ceil((departure.at - now) / 60000));
   const countdown =
@@ -527,7 +545,7 @@ export default function Prototype() {
       value ?? {
         ...defaultTrip(),
         id: `trip-${Date.now()}`,
-        date: selectedDate,
+        date: selectedDate < today() ? today() : selectedDate,
       },
     );
     setPage('edit');
@@ -553,7 +571,11 @@ export default function Prototype() {
     } else {
       setSaved(current => ({
         ...current,
-        quick: { ...draft, id: 'quick' },
+        quick: { ...draft, id: 'quick', to: draft.to.trim() },
+        recentDestinations: rememberDestination(
+          current.recentDestinations,
+          draft.to.trim(),
+        ),
         departure: null,
         notice: null,
       }));
@@ -568,6 +590,11 @@ export default function Prototype() {
     setSaved(current => ({
       ...current,
       welcomed: true,
+      quick: { ...current.quick, date: today(), to: current.quick.to.trim() },
+      recentDestinations: rememberDestination(
+        current.recentDestinations,
+        current.quick.to.trim(),
+      ),
       departure: null,
       notice: null,
     }));
@@ -647,167 +674,136 @@ export default function Prototype() {
   function renderWelcome() {
     return (
       <div className="welcome-page">
-        <div className="welcome-logo">
-          <Icon name="car" size={27} />
+        <div className="welcome-intro">
+          <h1>
+            Less traffic.
+            <br />
+            <span>Better timing.</span>
+          </h1>
+          <p>Find the right time to leave, with one clear recommendation.</p>
         </div>
-        <span className="eyebrow">WAIT IT OUT</span>
-        <h1>
-          A better time
-          <br />
-          to hit the road.
-        </h1>
-        <p>
-          Less time in traffic.
-          <br />
-          More time for everything else.
-        </p>
         <div className="welcome-illustration">
           <RouteMap
             trip={saved.quick}
             onEdit={() => document.getElementById('welcome-to')?.focus()}
           />
         </div>
-        <form onSubmit={finishWelcome}>
-          <label htmlFor="welcome-to">Where are you headed?</label>
-          <div className="input-icon">
-            <Icon name="pin" size={18} />
-            <input
-              id="welcome-to"
-              required
-              placeholder="Place or address"
-              value={saved.quick.to}
-              onChange={event =>
-                setSaved(current => ({
-                  ...current,
-                  quick: { ...current.quick, to: event.target.value },
-                }))
-              }
-              list="places"
-            />
-          </div>
-          <div className="quick-picks">
-            {['Home', 'Work', 'Sacramento State'].map(place => (
-              <button
-                key={place}
-                type="button"
-                onClick={() =>
-                  setSaved(current => ({
-                    ...current,
-                    quick: { ...current.quick, to: place },
-                  }))
-                }
-              >
-                {place}
-              </button>
-            ))}
-          </div>
-          {welcomeArrival ? (
-            <label className="arrival-input">
-              Arrive by{' '}
+        <div className="welcome-actions">
+          <form onSubmit={finishWelcome}>
+            <label htmlFor="welcome-to">Where are you headed?</label>
+            <div className="input-icon">
+              <Icon name="pin" size={18} />
               <input
-                type="time"
-                value={saved.quick.arrival}
+                id="welcome-to"
+                required
+                placeholder="Place or address"
+                value={saved.quick.to}
                 onChange={event =>
                   setSaved(current => ({
                     ...current,
-                    quick: { ...current.quick, arrival: event.target.value },
+                    quick: { ...current.quick, to: event.target.value },
                   }))
                 }
+                list="places"
               />
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => {
-                  setWelcomeArrival(false);
-                  setSaved(current => ({
-                    ...current,
-                    quick: { ...current.quick, arrival: '' },
-                  }));
-                }}
-              >
-                Remove
-              </button>
-            </label>
-          ) : (
+            </div>
+            <div className="quick-picks">
+              {(saved.recentDestinations.length
+                ? saved.recentDestinations
+                : [
+                    ...saved.places.slice(0, 2).map(place => place.name),
+                    'Sacramento State',
+                  ]
+              ).map(place => (
+                <button
+                  key={place}
+                  type="button"
+                  onClick={() =>
+                    setSaved(current => ({
+                      ...current,
+                      quick: { ...current.quick, to: place },
+                    }))
+                  }
+                >
+                  {place}
+                </button>
+              ))}
+            </div>
+            {saved.quick.to.trim() &&
+              (welcomeArrival ? (
+                <label className="arrival-input">
+                  Arrive by{' '}
+                  <input
+                    type="time"
+                    value={saved.quick.arrival}
+                    onChange={event =>
+                      setSaved(current => ({
+                        ...current,
+                        quick: {
+                          ...current.quick,
+                          arrival: event.target.value,
+                        },
+                      }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => {
+                      setWelcomeArrival(false);
+                      setSaved(current => ({
+                        ...current,
+                        quick: { ...current.quick, arrival: '' },
+                      }));
+                    }}
+                  >
+                    Remove
+                  </button>
+                </label>
+              ) : (
+                <button
+                  className="text-button arrival-add"
+                  type="button"
+                  onClick={() => setWelcomeArrival(true)}
+                >
+                  + Add an arrival time <span>Optional</span>
+                </button>
+              ))}
             <button
-              className="text-button arrival-add"
-              type="button"
-              onClick={() => setWelcomeArrival(true)}
+              className="primary"
+              type="submit"
+              disabled={!saved.quick.to.trim()}
             >
-              + Add an arrival time <span>Optional</span>
+              Find my best time <Icon name="arrow" size={18} />
             </button>
-          )}
-          <button className="primary" type="submit">
-            Find my best time <Icon name="arrow" size={18} />
+          </form>
+          <button
+            className="welcome-skip text-button"
+            onClick={() => {
+              setWelcome(false);
+              setSaved(current => ({ ...current, welcomed: true }));
+            }}
+          >
+            Explore first
           </button>
-        </form>
-        <button
-          className="welcome-skip text-button"
-          onClick={() => {
-            setWelcome(false);
-            setSaved(current => ({ ...current, welcomed: true }));
-          }}
-        >
-          Explore first
-        </button>
-        <small className="welcome-note">
-          No account or questionnaire. Just your next drive.
-        </small>
+        </div>
       </div>
     );
   }
   function renderHome() {
     return (
-      <>
+      <div className="home-dashboard">
         <header className="home-header">
-          <div className="header-brand">
-            <span className="brand-icon">
-              <Icon name="car" size={24} />
-            </span>
-            <span>Wait It Out</span>
-            <span className="demo-tag">DEMO</span>
-          </div>
-          <div className="header-greeting">
-            <span>
-              {trip.id === 'quick'
-                ? 'A little planning. A smoother drive.'
-                : 'YOUR NEXT DRIVE'}
-            </span>
-            {trip.id !== 'quick' && (
-              <strong>
-                {trip.name}{' '}
-                <span>
-                  ·{' '}
-                  {parseDate(trip.date).toLocaleDateString([], {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
-                </span>
-              </strong>
-            )}
-          </div>
+          <h1>{trip.id === 'quick' ? 'Departure planner' : trip.name}</h1>
+          <p>
+            {parseDate(trip.date).toLocaleDateString([], {
+              weekday: 'long',
+              month: 'short',
+              day: 'numeric',
+            })}
+          </p>
         </header>
-        <RouteMap
-          trip={trip}
-          onEdit={() =>
-            editTrip(trip.id === 'quick' ? 'quick' : 'schedule', trip)
-          }
-        />
         <div className="home-content">
-          <div className="route-caption">
-            <span>
-              <span className="small-dot" /> Sample route & traffic
-            </span>
-            <button
-              className="text-button"
-              onClick={() =>
-                editTrip(trip.id === 'quick' ? 'quick' : 'schedule', trip)
-              }
-            >
-              Edit trip <Icon name="chevron" size={12} />
-            </button>
-          </div>
           {!trip.to ? (
             <section className="card empty-home">
               <span className="empty-symbol">
@@ -830,7 +826,7 @@ export default function Prototype() {
             </section>
           ) : (
             <>
-              {saved.notice && (
+              {trafficNotice && (
                 <aside className="traffic-notice" role="status">
                   <span className="notice-icon">
                     <Icon name="car" size={20} />
@@ -838,7 +834,7 @@ export default function Prototype() {
                   <div>
                     <strong>Traffic has picked up</strong>
                     <p>
-                      Departure moved to {time(saved.notice.after.at)}. Your
+                      Departure moved to {time(trafficNotice.after.at)}. Your
                       reminder moved too.
                     </p>
                   </div>
@@ -861,7 +857,7 @@ export default function Prototype() {
                     ? 'YOUR DEPARTURE IS SET'
                     : 'YOUR BEST TIME TO LEAVE'}
                 </div>
-                <h1>
+                <h2>
                   {departure.confirmed ? (
                     minutes === 0 ? (
                       'Time to head out'
@@ -879,12 +875,19 @@ export default function Prototype() {
                       <span>{time(departure.at)}</span>
                     </>
                   )}
-                </h1>
+                </h2>
                 <p className="departure-reason">
                   {departure.confirmed
                     ? `${time(departure.at)} departure · You’re all set.`
-                    : 'A lighter drive. A little more time for you.'}
+                    : 'Shortest estimated drive among the sample departures.'}
                 </p>
+                {trip.arrival &&
+                  departure.at + departure.drive * 60000 > arrivalAt(trip) && (
+                    <p className="arrival-warning">
+                      This departure is estimated to miss your{' '}
+                      {time(arrivalAt(trip))} arrival deadline.
+                    </p>
+                  )}
                 <div className="trip-metrics">
                   <div>
                     <Icon name="car" size={20} />
@@ -990,7 +993,15 @@ export default function Prototype() {
             </>
           )}
         </div>
-      </>
+        <div className="home-route">
+          <RouteMap
+            trip={trip}
+            onEdit={() =>
+              editTrip(trip.id === 'quick' ? 'quick' : 'schedule', trip)
+            }
+          />
+        </div>
+      </div>
     );
   }
   function renderTrips() {
@@ -1000,7 +1011,6 @@ export default function Prototype() {
     return (
       <div className="interior-page">
         <header className="large-header">
-          <span className="eyebrow">A LITTLE AHEAD OF THE ROAD</span>
           <div>
             <h1>Trips</h1>
             <button
@@ -1156,7 +1166,6 @@ export default function Prototype() {
     return (
       <div className="interior-page settings-page">
         <header className="large-header">
-          <span className="eyebrow">MAKE IT YOURS</span>
           <h1>Settings</h1>
           <p>A few preferences. A smoother routine.</p>
         </header>
@@ -1320,6 +1329,24 @@ export default function Prototype() {
               />
             </label>
           </div>
+          <button
+            className="text-button swap-route"
+            type="button"
+            disabled={
+              !draft.from.trim() ||
+              !draft.to.trim() ||
+              draft.from === 'Current location'
+            }
+            onClick={() =>
+              setDraft(current => ({
+                ...current,
+                from: current.to,
+                to: current.from,
+              }))
+            }
+          >
+            Swap start and destination
+          </button>
           <div className="form-pair">
             <label>
               Date
@@ -1441,8 +1468,6 @@ export default function Prototype() {
       <div className="predictions-page">
         {pageHeader('Choose a departure')}
         <div className="page-padding">
-          <span className="eyebrow">A LITTLE FLEXIBILITY GOES A LONG WAY</span>
-          <h2>Find your sweet spot.</h2>
           <p className="page-description">
             {trip.from} → {trip.to}
             <br />
@@ -1463,13 +1488,18 @@ export default function Prototype() {
               >
                 <span>
                   <strong>{time(option.at)}</strong>
-                  <small>
-                    {index === 2
-                      ? 'Recommended'
-                      : option.at <= now
-                      ? 'Already passed'
-                      : 'Choose time'}
-                  </small>
+                  {(option.at <= now ||
+                    index === 2 ||
+                    (trip.arrival &&
+                      option.at + option.drive * 60000 > arrivalAt(trip))) && (
+                    <small>
+                      {option.at <= now
+                        ? 'Already passed'
+                        : index === 2
+                        ? 'Recommended'
+                        : 'After deadline'}
+                    </small>
+                  )}
                 </span>
                 <strong>{option.drive} min</strong>
                 <span>
@@ -1649,35 +1679,41 @@ export default function Prototype() {
   }
   return (
     <div className={`prototype-workspace ${dark ? 'dark-preview' : ''}`}>
-      <header className="preview-toolbar">
+      <header className="preview-toolbar" inert={modalOpen}>
         <a href="/" className="preview-wordmark">
-          <Icon name="car" size={18} /> Wait It Out <span>/ local studio</span>
+          <Icon name="car" size={18} /> Wait It Out <span>Web demo</span>
         </a>
         <div className="preview-tools">
           <select
-            aria-label="Preview phone size"
+            aria-label="Preview layout"
             value={viewport}
             onChange={event =>
               setViewport(event.target.value as typeof viewport)
             }
           >
+            <option value="responsive">Responsive</option>
             <option value="compact">Compact · 375</option>
             <option value="standard">Standard · 390</option>
             <option value="large">Large · 430</option>
           </select>
           <button onClick={simulateTraffic}>Simulate traffic</button>
-          <button onClick={() => setWelcome(true)}>First visit</button>
+          <button
+            onClick={() => {
+              setWelcomeArrival(Boolean(saved.quick.arrival));
+              setWelcome(true);
+            }}
+          >
+            First visit
+          </button>
         </div>
       </header>
-      <div className="studio-caption">
-        <span>LESS TRAFFIC. MORE LIFE.</span>
-        <p>Your next drive, thoughtfully timed.</p>
-      </div>
       <main
-        className={`phone-shell ${viewport}`}
+        className={`phone-shell ${viewport}${
+          !welcome && page === 'main' ? ' has-nav' : ''
+        }`}
         data-theme={dark ? 'dark' : 'light'}
       >
-        <div className="status-bar">
+        <div className="status-bar" aria-hidden="true">
           <span>
             {new Date(now).toLocaleTimeString([], {
               hour: 'numeric',
@@ -1736,7 +1772,7 @@ export default function Prototype() {
             ))}
           </nav>
         )}
-        <div className="home-indicator" />
+        <div className="home-indicator" aria-hidden="true" />
         {toast && (
           <div className="toast" role="status">
             {toast}
@@ -1905,8 +1941,7 @@ export default function Prototype() {
         </datalist>
       </main>
       <footer className="studio-footer">
-        <span className="small-dot" /> LOCAL ONLY{' '}
-        <span>Sample route & traffic · No real notifications</span>
+        Sample routes and traffic · Simulated reminders · Saved in this browser
       </footer>
     </div>
   );

@@ -103,40 +103,26 @@ button:active:not(:disabled) {
 .preview-tools button:hover {
   background: #edf4fb;
 }
-.studio-caption {
-  text-align: center;
-  margin: 26px 0 20px;
-}
-.studio-caption > span {
-  font-size: 9px;
-  letter-spacing: 2.5px;
-  color: #7d8b97;
-  font-weight: 600;
-}
-.studio-caption p {
-  font-family: Georgia, serif;
-  font-size: 25px;
-  letter-spacing: -0.4px;
-  margin-top: 8px;
-  color: #24435e;
-}
 .phone-shell {
-  --bg: #f4f6f9;
+  --bg: #edf2f7;
+  --map-edge: #a5bdd1;
+  --map-halo: #effaff;
+  --map-route: #075bc1;
   --card: #fff;
   --text: #152e48;
-  --muted: #718093;
-  --border: #e6ebf0;
+  --muted: #4f6177;
+  --border: #d5dfe9;
   --blue: #0969da;
   --blue-soft: #edf5ff;
   --navy: #0e3457;
-  --map: #e9eee9;
-  --map-road: #fff;
-  --map-water: #bedce7;
-  --map-park: #cedfbd;
+  --map: #dbe6ef;
+  --map-road: #f4f8fc;
+  --map-water: #adc9e0;
+  --map-park: #c2d9d6;
   position: relative;
   width: 390px;
   height: 844px;
-  margin: auto;
+  margin: 24px auto 0;
   border: 7px solid #1c2228;
   border-radius: 49px;
   overflow: hidden;
@@ -153,18 +139,21 @@ button:active:not(:disabled) {
   height: 932px;
 }
 .phone-shell[data-theme='dark'] {
-  --bg: #0d1723;
-  --card: #162333;
+  --bg: #090e19;
+  --map-edge: #475c7d;
+  --map-halo: #101f31;
+  --map-route: #6df7dd;
+  --card: #111b2b;
   --text: #eff4fa;
   --muted: #a2b1c2;
   --border: #29384b;
-  --blue: #75b0ff;
-  --blue-soft: #1c344e;
-  --navy: #102d48;
-  --map: #253b3d;
-  --map-road: #3b5054;
-  --map-water: #244e67;
-  --map-park: #344f41;
+  --blue: #77f4dd;
+  --blue-soft: #163331;
+  --navy: #101b30;
+  --map: #172337;
+  --map-road: #263950;
+  --map-water: #132035;
+  --map-park: #1d3b41;
   color-scheme: dark;
 }
 .status-bar {
@@ -223,24 +212,6 @@ button:active:not(:disabled) {
   color: white;
   padding: 11px 22px 18px;
 }
-.header-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 24px;
-  letter-spacing: -0.6px;
-  font-weight: 750;
-}
-.brand-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 33px;
-  height: 33px;
-  border-radius: 10px;
-  background: #ffffff13;
-  color: #9fd1ff;
-}
 .demo-tag {
   font-size: 8px;
   letter-spacing: 1px;
@@ -250,25 +221,6 @@ button:active:not(:disabled) {
   background: #ffffff12;
   font-weight: 600;
   white-space: nowrap;
-}
-.header-brand .demo-tag {
-  margin-left: auto;
-  color: #b4c9db;
-}
-.header-greeting {
-  font-size: 11px;
-  color: #c0d1df;
-  line-height: 18px;
-  margin: 8px 0 0 43px;
-}
-.header-greeting > strong {
-  display: block;
-  color: #fff;
-  font-size: 13px;
-}
-.header-greeting > strong > span {
-  font-weight: 400;
-  color: #c0d1df;
 }
 .route-map {
   height: 205px;
@@ -285,12 +237,12 @@ button:active:not(:disabled) {
 .map-label {
   font-size: 11px;
   letter-spacing: 1px;
-  fill: #647d7e;
+  fill: var(--muted);
   font-weight: 600;
 }
 .map-small {
   font-size: 9px;
-  fill: #768c8e;
+  fill: var(--muted);
 }
 .route-fields {
   position: absolute;
@@ -378,28 +330,12 @@ button:active:not(:disabled) {
 .home-content {
   padding: 0 17px;
 }
-.route-caption {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 9px;
-  color: var(--muted);
-  padding: 13px 2px;
-}
-.route-caption > span {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
 .small-dot {
   width: 5px;
   height: 5px;
   border-radius: 50%;
   display: inline-block;
   background: #8da5b8;
-}
-.route-caption button {
-  font-size: 10px;
 }
 .text-button {
   display: inline-flex;
@@ -434,14 +370,14 @@ button:active:not(:disabled) {
   display: flex;
   color: var(--blue);
 }
-.departure-card h1 {
+.departure-card h2 {
   font-size: 22px;
   line-height: 1.15;
   font-weight: 500;
   letter-spacing: -0.65px;
   margin-top: 18px;
 }
-.departure-card h1 > span {
+.departure-card h2 > span {
   display: block;
   font-size: 42px;
   line-height: 1.2;
@@ -449,7 +385,7 @@ button:active:not(:disabled) {
   letter-spacing: -1.6px;
   margin-top: 2px;
 }
-.departure-card h1 br {
+.departure-card h2 br {
   display: none;
 }
 .departure-reason {
@@ -533,7 +469,8 @@ button:active:not(:disabled) {
   background: #194c77;
 }
 .phone-shell[data-theme='dark'] .primary {
-  background: #2c76c9;
+  background: #77f4dd;
+  color: #06231f;
 }
 .secondary {
   background: var(--blue-soft);
@@ -683,7 +620,7 @@ button:active:not(:disabled) {
   font-size: 8px;
   font-weight: 600;
   letter-spacing: 1px;
-  color: #7e8d9a;
+  color: #4f6177;
   margin-top: 24px;
 }
 .studio-footer > span:last-child {
@@ -1432,28 +1369,18 @@ legend {
 .welcome-page {
   padding: 23px;
 }
-.welcome-logo {
-  width: 47px;
-  height: 47px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  background: var(--navy);
-  color: white;
-  margin-bottom: 21px;
-}
 .welcome-page > .eyebrow {
   font-size: 9px;
   color: var(--muted);
 }
-.welcome-page > h1 {
+.welcome-intro h1 {
   font-size: 36px;
   line-height: 1.12;
   letter-spacing: -1.4px;
   margin-top: 13px;
   font-weight: 750;
 }
-.welcome-page > p {
+.welcome-intro p {
   font-size: 13px;
   line-height: 21px;
   color: var(--muted);
@@ -1474,7 +1401,7 @@ legend {
 .welcome-illustration .map-demo {
   font-size: 7px;
 }
-.welcome-page form > label {
+.welcome-actions form > label {
   font-size: 15px;
   font-weight: 650;
 }
@@ -1531,14 +1458,6 @@ legend {
   font-size: 11px;
   padding: 8px;
 }
-.welcome-note {
-  display: block;
-  text-align: center;
-  font-size: 9px;
-  color: var(--muted);
-  margin-top: 8px;
-  line-height: 17px;
-}
 .empty-home {
   padding: 30px 20px 20px;
   text-align: center;
@@ -1557,17 +1476,19 @@ legend {
   margin: 13px auto 0;
 }
 .dark-preview {
-  background: radial-gradient(ellipse at 50% 35%, #273a4a, #1b2630 65%);
+  background-color: #080e19;
+  background-image: radial-gradient(
+    ellipse at 15% 0%,
+    #152943 0%,
+    transparent 58%
+  );
 }
 .dark-preview .preview-toolbar {
-  background: #182632;
+  background: #0e1725;
   border-color: #34424d;
 }
 .dark-preview .preview-wordmark {
   color: #e2eaf1;
-}
-.dark-preview .studio-caption p {
-  color: #d8e2ea;
 }
 .dark-preview .preview-tools button,
 .dark-preview .preview-tools select {
@@ -1577,12 +1498,6 @@ legend {
 }
 .dark-preview .phone-shell {
   box-shadow: 0 0 0 2px #657887, 0 0 0 5px #293b49, 0 24px 65px #0005;
-}
-@media (min-width: 1450px) {
-  .studio-caption {
-    margin-top: 36px;
-    margin-bottom: 26px;
-  }
 }
 @media (max-width: 620px) {
   .preview-toolbar {
@@ -1603,12 +1518,6 @@ legend {
     font-size: 10px;
     padding: 6px 8px;
   }
-  .studio-caption {
-    margin: 19px 0;
-  }
-  .studio-caption p {
-    font-size: 20px;
-  }
   .phone-shell,
   .phone-shell.compact,
   .phone-shell.large {
@@ -1620,7 +1529,7 @@ legend {
     font-size: 7px;
     line-height: 15px;
   }
-  .departure-card h1 > span {
+  .departure-card h2 > span {
     font-size: 39px;
   }
 }
@@ -1628,5 +1537,274 @@ legend {
   * {
     scroll-behavior: auto !important;
     transition: none !important;
+  }
+}
+
+.home-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.home-header {
+  background: transparent;
+  color: var(--text);
+  padding: 21px 18px 0;
+}
+.home-header h1 {
+  font-size: clamp(24px, 3.5vw, 38px);
+  letter-spacing: -0.045em;
+}
+.home-header p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.home-route {
+  margin-inline: 17px;
+}
+.home-route .route-map {
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+.departure-card {
+  background: radial-gradient(
+      ellipse at 95% 0%,
+      var(--blue-soft),
+      transparent 66%
+    ),
+    var(--card);
+  border-top-color: color-mix(in srgb, var(--blue) 54%, var(--border));
+}
+.departure-card h2 > span {
+  color: var(--blue);
+  font-size: clamp(38px, 5.6vw, 62px);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.055em;
+}
+.arrival-warning {
+  margin-top: 12px;
+  padding: 10px;
+  border-left: 3px solid currentColor;
+  color: #874716;
+  font-size: 13px;
+}
+[data-theme='dark'] .arrival-warning {
+  color: #ffc38d;
+}
+.map-demo {
+  color: var(--text);
+  background: var(--card);
+  border-color: var(--border);
+}
+.route-fields button {
+  min-height: 44px;
+}
+.map-edit {
+  width: 44px;
+  height: 44px;
+}
+.preview-wordmark {
+  font-size: 15px;
+}
+.preview-tools button,
+.preview-tools select {
+  min-height: 38px;
+  font-size: 12px;
+}
+.preview-tools button:hover,
+.preview-tools select:hover {
+  border-color: #5485b3;
+}
+.studio-footer {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-align: center;
+}
+.dark-preview .studio-footer {
+  color: #a2b1c2;
+}
+.dark-preview .preview-tools button:hover {
+  background: #30495f;
+}
+.floating-nav button {
+  font-size: 12px;
+}
+.welcome-intro h1 {
+  margin-top: 0;
+}
+.welcome-intro h1 span {
+  color: var(--blue);
+}
+.welcome-actions form {
+  display: grid;
+  gap: 12px;
+}
+.welcome-actions form > label,
+.welcome-actions .input-icon,
+.welcome-actions .quick-picks,
+.welcome-actions .arrival-add {
+  margin: 0;
+}
+.welcome-actions .quick-picks button {
+  min-height: 38px;
+}
+.phone-shell.responsive {
+  width: min(1120px, calc(100% - 40px));
+  max-width: none;
+  height: auto;
+  min-height: 640px;
+  border: 1px solid var(--border);
+  border-radius: 26px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 18px 70px #06152526;
+}
+.responsive .status-bar,
+.responsive .home-indicator {
+  display: none;
+}
+.responsive .phone-scroll {
+  height: auto;
+  flex: 1;
+  overflow: visible;
+  padding-bottom: 30px;
+}
+.responsive.has-nav .phone-scroll {
+  padding-bottom: 92px;
+}
+.responsive .floating-nav {
+  bottom: 14px;
+  width: min(420px, calc(100% - 32px));
+  left: 50%;
+  transform: translateX(-50%);
+  border-color: var(--border);
+}
+.responsive .interior-page,
+.responsive .editor-page,
+.responsive .predictions-page,
+.responsive .phone-scroll > div:not([class]) {
+  width: min(100%, 680px);
+  margin-inline: auto;
+}
+.responsive .sheet-backdrop {
+  position: fixed;
+}
+.responsive .bottom-sheet {
+  width: min(100%, 500px);
+  margin-inline: auto;
+}
+.responsive .toast {
+  position: fixed;
+  bottom: 22px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  z-index: 25;
+}
+@media (min-width: 780px) {
+  .responsive .home-dashboard {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+    grid-template-areas: 'header header' 'content route';
+    align-items: start;
+    padding: 30px;
+    gap: 22px;
+  }
+  .responsive .home-header {
+    grid-area: header;
+    padding: 0;
+  }
+  .responsive .home-route {
+    grid-area: route;
+    margin: 0;
+  }
+  .responsive .home-route .route-map {
+    height: auto;
+    aspect-ratio: 1.35;
+  }
+  .responsive .route-fields {
+    inset: 16px 16px auto;
+  }
+  .responsive .home-content {
+    grid-area: content;
+    padding: 0;
+  }
+  .responsive .departure-card {
+    padding: 24px;
+  }
+  .responsive .welcome-page {
+    min-height: 590px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-areas: 'intro map' 'actions map';
+    align-content: center;
+    align-items: start;
+    gap: 28px 36px;
+    padding: clamp(30px, 5vw, 64px);
+  }
+  .responsive .welcome-intro {
+    grid-area: intro;
+  }
+  .responsive .welcome-intro h1 {
+    font-size: clamp(42px, 6vw, 76px);
+    letter-spacing: -0.065em;
+    line-height: 1.01;
+  }
+  .responsive .welcome-intro p {
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  .responsive .welcome-actions {
+    grid-area: actions;
+    padding: 20px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+  }
+  .responsive .welcome-illustration {
+    grid-area: map;
+    align-self: stretch;
+    margin: 0;
+    display: flex;
+  }
+  .responsive .welcome-illustration .route-map {
+    height: auto;
+    min-height: 370px;
+    flex: 1;
+    border-radius: 22px;
+    border: 1px solid var(--border);
+  }
+}
+@media (max-width: 620px) {
+  .phone-shell.responsive {
+    width: 100%;
+    margin-top: 0;
+    border-radius: 0;
+    border-inline: 0;
+    min-height: 75dvh;
+  }
+}
+.swap-route {
+  min-height: 40px;
+  margin-top: 4px;
+}
+.responsive .toast {
+  top: 76px;
+  bottom: auto;
+  pointer-events: none;
+}
+@media (max-width: 779px) {
+  .responsive.has-nav .floating-nav {
+    position: fixed;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .prototype-workspace:has(.responsive.has-nav) {
+    padding-bottom: 92px;
+  }
+  .responsive .toast {
+    top: 112px;
   }
 }
