@@ -117,7 +117,18 @@ function read(): Saved {
   return initial();
 }
 function weekStart(date: string) {
-  return addDays(date, -((parseDate(date).getDay() + 6) % 7));
+  return addDays(date, -parseDate(date).getDay());
+}
+
+function daysInMonth(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+}
+
+function addMonths(date: string, months: number) {
+  const day = parseDate(date);
+  const target = new Date(day.getFullYear(), day.getMonth() + months, 1, 12);
+  target.setDate(Math.min(day.getDate(), daysInMonth(target)));
+  return localDate(target);
 }
 
 function matches(trip: Trip, date: string) {
@@ -426,7 +437,7 @@ export default function Prototype() {
   );
   const [now, setNow] = useState(Date.now());
   const [selectedDate, setSelectedDate] = useState(today());
-  const [week, setWeek] = useState(() => weekStart(today()));
+  const [calendarView, setCalendarView] = useState<'week' | 'month'>('week');
   const [draft, setDraft] = useState<Trip>(defaultTrip);
   const [editMode, setEditMode] = useState<'quick' | 'schedule'>('quick');
   const [reminderOpen, setReminderOpen] = useState(false);
@@ -565,10 +576,6 @@ export default function Prototype() {
     setPage('main');
     setPlaceDraft(null);
   }
-  function showDate(date: string) {
-    setSelectedDate(date);
-    setWeek(weekStart(date));
-  }
   function editTrip(mode: 'quick' | 'schedule', value?: Trip) {
     setEditMode(mode);
     setDraft(
@@ -595,7 +602,7 @@ export default function Prototype() {
       const firstDate = Array.from({ length: 7 }, (_, index) =>
         addDays(draft.date, index),
       ).find(date => matches(draft, date));
-      showDate(firstDate ?? draft.date);
+      setSelectedDate(firstDate ?? draft.date);
       setTab('trips');
       setActiveScheduled(null);
       setShowQuick(false);
@@ -1038,6 +1045,19 @@ export default function Prototype() {
     );
   }
   function renderTrips() {
+    const monthView = calendarView === 'month';
+    const selectedDay = parseDate(selectedDate);
+    const firstDate = monthView
+      ? `${selectedDate.slice(0, 7)}-01`
+      : weekStart(selectedDate);
+    const dates = Array.from(
+      { length: monthView ? daysInMonth(selectedDay) : 7 },
+      (_, index) => addDays(firstDate, index),
+    );
+    const moveCalendar = (direction: number) =>
+      setSelectedDate(date =>
+        monthView ? addMonths(date, direction) : addDays(date, 7 * direction),
+      );
     const dayTrips = saved.trips
       .filter(item => matches(item, selectedDate))
       .sort((a, b) => a.arrival.localeCompare(b.arrival));
@@ -1054,79 +1074,100 @@ export default function Prototype() {
               <Icon name="plus" />
             </button>
           </div>
-          <p>Your plans, with time to spare.</p>
         </header>
+        <div
+          className="segmented calendar-views"
+          role="group"
+          aria-label="Calendar view"
+        >
+          {(['week', 'month'] as const).map(view => (
+            <button
+              key={view}
+              aria-pressed={calendarView === view}
+              className={calendarView === view ? 'selected' : ''}
+              onClick={() => setCalendarView(view)}
+            >
+              {view === 'week' ? 'Week' : 'Month'}
+            </button>
+          ))}
+        </div>
         <div className="calendar-heading">
           <button
             className="icon-button"
-            aria-label="Previous week"
-            onClick={() => showDate(addDays(selectedDate, -7))}
+            aria-label={`Previous ${calendarView}`}
+            onClick={() => moveCalendar(-1)}
           >
             <Icon name="back" size={17} />
           </button>
-          <strong>
-            {parseDate(week).toLocaleDateString([], {
+          <strong aria-live="polite">
+            {selectedDay.toLocaleDateString([], {
               month: 'long',
               year: 'numeric',
             })}
           </strong>
           <button
             className="icon-button"
-            aria-label="Next week"
-            onClick={() => showDate(addDays(selectedDate, 7))}
+            aria-label={`Next ${calendarView}`}
+            onClick={() => moveCalendar(1)}
           >
             <Icon name="chevron" size={17} />
           </button>
         </div>
-        <div className="calendar-strip">
-          {Array.from({ length: 7 }, (_, index) => addDays(week, index)).map(
-            date => {
-              const trips = saved.trips.filter(item => matches(item, date));
-              const colors = new Set(
-                trips.map(item => item.color ?? defaultTripColor),
-              );
-              return (
-                <button
-                  key={date}
-                  aria-pressed={selectedDate === date}
-                  aria-label={parseDate(date).toLocaleDateString([], {
-                    weekday: 'long',
-                    month: 'long',
-                    day: 'numeric',
-                  })}
-                  aria-describedby={
-                    trips.length ? `trip-count-${date}` : undefined
-                  }
-                  onClick={() => setSelectedDate(date)}
-                >
+        <div className={`calendar-strip${monthView ? ' calendar-month' : ''}`}>
+          {monthView &&
+            ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
+              <small key={day} className="calendar-weekday" aria-hidden="true">
+                {day}
+              </small>
+            ))}
+          {dates.map((date, index) => {
+            const trips = saved.trips.filter(item => matches(item, date));
+            const colors = new Set(
+              trips.map(item => item.color ?? defaultTripColor),
+            );
+            return (
+              <button
+                key={date}
+                style={
+                  monthView && index === 0
+                    ? { gridColumnStart: parseDate(date).getDay() + 1 }
+                    : undefined
+                }
+                aria-pressed={selectedDate === date}
+                aria-label={parseDate(date).toLocaleDateString([], {
+                  weekday: 'long',
+                  month: 'long',
+                  day: 'numeric',
+                })}
+                aria-describedby={
+                  trips.length ? `trip-count-${date}` : undefined
+                }
+                onClick={() => setSelectedDate(date)}
+              >
+                {!monthView && (
                   <small>
                     {parseDate(date).toLocaleDateString([], {
                       weekday: 'short',
                     })}
                   </small>
-                  <strong>{parseDate(date).getDate()}</strong>
-                  <span className="trip-markers" aria-hidden="true">
-                    {[...colors].map(color => (
-                      <span
-                        key={color}
-                        style={{ backgroundColor: tripColors[color] }}
-                      />
-                    ))}
-                  </span>
-                  <span
-                    className="calendar-trip-count"
-                    id={`trip-count-${date}`}
-                  >
-                    {trips.length > 0
-                      ? `${trips.length} ${
-                          trips.length === 1 ? 'trip' : 'trips'
-                        }`
-                      : ''}
-                  </span>
-                </button>
-              );
-            },
-          )}
+                )}
+                <strong>{parseDate(date).getDate()}</strong>
+                <span className="trip-markers" aria-hidden="true">
+                  {[...colors].map(color => (
+                    <span
+                      key={color}
+                      style={{ backgroundColor: tripColors[color] }}
+                    />
+                  ))}
+                </span>
+                <span className="calendar-trip-count" id={`trip-count-${date}`}>
+                  {trips.length > 0
+                    ? `${trips.length} ${trips.length === 1 ? 'trip' : 'trips'}`
+                    : ''}
+                </span>
+              </button>
+            );
+          })}
         </div>
         <div className="day-heading">
           <h2>
@@ -1138,7 +1179,10 @@ export default function Prototype() {
                   day: 'numeric',
                 })}
           </h2>
-          <button className="text-button" onClick={() => showDate(today())}>
+          <button
+            className="text-button"
+            onClick={() => setSelectedDate(today())}
+          >
             Today
           </button>
         </div>

@@ -1854,3 +1854,35 @@ legend {
     top: 112px;
   }
 }
+
+.calendar-views {
+  width: min(100%, 240px);
+  margin: 14px 0 10px;
+}
+.calendar-views button {
+  min-height: 38px;
+}
+.calendar-views button.selected {
+  background: var(--selected-day);
+  color: var(--selected-day-text);
+}
+.calendar-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.calendar-month .calendar-weekday {
+  text-align: center;
+  padding: 4px 0;
+  font-weight: 650;
+}
+.calendar-month button {
+  background: var(--card);
+  border-color: var(--border);
+  border-radius: 10px;
+  min-height: 44px;
+  gap: 4px;
+  padding: 6px 0;
+}
+.calendar-month button strong {
+  font-size: 14px;
+}
