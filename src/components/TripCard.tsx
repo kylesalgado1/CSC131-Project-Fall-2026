@@ -44,7 +44,7 @@ export function TripCard({
         onPress={onPressFrom}
         style={styles.row}
       >
-        <View style={[styles.dot, { backgroundColor: theme.tone.go }]} />
+        <View style={[styles.dot, { backgroundColor: theme.muted }]} />
         <View style={styles.text}>
           <Text style={[styles.label, { color: theme.muted }]}>FROM</Text>
           <Text numberOfLines={1} style={[styles.value, { color: theme.text }]}>
@@ -68,7 +68,7 @@ export function TripCard({
         onPress={onPressTo}
         style={styles.row}
       >
-        <View style={[styles.square, { backgroundColor: theme.tone.late }]} />
+        <View style={[styles.square, { backgroundColor: theme.accent }]} />
         <View style={styles.text}>
           <Text style={[styles.label, { color: theme.muted }]}>TO</Text>
           <Text

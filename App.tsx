@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import {
@@ -19,6 +20,7 @@ import { LatLng } from './src/api/types';
 import { Attribution } from './src/components/Attribution';
 import { Collapsible } from './src/components/Collapsible';
 import { DemoPanel } from './src/components/DemoPanel';
+import { Welcome } from './src/components/Welcome';
 import { EmptyState } from './src/components/EmptyState';
 import { Notice } from './src/components/Notice';
 import { PlaceSearchModal } from './src/components/PlaceSearchModal';
@@ -38,18 +40,48 @@ import { LocationError } from './src/location/errors';
 import { startLabel, swapped } from './src/trip/types';
 
 interface Props {
+  initialSource?: VerdictSource;
+  previewOnboarding?: boolean;
   /** For tests. */
   baseUrl?: string;
   fetchFn?: typeof fetch;
   locate?: () => Promise<LatLng>;
 }
 
-function Screen({ baseUrl = defaultBaseUrl(), fetchFn, locate }: Props) {
+function Screen({
+  baseUrl = defaultBaseUrl(),
+  fetchFn,
+  locate,
+  initialSource = 'live',
+  previewOnboarding = false,
+}: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { trip, recents, ready, setFrom, setTo, swap } = useTrip();
-  const [source, setSource] = useState<VerdictSource>('live');
+  const [source, setSource] = useState<VerdictSource>(initialSource);
   const [settings, setSettings] = useState<VerdictSettings>(DEFAULT_SETTINGS);
+  const [welcome, setWelcome] = useState<boolean | undefined>(
+    previewOnboarding ? true : undefined,
+  );
+  useEffect(() => {
+    let active = true;
+    if (!previewOnboarding) {
+      AsyncStorage.getItem('waitItOut.welcome.v1')
+        .catch(() => null)
+        .then(value => {
+          if (active) {
+            setWelcome(value !== 'done');
+          }
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [previewOnboarding]);
+  const finishWelcome = () => {
+    setWelcome(false);
+    AsyncStorage.setItem('waitItOut.welcome.v1', 'done').catch(() => {});
+  };
   const [picking, setPicking] = useState<'from' | 'to' | undefined>();
   // Where the phone last was, used to rank place search results.
   const [located, setLocated] = useState<LatLng | undefined>();
@@ -64,7 +96,10 @@ function Screen({ baseUrl = defaultBaseUrl(), fetchFn, locate }: Props) {
 
   const state = useVerdict({
     source,
-    trip,
+    trip:
+      source === 'live' && welcome !== false
+        ? { ...trip, to: undefined }
+        : trip,
     settings,
     baseUrl,
     fetchFn,
@@ -92,145 +127,167 @@ function Screen({ baseUrl = defaultBaseUrl(), fetchFn, locate }: Props) {
         />
       }
     >
-      <Text style={[styles.title, { color: theme.text }]}>Wait It Out</Text>
-      <Text style={[styles.subtitle, { color: theme.muted }]}>
-        Know when to leave
-      </Text>
-
-      <TripCard
-        fromLabel={startLabel(trip.from)}
-        fromIsCurrent={trip.from.kind === 'current'}
-        locating={state.locating}
-        toLabel={trip.to?.name}
-        onPressFrom={() => setPicking('from')}
-        onPressTo={() => setPicking('to')}
-        onSwap={swapped(trip) ? swap : undefined}
-      />
-
-      <TimeLimits
-        leaveAfter={settings.leaveAfter}
-        leaveBy={settings.leaveBy}
-        arriveBy={settings.arriveBy}
-        onChange={(field, time) =>
-          setSettings(current => ({ ...current, [field]: time }))
-        }
-      />
-
-      {!live ? (
-        <Notice kind="info" title="Sample data">
-          This is a made-up answer to show what the screen looks like. It is not
-          live traffic, and it ignores the trip above.
-        </Notice>
-      ) : null}
-
-      {change ? (
-        <Notice kind="update" title="Advice changed">
-          {change}
-        </Notice>
-      ) : null}
-
-      {locationError ? (
-        <Notice
-          kind="error"
-          title="Can't find your location"
-          actions={[
-            ...(locationError.problem === 'denied'
-              ? [
-                  {
-                    label: 'Open Settings',
-                    onPress: () => Linking.openSettings(),
-                  },
-                ]
-              : []),
-            {
-              label: 'Choose a starting address',
-              onPress: () => setPicking('from'),
-            },
-            { label: 'Try again', onPress: state.refresh },
-          ]}
-        >
-          {locationError.message}
-        </Notice>
-      ) : error ? (
-        <Notice
-          kind="error"
-          title={response ? 'Could not refresh' : 'Something went wrong'}
-        >
-          {response
-            ? `${error.message} Showing the last answer.`
-            : error.message}
-        </Notice>
-      ) : null}
-
-      {!ready ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={theme.accent} />
-        </View>
-      ) : live && !trip.to ? (
-        <EmptyState
-          onChooseDestination={() => setPicking('to')}
+      {ready && welcome === true && (previewOnboarding || source === 'live') ? (
+        <Welcome
+          destination={trip.to}
+          recents={recents}
+          arriveBy={settings.arriveBy}
+          onSearch={() => setPicking('to')}
           onPick={setTo}
+          onTime={arriveBy =>
+            setSettings(current => ({ ...current, arriveBy }))
+          }
+          onFinish={finishWelcome}
         />
-      ) : loading && !error ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={theme.accent} />
-          <Text style={[styles.loadingText, { color: theme.muted }]}>
-            {state.locating
-              ? 'Finding your location...'
-              : 'Checking traffic for the next three hours...'}
+      ) : (
+        <>
+          <Text style={[styles.title, { color: theme.text }]}>Wait It Out</Text>
+          <Text style={[styles.subtitle, { color: theme.muted }]}>
+            Know when to leave
           </Text>
-        </View>
-      ) : null}
 
-      {response ? (
-        <View style={styles.verdict}>
-          <VerdictCard verdict={response.verdict} />
-          <WaitPlan
-            verdict={response.verdict}
-            baseUrl={baseUrl}
-            located={located}
-            locate={locate}
-            fetchFn={fetchFn}
+          {response ? (
+            <View style={styles.verdict}>
+              <VerdictCard verdict={response.verdict} />
+            </View>
+          ) : null}
+          <TripCard
+            fromLabel={startLabel(trip.from)}
+            fromIsCurrent={trip.from.kind === 'current'}
+            locating={state.locating}
+            toLabel={trip.to?.name}
+            onPressFrom={() => setPicking('from')}
+            onPressTo={() => setPicking('to')}
+            onSwap={swapped(trip) ? swap : undefined}
           />
-        </View>
-      ) : null}
 
-      {updatedAt ? (
-        <View style={styles.footer}>
-          <Text style={[styles.updated, { color: theme.muted }]}>
-            Updated {formatTime(updatedAt)}
-            {live ? ' · refreshes every 5 minutes' : ''}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={state.refresh}
-            disabled={refreshing}
+          <TimeLimits
+            leaveAfter={settings.leaveAfter}
+            leaveBy={settings.leaveBy}
+            arriveBy={settings.arriveBy}
+            onChange={(field, time) =>
+              setSettings(current => ({ ...current, [field]: time }))
+            }
+          />
+
+          {!live ? (
+            <Notice kind="info" title="Sample data">
+              This is a made-up answer to show what the screen looks like. It is
+              not live traffic, and it ignores the trip above.
+            </Notice>
+          ) : null}
+
+          {change ? (
+            <Notice kind="update" title="Advice changed">
+              {change}
+            </Notice>
+          ) : null}
+
+          {locationError ? (
+            <Notice
+              kind="error"
+              title="Can't find your location"
+              actions={[
+                ...(locationError.problem === 'denied'
+                  ? [
+                      {
+                        label: 'Open Settings',
+                        onPress: () => Linking.openSettings(),
+                      },
+                    ]
+                  : []),
+                {
+                  label: 'Choose a starting address',
+                  onPress: () => setPicking('from'),
+                },
+                { label: 'Try again', onPress: state.refresh },
+              ]}
+            >
+              {locationError.message}
+            </Notice>
+          ) : error ? (
+            <Notice
+              kind="error"
+              title={response ? 'Could not refresh' : 'Something went wrong'}
+            >
+              {response
+                ? `${error.message} Showing the last answer.`
+                : error.message}
+            </Notice>
+          ) : null}
+
+          {!ready || welcome === undefined ? (
+            <View style={styles.loading}>
+              <ActivityIndicator color={theme.accent} />
+            </View>
+          ) : live && !trip.to ? (
+            <EmptyState
+              onChooseDestination={() => setPicking('to')}
+              onPick={setTo}
+            />
+          ) : loading && !error ? (
+            <View style={styles.loading}>
+              <ActivityIndicator color={theme.accent} />
+              <Text style={[styles.loadingText, { color: theme.muted }]}>
+                {state.locating
+                  ? 'Finding your location...'
+                  : 'Checking traffic for the next three hours...'}
+              </Text>
+            </View>
+          ) : null}
+
+          {response ? (
+            <View style={styles.verdict}>
+              <WaitPlan
+                verdict={response.verdict}
+                baseUrl={baseUrl}
+                located={located}
+                locate={locate}
+                fetchFn={fetchFn}
+              />
+            </View>
+          ) : null}
+
+          {updatedAt ? (
+            <View style={styles.footer}>
+              <Text style={[styles.updated, { color: theme.muted }]}>
+                Updated {formatTime(updatedAt)}
+                {live ? ' · refreshes every 5 minutes' : ''}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={state.refresh}
+                disabled={refreshing}
+              >
+                <Text style={[styles.refresh, { color: theme.accent }]}>
+                  {refreshing ? 'Refreshing...' : 'Refresh now'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {response && live ? <Attribution /> : null}
+
+          <Collapsible
+            title="Preferences"
+            summary={summarizeSettings(settings)}
           >
-            <Text style={[styles.refresh, { color: theme.accent }]}>
-              {refreshing ? 'Refreshing...' : 'Refresh now'}
+            <PreferencesPanel settings={settings} onChange={setSettings} />
+          </Collapsible>
+
+          <Collapsible
+            title="Demo options"
+            summary={live ? 'Live traffic' : 'Showing a sample'}
+          >
+            <DemoPanel source={source} onChange={setSource} />
+          </Collapsible>
+
+          {live ? (
+            <Text style={[styles.server, { color: theme.muted }]}>
+              Server: {baseUrl}
             </Text>
-          </Pressable>
-        </View>
-      ) : null}
-      {response && live ? <Attribution /> : null}
-
-      <Collapsible title="Preferences" summary={summarizeSettings(settings)}>
-        <PreferencesPanel settings={settings} onChange={setSettings} />
-      </Collapsible>
-
-      <Collapsible
-        title="Demo options"
-        summary={live ? 'Live traffic' : 'Showing a sample'}
-      >
-        <DemoPanel source={source} onChange={setSource} />
-      </Collapsible>
-
-      {live ? (
-        <Text style={[styles.server, { color: theme.muted }]}>
-          Server: {baseUrl}
-        </Text>
-      ) : null}
-
+          ) : null}
+        </>
+      )}
       <PlaceSearchModal
         visible={picking !== undefined}
         mode={picking ?? 'to'}

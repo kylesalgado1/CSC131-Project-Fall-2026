@@ -310,6 +310,8 @@ describe('a plan that starts later, because the user cannot leave yet', () => {
       'Earliest',
       'Wait until 10:00 AM',
     ]);
+    const utc = { locale: 'en-US', timeZone: 'UTC' };
+    expect(optionViews(verdict, utc)[1].title).toBe(headline(verdict, utc));
   });
 
   it('says leave at that time when traffic changes', () => {

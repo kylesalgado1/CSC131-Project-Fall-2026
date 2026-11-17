@@ -36,8 +36,10 @@ export function VerdictCard({ verdict, timeOptions }: Props) {
         { backgroundColor: theme.card, borderColor: theme.border },
       ]}
     >
-      <View style={[styles.stripe, { backgroundColor: tone }]} />
       <View style={styles.body}>
+        <Text style={[styles.eyebrow, { color: theme.muted }]}>
+          YOUR BEST TIME TO LEAVE
+        </Text>
         <Text
           accessibilityRole="header"
           style={[styles.headline, { color: tone }]}
@@ -128,6 +130,9 @@ function OptionBox({
       <Text style={[styles.optionTitle, { color: theme.text }]}>
         {option.title}
       </Text>
+      {option.recommended ? (
+        <Text style={[styles.optionTitle, { color: tone }]}>Recommended</Text>
+      ) : null}
       <Text style={[styles.optionLine, { color: theme.text }]}>
         {option.leave}
       </Text>
@@ -148,9 +153,14 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     flexDirection: 'row',
   },
-  stripe: { width: 8 },
-  body: { flex: 1, padding: 18 },
-  headline: { fontSize: 34, fontWeight: '800', letterSpacing: -0.5 },
+  eyebrow: {
+    fontSize: 10,
+    letterSpacing: 1.5,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  body: { flex: 1, padding: 22 },
+  headline: { fontSize: 38, fontWeight: '800', letterSpacing: -0.5 },
   reason: { fontSize: 16, lineHeight: 23, marginTop: 6 },
   warning: { fontSize: 16, fontWeight: '700', marginTop: 10 },
   options: { flexDirection: 'row', marginTop: 16, gap: 10 },
