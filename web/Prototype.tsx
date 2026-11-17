@@ -105,13 +105,24 @@ function read(): Saved {
   }
   return initial();
 }
-const matches = (trip: Trip, date: string) =>
-  date >= trip.date &&
-  (trip.repeat === 'Once'
-    ? trip.date === date
-    : trip.repeat === 'Weekdays'
-    ? [1, 2, 3, 4, 5].includes(parseDate(date).getDay())
-    : trip.days.includes(parseDate(date).getDay()));
+function weekStart(date: string) {
+  return addDays(date, -((parseDate(date).getDay() + 6) % 7));
+}
+
+function matches(trip: Trip, date: string) {
+  if (date < trip.date) {
+    return false;
+  }
+  const day = parseDate(date).getDay();
+  switch (trip.repeat) {
+    case 'Once':
+      return date === trip.date;
+    case 'Weekdays':
+      return day >= 1 && day <= 5;
+    case 'Custom':
+      return trip.days.includes(day);
+  }
+}
 function arrivalAt(trip: Trip, date = trip.date) {
   return new Date(`${date}T${trip.arrival}:00`).getTime();
 }
@@ -404,7 +415,7 @@ export default function Prototype() {
   );
   const [now, setNow] = useState(Date.now());
   const [selectedDate, setSelectedDate] = useState(today());
-  const [week, setWeek] = useState(today());
+  const [week, setWeek] = useState(() => weekStart(today()));
   const [draft, setDraft] = useState<Trip>(defaultTrip);
   const [editMode, setEditMode] = useState<'quick' | 'schedule'>('quick');
   const [reminderOpen, setReminderOpen] = useState(false);
@@ -418,7 +429,10 @@ export default function Prototype() {
     () => window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
   const [placeDraft, setPlaceDraft] = useState<Place | null>(null);
-  const [activeScheduled, setActiveScheduled] = useState<string | null>(null);
+  const [activeScheduled, setActiveScheduled] = useState<{
+    id: string;
+    date: string;
+  } | null>(null);
   const [showQuick, setShowQuick] = useState(false);
   const modalOpen = reminderOpen || placeDraft !== null;
   useEffect(() => {
@@ -490,11 +504,12 @@ export default function Prototype() {
     (saved.preferences.theme === 'system' && systemDark);
   const next = nextScheduled(saved.trips, now);
   const selectedScheduled = saved.trips.find(
-    trip => trip.id === activeScheduled,
+    trip =>
+      activeScheduled?.id === trip.id && matches(trip, activeScheduled.date),
   );
   const trip =
-    !showQuick && selectedScheduled
-      ? { ...selectedScheduled, date: selectedDate }
+    !showQuick && selectedScheduled && activeScheduled
+      ? { ...selectedScheduled, date: activeScheduled.date }
       : !showQuick && saved.preferences.home === 'next' && next
       ? next
       : saved.quick;
@@ -539,6 +554,10 @@ export default function Prototype() {
     setPage('main');
     setPlaceDraft(null);
   }
+  function showDate(date: string) {
+    setSelectedDate(date);
+    setWeek(weekStart(date));
+  }
   function editTrip(mode: 'quick' | 'schedule', value?: Trip) {
     setEditMode(mode);
     setDraft(
@@ -562,8 +581,10 @@ export default function Prototype() {
         departure: null,
         notice: null,
       }));
-      setSelectedDate(draft.date);
-      setWeek(draft.date);
+      const firstDate = Array.from({ length: 7 }, (_, index) =>
+        addDays(draft.date, index),
+      ).find(date => matches(draft, date));
+      showDate(firstDate ?? draft.date);
       setTab('trips');
       setActiveScheduled(null);
       setShowQuick(false);
@@ -996,9 +1017,10 @@ export default function Prototype() {
         <div className="home-route">
           <RouteMap
             trip={trip}
-            onEdit={() =>
-              editTrip(trip.id === 'quick' ? 'quick' : 'schedule', trip)
-            }
+            onEdit={() => {
+              const series = saved.trips.find(item => item.id === trip.id);
+              editTrip(series ? 'schedule' : 'quick', series ?? saved.quick);
+            }}
           />
         </div>
       </div>
@@ -1027,7 +1049,7 @@ export default function Prototype() {
           <button
             className="icon-button"
             aria-label="Previous week"
-            onClick={() => setWeek(addDays(week, -7))}
+            onClick={() => showDate(addDays(selectedDate, -7))}
           >
             <Icon name="back" size={17} />
           </button>
@@ -1040,7 +1062,7 @@ export default function Prototype() {
           <button
             className="icon-button"
             aria-label="Next week"
-            onClick={() => setWeek(addDays(week, 7))}
+            onClick={() => showDate(addDays(selectedDate, 7))}
           >
             <Icon name="chevron" size={17} />
           </button>
@@ -1052,12 +1074,15 @@ export default function Prototype() {
                 key={date}
                 className={selectedDate === date ? 'active' : ''}
                 aria-pressed={selectedDate === date}
+                aria-label={parseDate(date).toLocaleDateString([], {
+                  weekday: 'long',
+                  month: 'long',
+                  day: 'numeric',
+                })}
                 onClick={() => setSelectedDate(date)}
               >
                 <small>
-                  {parseDate(date)
-                    .toLocaleDateString([], { weekday: 'short' })
-                    .slice(0, 1)}
+                  {parseDate(date).toLocaleDateString([], { weekday: 'short' })}
                 </small>
                 <strong>{parseDate(date).getDate()}</strong>
                 <span
@@ -1081,13 +1106,7 @@ export default function Prototype() {
                   day: 'numeric',
                 })}
           </h2>
-          <button
-            className="text-button"
-            onClick={() => {
-              setSelectedDate(today());
-              setWeek(today());
-            }}
-          >
+          <button className="text-button" onClick={() => showDate(today())}>
             Today
           </button>
         </div>
@@ -1121,14 +1140,14 @@ export default function Prototype() {
                   {item.repeat === 'Once'
                     ? 'One time'
                     : item.repeat === 'Weekdays'
-                    ? 'Weekdays'
+                    ? 'Mon–Fri'
                     : 'Custom repeat'}
                 </span>
               </div>
               <button
                 className="secondary"
                 onClick={() => {
-                  setActiveScheduled(item.id);
+                  setActiveScheduled({ id: item.id, date: selectedDate });
                   setShowQuick(false);
                   setSaved(current => ({
                     ...current,
@@ -1396,6 +1415,9 @@ export default function Prototype() {
                   </button>
                 ))}
               </div>
+              {draft.repeat === 'Weekdays' && (
+                <p className="subtle-note">Repeats Monday through Friday.</p>
+              )}
               {draft.repeat === 'Custom' && (
                 <div className="custom-days">
                   {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(
