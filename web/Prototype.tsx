@@ -1072,7 +1072,6 @@ export default function Prototype() {
             date => (
               <button
                 key={date}
-                className={selectedDate === date ? 'active' : ''}
                 aria-pressed={selectedDate === date}
                 aria-label={parseDate(date).toLocaleDateString([], {
                   weekday: 'long',
@@ -1427,7 +1426,6 @@ export default function Prototype() {
                         type="button"
                         aria-label={day}
                         aria-pressed={draft.days.includes(index)}
-                        className={draft.days.includes(index) ? 'active' : ''}
                         onClick={() =>
                           setDraft(current => ({
                             ...current,

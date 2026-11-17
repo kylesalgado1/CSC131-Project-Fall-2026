@@ -115,6 +115,8 @@ button:active:not(:disabled) {
   --blue: #0969da;
   --blue-soft: #edf5ff;
   --navy: #0e3457;
+  --selected-day: #0e3457;
+  --selected-day-text: #fff;
   --map: #dbe6ef;
   --map-road: #f4f8fc;
   --map-water: #adc9e0;
@@ -150,6 +152,8 @@ button:active:not(:disabled) {
   --blue: #77f4dd;
   --blue-soft: #163331;
   --navy: #101b30;
+  --selected-day: #77f4dd;
+  --selected-day-text: #06231f;
   --map: #172337;
   --map-road: #263950;
   --map-water: #132035;
@@ -708,12 +712,16 @@ button:active:not(:disabled) {
 .calendar-strip strong {
   font-size: 16px;
 }
-.calendar-strip button.active {
-  background: var(--navy);
-  color: white;
+.calendar-strip button[aria-pressed='true'],
+.custom-days button[aria-pressed='true'] {
+  background: var(--selected-day);
+  border-color: var(--selected-day);
+  color: var(--selected-day-text);
+  font-weight: 750;
 }
-.calendar-strip button.active small {
-  color: #c3d5e5;
+.calendar-strip button[aria-pressed='true'] small {
+  color: inherit;
+  font-weight: 750;
 }
 .calendar-strip button > span {
   height: 4px;
@@ -723,8 +731,8 @@ button:active:not(:disabled) {
 .has-trip {
   background: var(--blue);
 }
-.calendar-strip .active .has-trip {
-  background: #fff;
+.calendar-strip button[aria-pressed='true'] .has-trip {
+  background: currentColor;
 }
 .day-heading {
   display: flex;
@@ -1057,10 +1065,6 @@ legend {
   color: var(--muted);
   font-size: 10px;
   border: 1px solid var(--border);
-}
-.custom-days button.active {
-  background: var(--navy);
-  color: white;
 }
 .form-summary {
   display: flex;
