@@ -91,7 +91,7 @@ export function SavedPlaces({
             }}
             style={[styles.action, styles.destination]}
           >
-            <Text style={{ color: theme.accent, fontWeight: '600' }}>
+            <Text style={[styles.placeName, { color: theme.accent }]}>
               {item.name}
             </Text>
             <Text numberOfLines={2} style={{ color: theme.muted }}>
@@ -216,6 +216,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   title: { fontSize: 16, fontWeight: '700' },
+  placeName: { fontWeight: '600' },
   action: {
     minHeight: 44,
     minWidth: 44,
