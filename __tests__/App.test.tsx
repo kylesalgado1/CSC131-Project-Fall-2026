@@ -216,19 +216,24 @@ describe('choosing places', () => {
     expect(allText(root)).toContain('California State University, Sacramento');
   });
 
-  it("starts from a chosen place instead of the phone's position", async () => {
+  it("starts from a typed address instead of the phone's position", async () => {
     await saveTrip({ from: { kind: 'current' }, to: SAC_STATE });
-    const api = backend([sampleResponse('leave_now', START)]);
+    const api = backend([sampleResponse('leave_now', START)], q =>
+      q === '1 Home' ? [HOME] : [],
+    );
     const locate = jest.fn().mockResolvedValue(HERE);
     const root = await open(api, locate);
     expect(locate).toHaveBeenCalledTimes(1);
     press(root, 'Current location'); // the FROM row
     expect(hasText(root, 'Start from')).toBe(true);
-    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    expect(api.searches[0].searchParams.get('q')).toBe('1 Home');
+    press(root, HOME.name);
     await flush(600);
-    expect(api.verdicts[1].origin).toEqual({ lat: SFSU.lat, lng: SFSU.lng });
+    expect(api.verdicts[1].origin).toEqual({ lat: HOME.lat, lng: HOME.lng });
     expect(locate).toHaveBeenCalledTimes(1); // not asked again
-    expect(hasText(root, SFSU.name)).toBe(true);
+    expect(hasText(root, HOME.name)).toBe(true);
   });
 
   it("goes back to the phone's position when asked", async () => {
@@ -325,17 +330,23 @@ describe('when the phone cannot say where it is', () => {
     }
   });
 
-  it('lets the user choose a starting address instead', async () => {
+  it('lets the user search for a starting address when permission is denied', async () => {
     await saveTrip({ from: { kind: 'current' }, to: SAC_STATE });
-    const api = backend([sampleResponse('leave_now', START)]);
+    const api = backend([sampleResponse('leave_now', START)], q =>
+      q === '1 Home' ? [HOME] : [],
+    );
     const root = await open(api, jest.fn().mockRejectedValue(denied()));
+    expect(api.verdicts).toHaveLength(0);
     press(root, 'Choose a starting address');
     expect(hasText(root, 'Start from')).toBe(true);
-    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    press(root, HOME.name);
     await flush(600);
     expect(hasText(root, "Can't find your location")).toBe(false);
     expect(allText(root)).toContain('Leave now');
-    expect(api.verdicts[0].origin).toEqual({ lat: SFSU.lat, lng: SFSU.lng });
+    expect(hasText(root, HOME.name)).toBe(true);
+    expect(api.verdicts[0].origin).toEqual({ lat: HOME.lat, lng: HOME.lng });
   });
 
   it('can try again, for example after turning location on', async () => {
