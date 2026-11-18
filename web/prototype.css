@@ -1405,7 +1405,8 @@ legend {
 .bottom-sheet > .primary {
   margin-top: 18px;
 }
-.place-sheet > label {
+.place-sheet > label,
+.place-sheet > .place-field {
   margin-top: 20px;
 }
 .welcome-scroll {
@@ -1447,26 +1448,9 @@ legend {
 .welcome-illustration .map-demo {
   font-size: 7px;
 }
-.welcome-actions form > label {
+.welcome-actions .place-field > label {
   font-size: 15px;
   font-weight: 650;
-}
-.input-icon {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  padding: 0 12px;
-  border-radius: 11px;
-  color: var(--blue);
-  margin-top: 12px;
-}
-.input-icon input {
-  background: transparent;
-  border: 0;
-  margin: 0;
-  padding: 12px 0;
 }
 .quick-picks {
   display: flex;
@@ -1686,8 +1670,6 @@ legend {
   display: grid;
   gap: 12px;
 }
-.welcome-actions form > label,
-.welcome-actions .input-icon,
 .welcome-actions .quick-picks,
 .welcome-actions .arrival-add {
   margin: 0;
@@ -1885,4 +1867,74 @@ legend {
 }
 .calendar-month button strong {
   font-size: 14px;
+}
+
+.home-saved-places {
+  margin-top: 16px;
+  padding: 14px 16px;
+}
+.home-saved-places .section-heading {
+  padding-bottom: 8px;
+}
+.saved-place-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 4px 8px;
+}
+.saved-place-drive {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px;
+  background: transparent;
+  color: var(--blue);
+  text-align: left;
+}
+.saved-place-drive strong,
+.saved-place-drive small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.saved-place-drive small {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.saved-place-row .text-button,
+.use-current-location {
+  min-height: 44px;
+}
+.form-group .place-field + .place-field {
+  margin-top: 14px;
+}
+.place-suggestions {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.place-suggestions p {
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.place-suggestions button {
+  display: grid;
+  text-align: left;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 12px;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+}
+.place-suggestions button:is(:hover, :focus-visible) {
+  background: var(--blue-soft);
+}
+.place-suggestions small {
+  color: var(--muted);
 }

@@ -31,7 +31,9 @@ Run `npm run web`, then open **http://localhost:8082**. This standalone browser 
 
 The responsive dashboard puts the recommended departure beside a schematic route map. First-time setup offers recent destinations and an optional arrival deadline. The prototype also includes departure selection and countdown, reminder presets, a list of departure alternatives with an optional chart, calendar-based scheduled trips (Once, Weekdays or Custom), saved places, alert preferences, and Device/Light/Dark appearance. Home defaults to the next upcoming scheduled trip, with quick planning as its fallback; change that in Settings.
 
-All routes, traffic estimates, and reminders are simulated. No API, account, device location, or notification permissions are required. Trips and preferences stay in this browser’s local storage under `waitItOut.localPrototype.v2`; no data is sent to the backend. **First visit** replays the quick-start screen. **Simulate traffic** moves a confirmed future departure and its reminder earlier; **Undo** restores the previous time and leaves future simulated updates enabled. Use **Preview layout** in the toolbar to switch between the responsive dashboard and fixed phone previews.
+In **Home → Saved places**, add a name and an address, or edit and remove existing shortcuts. Choose a shortcut from **To** to keep the current start, or click **Drive to [place]** to start a new quick drive from the demo's Current location. Typing three or more characters shows up to five sample address suggestions.
+
+Sample addresses, current location, routes, traffic estimates, and reminders are simulated. No API, account, device location, or notification permissions are required. Trips and preferences stay in this browser’s local storage under `waitItOut.localPrototype.v2`; no data is sent to the backend. **First visit** replays the quick-start screen. **Simulate traffic** moves a confirmed future departure and its reminder earlier; **Undo** restores the previous time and leaves future simulated updates enabled. Use **Preview layout** in the toolbar to switch between the responsive dashboard and fixed phone previews.
 
 ### Try the verdict screen
 

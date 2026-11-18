@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import './prototype.css';
 
@@ -53,6 +53,18 @@ type Saved = {
   notice: Update | null;
 };
 const KEY = 'waitItOut.localPrototype.v2';
+const CURRENT_LOCATION = 'Current location';
+const samplePlaces = [
+  { name: 'Sacramento State', address: '6000 J St, Sacramento' },
+  {
+    name: 'Sacramento International Airport',
+    address: '6900 Airport Blvd, Sacramento',
+  },
+  { name: 'Sacramento Valley Station', address: '401 I St, Sacramento' },
+  { name: 'California State Capitol', address: '1315 10th St, Sacramento' },
+  { name: 'Crocker Art Museum', address: '216 O St, Sacramento' },
+  { name: 'Golden 1 Center', address: '500 David J Stern Walk, Sacramento' },
+];
 const localDate = (date = new Date()) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
     2,
@@ -73,7 +85,7 @@ const today = () => localDate();
 const defaultTrip = (): Trip => ({
   id: 'quick',
   name: 'Quick drive',
-  from: 'Current location',
+  from: CURRENT_LOCATION,
   to: '',
   date: today(),
   arrival: '',
@@ -427,6 +439,107 @@ function Toggle({
   );
 }
 
+function PlaceField({
+  label,
+  value,
+  savedPlaces = [],
+  onChange,
+  autoFocus,
+  id,
+}: {
+  label: string;
+  value: string;
+  savedPlaces?: Place[];
+  onChange: (value: string) => void;
+  autoFocus?: boolean;
+  id?: string;
+}) {
+  const fieldId = useId();
+  const inputId = id ?? fieldId;
+  const [open, setOpen] = useState(false);
+  const query = value.trim().toLowerCase();
+  const savedMatches = savedPlaces.filter(place =>
+    `${place.name} ${place.address}`.toLowerCase().includes(query),
+  );
+  const addressMatches =
+    query.length < 3
+      ? []
+      : samplePlaces
+          .filter(place =>
+            `${place.name} ${place.address}`.toLowerCase().includes(query),
+          )
+          .slice(0, 5);
+  const showSuggestions =
+    open && (savedMatches.length > 0 || addressMatches.length > 0);
+
+  return (
+    <div
+      className="place-field"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setOpen(false);
+        }
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && showSuggestions) {
+          event.stopPropagation();
+          setOpen(false);
+          document.getElementById(inputId)?.focus();
+        }
+      }}
+    >
+      <label htmlFor={inputId}>{label}</label>
+      <input
+        id={inputId}
+        required
+        autoFocus={autoFocus}
+        autoComplete="off"
+        placeholder="Place or address"
+        value={value}
+        onFocus={() => setOpen(true)}
+        onChange={event => {
+          onChange(event.target.value);
+          setOpen(true);
+        }}
+      />
+      {showSuggestions && (
+        <div className="place-suggestions">
+          {[
+            { label: 'Saved places', places: savedMatches, useName: true },
+            {
+              label: 'Sample addresses',
+              places: addressMatches,
+              useName: false,
+            },
+          ].map(
+            group =>
+              group.places.length > 0 && (
+                <div key={group.label} role="group" aria-label={group.label}>
+                  <p>{group.label}</p>
+                  {group.places.map(place => (
+                    <button
+                      type="button"
+                      key={place.name + place.address}
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => {
+                        onChange(group.useName ? place.name : place.address);
+                        document.getElementById(inputId)?.focus();
+                        setOpen(false);
+                      }}
+                    >
+                      <strong>{place.name}</strong>
+                      <small>{place.address}</small>
+                    </button>
+                  ))}
+                </div>
+              ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Prototype() {
   const [saved, setSaved] = useState<Saved>(read);
   const [tab, setTab] = useState<Tab>('home');
@@ -638,6 +751,24 @@ export default function Prototype() {
     }
     setPage('main');
   }
+  function driveTo(place: Place) {
+    setSaved(current => ({
+      ...current,
+      quick: { ...defaultTrip(), to: place.name },
+      recentDestinations: rememberDestination(
+        current.recentDestinations,
+        place.name,
+      ),
+      departure: null,
+      notice: null,
+    }));
+    setActiveScheduled(null);
+    setShowQuick(true);
+    navigate('home');
+  }
+  function openNewPlace() {
+    setPlaceDraft({ id: `place-${Date.now()}`, name: '', address: '' });
+  }
   function finishWelcome(event: FormEvent) {
     event.preventDefault();
     setSaved(current => ({
@@ -743,23 +874,18 @@ export default function Prototype() {
         </div>
         <div className="welcome-actions">
           <form onSubmit={finishWelcome}>
-            <label htmlFor="welcome-to">Where are you headed?</label>
-            <div className="input-icon">
-              <Icon name="pin" size={18} />
-              <input
-                id="welcome-to"
-                required
-                placeholder="Place or address"
-                value={saved.quick.to}
-                onChange={event =>
-                  setSaved(current => ({
-                    ...current,
-                    quick: { ...current.quick, to: event.target.value },
-                  }))
-                }
-                list="places"
-              />
-            </div>
+            <PlaceField
+              id="welcome-to"
+              label="Where are you headed?"
+              value={saved.quick.to}
+              savedPlaces={saved.places}
+              onChange={to =>
+                setSaved(current => ({
+                  ...current,
+                  quick: { ...current.quick, to },
+                }))
+              }
+            />
             <div className="quick-picks">
               {(saved.recentDestinations.length
                 ? saved.recentDestinations
@@ -1054,6 +1180,18 @@ export default function Prototype() {
               editTrip(series ? 'schedule' : 'quick', series ?? saved.quick);
             }}
           />
+          <section
+            className="card home-saved-places"
+            aria-labelledby="home-saved-title"
+          >
+            <div className="section-heading">
+              <h2 id="home-saved-title">Saved places</h2>
+              <button className="text-button" onClick={openNewPlace}>
+                Add place
+              </button>
+            </div>
+            {renderSavedPlaceRows()}
+          </section>
         </div>
       </div>
     );
@@ -1418,33 +1556,29 @@ export default function Prototype() {
             </label>
           )}
           <div className="form-group">
-            <label>
-              From
-              <input
-                required
-                value={draft.from}
-                list="places"
-                onChange={event =>
-                  setDraft(current => ({
-                    ...current,
-                    from: event.target.value,
-                  }))
+            <PlaceField
+              label="From"
+              value={draft.from}
+              onChange={from => setDraft(current => ({ ...current, from }))}
+            />
+            {draft.from !== CURRENT_LOCATION && (
+              <button
+                className="text-button use-current-location"
+                type="button"
+                onClick={() =>
+                  setDraft(current => ({ ...current, from: CURRENT_LOCATION }))
                 }
-              />
-            </label>
-            <label>
-              To
-              <input
-                required
-                autoFocus={!draft.to}
-                value={draft.to}
-                list="places"
-                placeholder="Place or address"
-                onChange={event =>
-                  setDraft(current => ({ ...current, to: event.target.value }))
-                }
-              />
-            </label>
+              >
+                Use current location
+              </button>
+            )}
+            <PlaceField
+              label="To"
+              value={draft.to}
+              savedPlaces={saved.places}
+              autoFocus={!draft.to}
+              onChange={to => setDraft(current => ({ ...current, to }))}
+            />
           </div>
           <button
             className="text-button swap-route"
@@ -1726,42 +1860,35 @@ export default function Prototype() {
       </div>
     );
   }
+  function renderSavedPlaceRows() {
+    return saved.places.map(place => (
+      <div className="saved-place-row" key={place.id}>
+        <button className="saved-place-drive" onClick={() => driveTo(place)}>
+          <Icon name="pin" size={17} />
+          <span>
+            <strong>Drive to {place.name}</strong>
+            <small>{place.address}</small>
+          </span>
+        </button>
+        <button
+          className="text-button"
+          aria-label={`Edit saved place ${place.name}`}
+          onClick={() => setPlaceDraft(place)}
+        >
+          Edit
+        </button>
+      </div>
+    ));
+  }
   function renderPlaces() {
     return (
       <div>
-        {pageHeader('Profile')}
+        {pageHeader('Saved places')}
         <div className="page-padding">
-          <span className="eyebrow">YOUR FAMILIAR PLACES</span>
-          <h2>A few shortcuts home.</h2>
-          <p className="page-description">
-            Save the places you drive to most. No account needed.
-          </p>
-          <Section label="SAVED PLACES">
-            {saved.places.map(place => (
-              <Row
-                key={place.id}
-                title={place.name}
-                detail={place.address}
-                icon={place.name === 'Home' ? 'home' : 'pin'}
-                onClick={() => setPlaceDraft(place)}
-              />
-            ))}
-            <Row
-              title="Add a place"
-              icon="plus"
-              onClick={() =>
-                setPlaceDraft({
-                  id: `place-${Date.now()}`,
-                  name: '',
-                  address: '',
-                })
-              }
-            />
+          <Section>
+            {renderSavedPlaceRows()}
+            <Row title="Add a place" icon="plus" onClick={openNewPlace} />
           </Section>
-          <p className="subtle-note">
-            Saved locally in this browser. Addresses are prototype labels, not
-            geocoded locations.
-          </p>
         </div>
       </div>
     );
@@ -2002,12 +2129,19 @@ export default function Prototype() {
               aria-labelledby="place-title"
               onSubmit={event => {
                 event.preventDefault();
+                const name = placeDraft.name.trim();
+                const address = placeDraft.address.trim();
+                if (!name || !address) {
+                  return;
+                }
+                const entry = { ...placeDraft, name, address };
                 setSaved(current => ({
                   ...current,
-                  places: [
-                    ...current.places.filter(item => item.id !== placeDraft.id),
-                    placeDraft,
-                  ],
+                  places: current.places.some(item => item.id === entry.id)
+                    ? current.places.map(item =>
+                        item.id === entry.id ? entry : item,
+                      )
+                    : [...current.places, entry],
                 }));
                 setPlaceDraft(null);
               }}
@@ -2029,31 +2163,35 @@ export default function Prototype() {
                 <input
                   required
                   autoFocus
-                  placeholder="Home, work, your favorite spot"
+                  placeholder="Home, School, Work"
                   value={placeDraft.name}
-                  onChange={event =>
-                    setPlaceDraft(current => ({
-                      ...current!,
-                      name: event.target.value,
-                    }))
-                  }
+                  onChange={event => {
+                    const name = event.target.value;
+                    event.currentTarget.setCustomValidity(
+                      saved.places.some(
+                        item =>
+                          item.id !== placeDraft.id &&
+                          item.name.toLowerCase() === name.trim().toLowerCase(),
+                      )
+                        ? 'A saved place already uses that name.'
+                        : '',
+                    );
+                    setPlaceDraft(current => current && { ...current, name });
+                  }}
                 />
               </label>
-              <label>
-                Address
-                <input
-                  required
-                  placeholder="Place or address"
-                  value={placeDraft.address}
-                  onChange={event =>
-                    setPlaceDraft(current => ({
-                      ...current!,
-                      address: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-              <button className="primary" type="submit">
+              <PlaceField
+                label="Address"
+                value={placeDraft.address}
+                onChange={address =>
+                  setPlaceDraft(current => current && { ...current, address })
+                }
+              />
+              <button
+                className="primary"
+                type="submit"
+                disabled={!placeDraft.name.trim() || !placeDraft.address.trim()}
+              >
                 Save place <Icon name="check" size={17} />
               </button>
               {saved.places.some(item => item.id === placeDraft.id) && (
@@ -2076,18 +2214,10 @@ export default function Prototype() {
             </form>
           </div>
         )}
-        <datalist id="places">
-          {saved.places.map(place => (
-            <option key={place.id} value={place.name}>
-              {place.address}
-            </option>
-          ))}
-          <option value="Sacramento State" />
-          <option value="Current location" />
-        </datalist>
       </main>
       <footer className="studio-footer">
-        Sample routes and traffic · Simulated reminders · Saved in this browser
+        Sample locations, routes and traffic · Simulated reminders · Saved in
+        this browser
       </footer>
     </div>
   );
