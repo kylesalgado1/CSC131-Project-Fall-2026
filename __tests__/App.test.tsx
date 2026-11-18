@@ -13,6 +13,7 @@ import {
   hasText,
   press,
   pressExact,
+  pressLabeled,
   tapLink,
   typeInto,
 } from '../src/testing';
@@ -362,6 +363,58 @@ describe('when the phone cannot say where it is', () => {
     );
     expect(allText(root)).not.toContain('Open Settings');
     expect(allText(root)).toContain('Choose a starting address');
+  });
+});
+
+describe('saved places', () => {
+  it('saves, edits and deletes shortcuts, and starts from current location in one tap', async () => {
+    await saveTrip(campusTrip);
+    const api = backend([sampleResponse('leave_now', START)], query => {
+      if (query === '1 Home') {
+        return [HOME];
+      }
+      return query === 'sac' ? [SAC_STATE] : [];
+    });
+    const locate = jest.fn().mockResolvedValue(HERE);
+    let root = await open(api, locate);
+
+    pressExact(root, 'Add place');
+    typeInto(root, 'Place name', 'My shortcut');
+    pressLabeled(root, 'Choose saved place address');
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    pressLabeled(root, `${HOME.name}, ${HOME.address}`);
+    pressExact(root, 'Save place');
+    expect(hasText(root, 'My shortcut')).toBe(true);
+    expect(locate).not.toHaveBeenCalled();
+    expect(api.verdicts).toHaveLength(1);
+
+    await act(async () => renderer?.unmount());
+    root = await open(api, locate);
+    pressLabeled(root, 'Edit saved place My shortcut');
+    typeInto(root, 'Place name', 'School');
+    pressLabeled(root, 'Choose saved place address');
+    typeInto(root, 'Search for a place or address', 'sac');
+    await flush(400);
+    pressLabeled(root, `${SAC_STATE.name}, ${SAC_STATE.address}`);
+    pressExact(root, 'Save place');
+    expect(hasText(root, 'My shortcut')).toBe(false);
+    expect(hasText(root, 'School')).toBe(true);
+
+    pressLabeled(root, 'Start trip to School');
+    await flush(600);
+    expect(hasText(root, 'Current location')).toBe(true);
+    expect(api.verdicts[api.verdicts.length - 1]).toMatchObject({
+      origin: HERE,
+      destination: { lat: SAC_STATE.lat, lng: SAC_STATE.lng },
+    });
+
+    pressLabeled(root, 'Edit saved place School');
+    pressExact(root, 'Delete place');
+    await act(async () => renderer?.unmount());
+    root = await open(api, locate);
+    expect(hasText(root, 'School')).toBe(false);
+    expect(hasText(root, SAC_STATE.name)).toBe(true);
   });
 });
 

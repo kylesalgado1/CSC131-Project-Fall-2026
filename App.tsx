@@ -22,6 +22,7 @@ import { DemoPanel } from './src/components/DemoPanel';
 import { EmptyState } from './src/components/EmptyState';
 import { Notice } from './src/components/Notice';
 import { PlaceSearchModal } from './src/components/PlaceSearchModal';
+import { SavedPlaces } from './src/components/SavedPlaces';
 import { PreferencesPanel } from './src/components/PreferencesPanel';
 import { useTheme } from './src/components/theme';
 import { TimeLimits } from './src/components/TimeLimits';
@@ -47,7 +48,16 @@ interface Props {
 function Screen({ baseUrl = defaultBaseUrl(), fetchFn, locate }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { trip, recents, ready, setFrom, setTo, swap } = useTrip();
+  const {
+    trip,
+    recents,
+    savedPlaces,
+    setSavedPlaces,
+    ready,
+    setFrom,
+    setTo,
+    swap,
+  } = useTrip();
   const [source, setSource] = useState<VerdictSource>('live');
   const [settings, setSettings] = useState<VerdictSettings>(DEFAULT_SETTINGS);
   const [picking, setPicking] = useState<'from' | 'to' | undefined>();
@@ -106,6 +116,18 @@ function Screen({ baseUrl = defaultBaseUrl(), fetchFn, locate }: Props) {
         onPressTo={() => setPicking('to')}
         onSwap={swapped(trip) ? swap : undefined}
       />
+
+      {ready ? (
+        <SavedPlaces
+          places={savedPlaces}
+          onChange={setSavedPlaces}
+          onStart={place => setTo(place, { kind: 'current' })}
+          recents={recents}
+          baseUrl={baseUrl}
+          near={near}
+          fetchFn={fetchFn}
+        />
+      ) : null}
 
       <TimeLimits
         leaveAfter={settings.leaveAfter}
