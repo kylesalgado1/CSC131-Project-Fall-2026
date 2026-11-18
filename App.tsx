@@ -270,6 +270,7 @@ function Screen({ baseUrl = defaultBaseUrl(), fetchFn, locate }: Props) {
           setPicking(undefined);
         }}
         recents={recents}
+        savedPlaces={picking === 'to' ? savedPlaces : undefined}
         baseUrl={baseUrl}
         near={near}
         fetchFn={fetchFn}

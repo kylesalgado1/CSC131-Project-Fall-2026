@@ -84,7 +84,7 @@ export function SavedPlaces({
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Start trip to ${item.name}`}
+            accessibilityLabel={`Drive to ${item.name}`}
             onPress={() => {
               setDraft(undefined);
               onStart(item.place);
@@ -92,7 +92,7 @@ export function SavedPlaces({
             style={[styles.action, styles.destination]}
           >
             <Text style={[styles.placeName, { color: theme.accent }]}>
-              {item.name}
+              {`Drive to ${item.name}`}
             </Text>
             <Text numberOfLines={2} style={{ color: theme.muted }}>
               {item.place.address}

@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LatLng, Place } from '../api/types';
 import { MIN_QUERY_LENGTH, usePlaceSearch } from '../hooks/usePlaceSearch';
 import { QUICK_PICKS } from '../trip/quickPicks';
+import { SavedPlace } from '../trip/types';
 import { OsmAttribution } from './Attribution';
 import { useTheme } from './theme';
 
@@ -25,6 +26,7 @@ interface Props {
   /** Only for choosing a start. */
   onPickCurrent?: () => void;
   recents: Place[];
+  savedPlaces?: SavedPlace[];
   baseUrl: string;
   near?: LatLng;
   fetchFn?: typeof fetch;
@@ -85,6 +87,7 @@ export function PlaceSearchModal({
   onPick,
   onPickCurrent,
   recents,
+  savedPlaces = [],
   baseUrl,
   near,
   fetchFn,
@@ -95,6 +98,9 @@ export function PlaceSearchModal({
   const search = usePlaceSearch(query, { baseUrl, near, fetchFn });
   const typed = query.trim();
   const searching = typed.length >= MIN_QUERY_LENGTH;
+  const savedMatches = savedPlaces.filter(({ name }) =>
+    name.toLowerCase().includes(typed.toLowerCase()),
+  );
 
   // Start fresh each time the sheet opens.
   useEffect(() => {
@@ -164,6 +170,20 @@ export function PlaceSearchModal({
             />
           ) : null}
 
+          {savedMatches.length > 0 ? (
+            <>
+              <Heading>SAVED PLACES</Heading>
+              {savedMatches.map(({ name, place }) => (
+                <Row
+                  key={name}
+                  title={name}
+                  subtitle={place.address}
+                  onPress={() => onPick(place)}
+                />
+              ))}
+            </>
+          ) : null}
+
           {searching ? (
             <>
               {search.loading && search.places.length === 0 ? (
@@ -197,6 +217,7 @@ export function PlaceSearchModal({
               {!search.loading &&
               !search.error &&
               search.forQuery === typed &&
+              savedMatches.length === 0 &&
               search.places.length === 0 ? (
                 <Text
                   style={[

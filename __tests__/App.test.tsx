@@ -368,7 +368,7 @@ describe('when the phone cannot say where it is', () => {
 
 describe('saved places', () => {
   it('saves, edits and deletes shortcuts, and starts from current location in one tap', async () => {
-    await saveTrip(campusTrip);
+    await saveTrip({ ...campusTrip, to: SFSU });
     const api = backend([sampleResponse('leave_now', START)], query => {
       if (query === '1 Home') {
         return [HOME];
@@ -385,7 +385,7 @@ describe('saved places', () => {
     await flush(400);
     pressLabeled(root, `${HOME.name}, ${HOME.address}`);
     pressExact(root, 'Save place');
-    expect(hasText(root, 'My shortcut')).toBe(true);
+    expect(hasText(root, 'Drive to My shortcut')).toBe(true);
     expect(locate).not.toHaveBeenCalled();
     expect(api.verdicts).toHaveLength(1);
 
@@ -398,10 +398,20 @@ describe('saved places', () => {
     await flush(400);
     pressLabeled(root, `${SAC_STATE.name}, ${SAC_STATE.address}`);
     pressExact(root, 'Save place');
-    expect(hasText(root, 'My shortcut')).toBe(false);
-    expect(hasText(root, 'School')).toBe(true);
+    expect(hasText(root, 'Drive to My shortcut')).toBe(false);
+    expect(hasText(root, 'Drive to School')).toBe(true);
 
-    pressLabeled(root, 'Start trip to School');
+    // Saved names are available in the normal destination picker, even
+    // when the server has no result for the shortcut's custom name.
+    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', 'school');
+    await flush(400);
+    pressLabeled(root, `School, ${SAC_STATE.address}`);
+    expect(hasText(root, 'Where to?')).toBe(false);
+    expect(hasText(root, HOME.name)).toBe(true);
+    expect(hasText(root, SAC_STATE.name)).toBe(true);
+
+    pressLabeled(root, 'Drive to School');
     await flush(600);
     expect(hasText(root, 'Current location')).toBe(true);
     expect(api.verdicts[api.verdicts.length - 1]).toMatchObject({
@@ -413,7 +423,7 @@ describe('saved places', () => {
     pressExact(root, 'Delete place');
     await act(async () => renderer?.unmount());
     root = await open(api, locate);
-    expect(hasText(root, 'School')).toBe(false);
+    expect(hasText(root, 'Drive to School')).toBe(false);
     expect(hasText(root, SAC_STATE.name)).toBe(true);
   });
 });
