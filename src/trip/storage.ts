@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Place } from '../api/types';
-import { Trip } from './types';
+import { SavedPlace, Trip } from './types';
 
 const TRIP_KEY = 'waitItOut.trip.v1';
+const SAVED_PLACES_KEY = 'waitItOut.savedPlaces.v1';
 const RECENTS_KEY = 'waitItOut.recents.v1';
 export const MAX_RECENTS = 5;
 
@@ -73,3 +74,20 @@ export function withRecent(recents: Place[], place: Place): Place[] {
 
 export const saveRecents = (recents: Place[]): Promise<void> =>
   write(RECENTS_KEY, recents);
+
+function isSavedPlace(value: unknown): value is SavedPlace {
+  const saved = value as Partial<SavedPlace> | null;
+  return (
+    typeof saved?.name === 'string' &&
+    !!saved.name.trim() &&
+    isPlace(saved.place)
+  );
+}
+
+export async function loadSavedPlaces(): Promise<SavedPlace[]> {
+  const saved = await read(SAVED_PLACES_KEY);
+  return Array.isArray(saved) ? saved.filter(isSavedPlace) : [];
+}
+
+export const saveSavedPlaces = (places: SavedPlace[]): Promise<void> =>
+  write(SAVED_PLACES_KEY, places);
