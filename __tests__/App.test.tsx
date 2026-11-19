@@ -13,6 +13,7 @@ import {
   hasText,
   press,
   pressExact,
+  pressLabeled,
   tapLink,
   typeInto,
 } from '../src/testing';
@@ -170,7 +171,7 @@ describe('first launch', () => {
 });
 
 describe('choosing places', () => {
-  it('searches for a destination, ranking by where the phone last was, and uses the pick', async () => {
+  it('starts destination search at three characters, shows up to five ranked suggestions, and uses the pick', async () => {
     (lastKnownLocation as jest.Mock).mockResolvedValue(HERE);
     const api = backend([sampleResponse('leave_now', START)], q => [
       {
@@ -180,20 +181,29 @@ describe('choosing places', () => {
         lat: 38.56,
         lng: -121.42,
       },
-      {
-        id: 'x',
-        name: `${q} Plaza`,
-        address: '1 Main St',
+      ...Array.from({ length: 5 }, (_, index) => ({
+        id: `match-${index + 1}`,
+        name: `${q} Plaza ${index + 1}`,
+        address: `${index + 1} Main St`,
         lat: 38.3,
         lng: -121.9,
-      },
+      })),
     ]);
     const root = await open(api);
     press(root, 'Where are you going?');
     expect(hasText(root, 'Where to?')).toBe(true);
-    typeInto(root, 'Search for a place or address', 'sac state');
+    typeInto(root, 'Search for a place or address', 'sa');
     await flush(400);
-    expect(api.searches[0].searchParams.get('q')).toBe('sac state');
+    expect(api.searches).toHaveLength(0);
+
+    typeInto(root, 'Search for a place or address', 'sac');
+    await flush(400);
+    expect(api.searches).toHaveLength(1);
+    expect(api.searches[0].searchParams.get('q')).toBe('sac');
+    for (const index of [1, 2, 3, 4]) {
+      expect(allText(root)).toContain(`sac Plaza ${index}`);
+    }
+    expect(allText(root)).not.toContain('sac Plaza 5');
     expect(api.searches[0].searchParams.get('lat')).toBe(String(HERE.lat));
     press(root, 'California State University, Sacramento');
     await flush(1);
@@ -353,6 +363,68 @@ describe('when the phone cannot say where it is', () => {
     );
     expect(allText(root)).not.toContain('Open Settings');
     expect(allText(root)).toContain('Choose a starting address');
+  });
+});
+
+describe('saved places', () => {
+  it('saves, edits and deletes shortcuts, and starts from current location in one tap', async () => {
+    await saveTrip({ ...campusTrip, to: SFSU });
+    const api = backend([sampleResponse('leave_now', START)], query => {
+      if (query === '1 Home') {
+        return [HOME];
+      }
+      return query === 'sac' ? [SAC_STATE] : [];
+    });
+    const locate = jest.fn().mockResolvedValue(HERE);
+    let root = await open(api, locate);
+
+    pressExact(root, 'Add place');
+    typeInto(root, 'Place name', 'My shortcut');
+    pressLabeled(root, 'Choose saved place address');
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    pressLabeled(root, `${HOME.name}, ${HOME.address}`);
+    pressExact(root, 'Save place');
+    expect(hasText(root, 'Drive to My shortcut')).toBe(true);
+    expect(locate).not.toHaveBeenCalled();
+    expect(api.verdicts).toHaveLength(1);
+
+    await act(async () => renderer?.unmount());
+    root = await open(api, locate);
+    pressLabeled(root, 'Edit saved place My shortcut');
+    typeInto(root, 'Place name', 'School');
+    pressLabeled(root, 'Choose saved place address');
+    typeInto(root, 'Search for a place or address', 'sac');
+    await flush(400);
+    pressLabeled(root, `${SAC_STATE.name}, ${SAC_STATE.address}`);
+    pressExact(root, 'Save place');
+    expect(hasText(root, 'Drive to My shortcut')).toBe(false);
+    expect(hasText(root, 'Drive to School')).toBe(true);
+
+    // Saved names are available in the normal destination picker, even
+    // when the server has no result for the shortcut's custom name.
+    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', 'school');
+    await flush(400);
+    pressLabeled(root, `School, ${SAC_STATE.address}`);
+    expect(hasText(root, 'Where to?')).toBe(false);
+    expect(hasText(root, HOME.name)).toBe(true);
+    expect(hasText(root, SAC_STATE.name)).toBe(true);
+
+    pressLabeled(root, 'Drive to School');
+    await flush(600);
+    expect(hasText(root, 'Current location')).toBe(true);
+    expect(api.verdicts[api.verdicts.length - 1]).toMatchObject({
+      origin: HERE,
+      destination: { lat: SAC_STATE.lat, lng: SAC_STATE.lng },
+    });
+
+    pressLabeled(root, 'Edit saved place School');
+    pressExact(root, 'Delete place');
+    await act(async () => renderer?.unmount());
+    root = await open(api, locate);
+    expect(hasText(root, 'Drive to School')).toBe(false);
+    expect(hasText(root, SAC_STATE.name)).toBe(true);
   });
 });
 
