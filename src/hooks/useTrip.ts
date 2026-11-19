@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Place } from '../api/types';
 import {
   loadRecents,
+  loadSavedPlaces,
   loadTrip,
   saveRecents,
+  saveSavedPlaces,
   saveTrip,
   withRecent,
 } from '../trip/storage';
-import { Start, swapped, Trip } from '../trip/types';
+import { SavedPlace, Start, swapped, Trip } from '../trip/types';
 
 const FRESH: Trip = { from: { kind: 'current' } };
 
@@ -18,20 +20,24 @@ const FRESH: Trip = { from: { kind: 'current' } };
 export function useTrip() {
   const [trip, setTrip] = useState<Trip>(FRESH);
   const [recents, setRecents] = useState<Place[]>([]);
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    Promise.all([loadTrip(), loadRecents()]).then(([saved, lately]) => {
-      if (!alive) {
-        return;
-      }
-      if (saved) {
-        setTrip(saved);
-      }
-      setRecents(lately);
-      setReady(true);
-    });
+    Promise.all([loadTrip(), loadRecents(), loadSavedPlaces()]).then(
+      ([saved, lately, places]) => {
+        if (!alive) {
+          return;
+        }
+        if (saved) {
+          setTrip(saved);
+        }
+        setRecents(lately);
+        setSavedPlaces(places);
+        setReady(true);
+      },
+    );
     return () => {
       alive = false;
     };
@@ -49,6 +55,12 @@ export function useTrip() {
     }
   }, [recents, ready]);
 
+  useEffect(() => {
+    if (ready) {
+      saveSavedPlaces(savedPlaces);
+    }
+  }, [savedPlaces, ready]);
+
   const remember = useCallback((place: Place) => {
     setRecents(current => withRecent(current, place));
   }, []);
@@ -64,8 +76,8 @@ export function useTrip() {
   );
 
   const setTo = useCallback(
-    (to: Place) => {
-      setTrip(current => ({ ...current, to }));
+    (to: Place, from?: Start) => {
+      setTrip(current => ({ from: from ?? current.from, to }));
       remember(to);
     },
     [remember],
@@ -75,5 +87,14 @@ export function useTrip() {
     setTrip(current => swapped(current) ?? current);
   }, []);
 
-  return { trip, recents, ready, setFrom, setTo, swap };
+  return {
+    trip,
+    recents,
+    savedPlaces,
+    setSavedPlaces,
+    ready,
+    setFrom,
+    setTo,
+    swap,
+  };
 }
