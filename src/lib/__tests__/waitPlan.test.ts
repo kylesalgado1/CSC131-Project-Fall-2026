@@ -87,8 +87,8 @@ describe('what the answer leaves to spend', () => {
 });
 
 describe('reminderTime', () => {
-  it('is five minutes before the departure', () => {
-    expect(reminderTime(at(60), NOW)).toEqual(at(55));
+  it('is ten minutes before the departure', () => {
+    expect(reminderTime(at(60), NOW)).toEqual(at(50));
   });
 
   it('falls back to a few seconds from now when that moment has passed', () => {

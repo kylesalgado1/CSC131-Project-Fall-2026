@@ -269,30 +269,30 @@ describe('WaitPlan', () => {
   });
 
   describe('reminder', () => {
-    it('schedules one five minutes before leaving, then turns off', async () => {
+    it('schedules one ten minutes before leaving, then turns off', async () => {
       const { root, reminders } = await render('wait');
       expect(reminders.schedule).not.toHaveBeenCalled();
 
       await act(async () => {
-        press(root, 'Remind me 5 min before');
+        press(root, 'Remind me 10 min before');
       });
       expect(reminders.schedule).toHaveBeenCalledTimes(1);
       const [at, body] = reminders.schedule.mock.calls[0];
-      expect(at).toEqual(new Date(NOW.getTime() + 55 * 60_000));
-      expect(body).toBe('Leave now to arrive around 8:38 AM.');
+      expect(at).toEqual(new Date(NOW.getTime() + 50 * 60_000));
+      expect(body).toBe('Leave at 8:00 AM. Estimated drive: 38 min.');
       expect(allText(root)).toContain('Reminder on');
 
       await act(async () => {
         press(root, 'Reminder on');
       });
       expect(reminders.cancel).toHaveBeenCalledWith('id-1');
-      expect(allText(root)).toContain('Remind me 5 min before');
+      expect(allText(root)).toContain('Remind me 10 min before');
     });
 
     it('moves when the departure moves', async () => {
       const { root, renderer, fetchFn, reminders } = await render('wait');
       await act(async () => {
-        press(root, 'Remind me 5 min before');
+        press(root, 'Remind me 10 min before');
       });
       const later = sampleResponse('wait', new Date(NOW.getTime() + 600_000));
       await act(async () => {
@@ -311,14 +311,14 @@ describe('WaitPlan', () => {
       expect(reminders.cancel).toHaveBeenCalledWith('id-1');
       expect(reminders.schedule).toHaveBeenCalledTimes(2);
       expect(reminders.schedule.mock.calls[1][0]).toEqual(
-        new Date(NOW.getTime() + 65 * 60_000),
+        new Date(NOW.getTime() + 60 * 60_000),
       );
     });
 
     it('goes away when the advice stops being to wait', async () => {
       const { root, renderer, fetchFn, reminders } = await render('wait');
       await act(async () => {
-        press(root, 'Remind me 5 min before');
+        press(root, 'Remind me 10 min before');
       });
       await act(async () => {
         renderer.update(
@@ -343,10 +343,10 @@ describe('WaitPlan', () => {
       );
       const { root } = await render('wait', { reminders: denied });
       await act(async () => {
-        press(root, 'Remind me 5 min before');
+        press(root, 'Remind me 10 min before');
       });
       expect(hasText(root, 'Notifications are turned off')).toBe(true);
-      expect(allText(root)).toContain('Remind me 5 min before');
+      expect(allText(root)).toContain('Remind me 10 min before');
     });
   });
 
@@ -391,7 +391,7 @@ describe('WaitPlan', () => {
       });
       const [when, body] = reminders.schedule.mock.calls[0];
       expect(when).toEqual(new Date(NOW.getTime() + 105 * 60_000));
-      expect(body).toBe('Last chance to leave to arrive around 9:38 AM.');
+      expect(body).toBe('Leave by 9:00 AM. Estimated drive: 38 min.');
     });
 
     it('offers only places when the deadline is too far off to plan', async () => {
@@ -412,7 +412,7 @@ describe('WaitPlan', () => {
         verdict: { ...base, action: 'leave_later' },
       });
       expect(allText(root)).toContain('Leave in 1 hr');
-      expect(allText(root)).toContain('Remind me 5 min before');
+      expect(allText(root)).toContain('Remind me 10 min before');
     });
   });
 
@@ -428,13 +428,13 @@ describe('WaitPlan', () => {
     });
     expect(allText(root)).toContain('While you wait');
     expect(allText(root)).toContain('Leave in 2 hr');
-    expect(allText(root)).toContain('Remind me 5 min before');
+    expect(allText(root)).toContain('Remind me 10 min before');
   });
 
   it('can be set aside with "Leave now instead", and brought back', async () => {
     const { root, reminders } = await render('wait');
     await act(async () => {
-      press(root, 'Remind me 5 min before');
+      press(root, 'Remind me 10 min before');
     });
     await act(async () => {
       press(root, 'Leave now instead');
@@ -446,6 +446,6 @@ describe('WaitPlan', () => {
       press(root, 'Show the wait plan');
     });
     expect(allText(root)).toContain('While you wait');
-    expect(allText(root)).toContain('Remind me 5 min before');
+    expect(allText(root)).toContain('Remind me 10 min before');
   });
 });

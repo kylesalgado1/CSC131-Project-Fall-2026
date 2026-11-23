@@ -16,7 +16,7 @@ import {
   SpotCategory,
   useNearbySpots,
 } from '../hooks/useNearbySpots';
-import { formatTime } from '../lib/format';
+import { formatDuration, formatTime } from '../lib/format';
 import {
   closest,
   countdownLabel,
@@ -89,6 +89,7 @@ export function WaitPlan({
   const target = departureTarget(verdict);
   const departAt = target?.departAt;
   const arriveAt = target?.arriveAt;
+  const driveMinutes = target?.driveMinutes;
   const lead = latest ? LATEST_REMINDER_LEAD_MINUTES : REMINDER_LEAD_MINUTES;
   const nearby = useNearbySpots({
     active: waiting && !hidden,
@@ -111,7 +112,7 @@ export function WaitPlan({
   // The reminder follows the advice: it moves when the departure moves, and
   // goes away when the advice stops being to wait.
   useEffect(() => {
-    if (!waiting || !remind || !departAt || !arriveAt) {
+    if (!waiting || !remind || !departAt || driveMinutes === undefined) {
       return undefined;
     }
     const at = reminderTime(departAt, clock(), lead);
@@ -123,9 +124,10 @@ export function WaitPlan({
     reminders
       .schedule(
         at,
-        `${
-          latest ? 'Last chance to leave' : 'Leave now'
-        } to arrive around ${formatTime(arriveAt, timeOptions)}.`,
+        `${latest ? 'Leave by' : 'Leave at'} ${formatTime(
+          departAt,
+          timeOptions,
+        )}. Estimated drive: ${formatDuration(driveMinutes)}.`,
       )
       .then(scheduled => {
         if (cancelled) {
@@ -151,7 +153,7 @@ export function WaitPlan({
     };
     // The reminders and clock are fixed for the life of the screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting, remind, departAt, arriveAt, lead]);
+  }, [waiting, remind, departAt, driveMinutes, lead, latest]);
 
   if (!waiting) {
     return null;
