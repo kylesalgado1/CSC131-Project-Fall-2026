@@ -17,6 +17,7 @@ import {
 } from 'react-native-safe-area-context';
 import { defaultBaseUrl } from './src/api/baseUrl';
 import { LatLng } from './src/api/types';
+import { AlertSettingsPanel } from './src/components/AlertSettingsPanel';
 import { Attribution } from './src/components/Attribution';
 import { Collapsible } from './src/components/Collapsible';
 import { DemoPanel } from './src/components/DemoPanel';
@@ -39,6 +40,11 @@ import { DEFAULT_SETTINGS, VerdictSettings } from './src/lib/request';
 import { summarizeSettings } from './src/lib/settingsSummary';
 import { lastKnownLocation } from './src/location/currentLocation';
 import { LocationError } from './src/location/errors';
+import {
+  AlertSettings,
+  loadAlertSettings,
+  saveAlertSettings,
+} from './src/notifications/alertSettings';
 import { startLabel, swapped } from './src/trip/types';
 
 interface Props {
@@ -72,6 +78,23 @@ function Screen({
   } = useTrip();
   const [source, setSource] = useState<VerdictSource>(initialSource);
   const [settings, setSettings] = useState<VerdictSettings>(DEFAULT_SETTINGS);
+  const [alerts, setAlerts] = useState<AlertSettings>();
+  useEffect(() => {
+    let active = true;
+    loadAlertSettings().then(value => {
+      if (active) {
+        setAlerts(value);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (alerts) {
+      saveAlertSettings(alerts);
+    }
+  }, [alerts]);
   const [welcome, setWelcome] = useState<boolean | undefined>(
     previewOnboarding ? true : undefined,
   );
@@ -273,6 +296,8 @@ function Screen({
             <View style={styles.verdict}>
               <WaitPlan
                 verdict={response.verdict}
+                alertsEnabled={alerts?.enabled ?? false}
+                reminderLead={alerts?.lead}
                 baseUrl={baseUrl}
                 located={located}
                 locate={locate}
@@ -306,6 +331,17 @@ function Screen({
           >
             <PreferencesPanel settings={settings} onChange={setSettings} />
           </Collapsible>
+
+          {alerts && (
+            <Collapsible
+              title="Alert settings"
+              summary={
+                alerts.enabled ? `${alerts.lead} min before departure` : 'Off'
+              }
+            >
+              <AlertSettingsPanel settings={alerts} onChange={setAlerts} />
+            </Collapsible>
+          )}
 
           <Collapsible
             title="Demo options"

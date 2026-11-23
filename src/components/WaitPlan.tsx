@@ -41,6 +41,8 @@ interface Reminders {
 
 interface Props {
   verdict: Verdict;
+  alertsEnabled?: boolean;
+  reminderLead?: number;
   baseUrl: string;
   located?: LatLng;
   locate?: () => Promise<LatLng>;
@@ -64,6 +66,8 @@ const nounOf = (spot: Spot) =>
  */
 export function WaitPlan({
   verdict,
+  alertsEnabled = true,
+  reminderLead,
   baseUrl,
   located,
   locate,
@@ -90,7 +94,9 @@ export function WaitPlan({
   const departAt = target?.departAt;
   const arriveAt = target?.arriveAt;
   const driveMinutes = target?.driveMinutes;
-  const lead = latest ? LATEST_REMINDER_LEAD_MINUTES : REMINDER_LEAD_MINUTES;
+  const lead =
+    reminderLead ??
+    (latest ? LATEST_REMINDER_LEAD_MINUTES : REMINDER_LEAD_MINUTES);
   const nearby = useNearbySpots({
     active: waiting && !hidden,
     baseUrl,
@@ -112,6 +118,11 @@ export function WaitPlan({
   // The reminder follows the advice: it moves when the departure moves, and
   // goes away when the advice stops being to wait.
   useEffect(() => {
+    if (!alertsEnabled) {
+      setRemind(false);
+      setRemindError(undefined);
+      return undefined;
+    }
     if (!waiting || !remind || !departAt || driveMinutes === undefined) {
       return undefined;
     }
@@ -153,7 +164,7 @@ export function WaitPlan({
     };
     // The reminders and clock are fixed for the life of the screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting, remind, departAt, driveMinutes, lead, latest]);
+  }, [alertsEnabled, waiting, remind, departAt, driveMinutes, lead, latest]);
 
   if (!waiting) {
     return null;
@@ -218,26 +229,31 @@ export function WaitPlan({
                 )} and you arrive around ${formatTime(arriveAt, timeOptions)}.`}
           </Text>
           <View style={styles.actions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: remind }}
-              onPress={() => setRemind(on => !on)}
-              style={[
-                styles.button,
-                remind
-                  ? { backgroundColor: theme.accent, borderColor: theme.accent }
-                  : { borderColor: theme.accent },
-              ]}
-            >
-              <Text
+            {alertsEnabled && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: remind }}
+                onPress={() => setRemind(on => !on)}
                 style={[
-                  styles.buttonText,
-                  { color: remind ? theme.card : theme.accent },
+                  styles.button,
+                  remind
+                    ? {
+                        backgroundColor: theme.accent,
+                        borderColor: theme.accent,
+                      }
+                    : { borderColor: theme.accent },
                 ]}
               >
-                {remind ? 'Reminder on' : `Remind me ${lead} min before`}
-              </Text>
-            </Pressable>
+                <Text
+                  style={[
+                    styles.buttonText,
+                    { color: remind ? theme.card : theme.accent },
+                  ]}
+                >
+                  {remind ? 'Reminder on' : `Remind me ${lead} min before`}
+                </Text>
+              </Pressable>
+            )}
             <Pressable
               accessibilityRole="button"
               onPress={() => {
