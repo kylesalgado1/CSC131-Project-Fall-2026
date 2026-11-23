@@ -3,8 +3,8 @@ import { formatDuration } from './format';
 import { startsLater } from './verdictView';
 
 /** How long before the departure time the reminder goes off. */
-export const REMINDER_LEAD_MINUTES = 5;
-/** For a latest departure, which is no margin at all, remind sooner. */
+export const REMINDER_LEAD_MINUTES = 10;
+/** Give latest-departure warnings a longer lead because there is no margin. */
 export const LATEST_REMINDER_LEAD_MINUTES = 15;
 
 const MINUTE = 60_000;

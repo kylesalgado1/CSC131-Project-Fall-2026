@@ -62,7 +62,7 @@ export async function scheduleLeaveReminder(
     );
   }
   return Notifications.scheduleNotificationAsync({
-    content: { title: 'Time to hit the road', body },
+    content: { title: 'Departure reminder', body },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DATE,
       date: at,
