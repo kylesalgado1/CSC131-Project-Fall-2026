@@ -35,6 +35,17 @@ In **Home → Saved places**, add a name and an address, or edit and remove exis
 
 Sample addresses, current location, routes, traffic estimates, and reminders are simulated. No API, account, device location, or notification permissions are required. Trips and preferences stay in this browser’s local storage under `waitItOut.localPrototype.v2`; no data is sent to the backend. **First visit** replays the quick-start screen. **Simulate traffic** moves a confirmed future departure and its reminder earlier; **Undo** restores the previous time and leaves future simulated updates enabled. Use **Preview layout** in the toolbar to switch between the responsive dashboard and fixed phone previews.
 
+### Try the dashboard in Expo Go with the backend
+
+Set `EXPO_PUBLIC_API_URL` in the root `.env` to the hosted backend. Start both Metro servers in separate terminals:
+
+```sh
+WAIT_IT_OUT_LIVE_PREVIEW=1 npm run web
+EXPO_PUBLIC_DASHBOARD_PREVIEW=1 npm start -- --lan --go
+```
+
+Scan the Expo Go QR code while your phone is on the same Wi-Fi as the computer. The app opens the existing dashboard from port 8082. You can also open `http://localhost:8082/?live=1` in a desktop browser. Search and departure recommendations use the backend. The default start is Suisun City, and you can enter a different origin in trip setup. The route drawing and reminder controls are previews.
+
 ### Try the verdict screen
 
 The app's main screen asks the backend whether to leave now or wait, and shows the answer with both choices, the arrival times, how sure the app is, and any heads-up such as rain.

@@ -1,5 +1,12 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import type { VerdictResponse } from '../src/api/types';
+import {
+  demoOrigin,
+  livePreview,
+  previewPlaces,
+  previewVerdict,
+} from './previewApi';
 import './prototype.css';
 
 type Tab = 'home' | 'trips' | 'settings';
@@ -52,8 +59,10 @@ type Saved = {
   departureTrip?: string;
   notice: Update | null;
 };
-const KEY = 'waitItOut.localPrototype.v2';
-const CURRENT_LOCATION = 'Current location';
+const KEY = livePreview
+  ? 'waitItOut.livePrototype.v1'
+  : 'waitItOut.localPrototype.v2';
+const CURRENT_LOCATION = livePreview ? demoOrigin : 'Current location';
 const samplePlaces = [
   { name: 'Sacramento State', address: '6000 J St, Sacramento' },
   {
@@ -458,12 +467,40 @@ function PlaceField({
   const inputId = id ?? fieldId;
   const [open, setOpen] = useState(false);
   const query = value.trim().toLowerCase();
+  const [liveMatches, setLiveMatches] = useState<{
+    query: string;
+    places: { name: string; address: string }[];
+    failed?: boolean;
+  }>();
+  useEffect(() => {
+    if (!livePreview || !open || query.length < 3) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      previewPlaces(query, controller.signal)
+        .then(places => setLiveMatches({ query, places }))
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setLiveMatches({ query, places: [], failed: true });
+          }
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query]);
   const savedMatches = savedPlaces.filter(place =>
     `${place.name} ${place.address}`.toLowerCase().includes(query),
   );
   const addressMatches =
     query.length < 3
       ? []
+      : livePreview
+      ? liveMatches?.query === query
+        ? liveMatches.places
+        : []
       : samplePlaces
           .filter(place =>
             `${place.name} ${place.address}`.toLowerCase().includes(query),
@@ -502,12 +539,18 @@ function PlaceField({
           setOpen(true);
         }}
       />
+      {open &&
+        query.length >= 3 &&
+        liveMatches?.query === query &&
+        liveMatches.failed && (
+          <p role="status">Address search is temporarily unavailable.</p>
+        )}
       {showSuggestions && (
         <div className="place-suggestions">
           {[
             { label: 'Saved places', places: savedMatches, useName: true },
             {
-              label: 'Sample addresses',
+              label: livePreview ? 'Addresses' : 'Sample addresses',
               places: addressMatches,
               useName: false,
             },
@@ -649,20 +692,67 @@ export default function Prototype() {
       ? next
       : saved.quick;
   const tripKey = `${trip.id}:${trip.date}:${trip.from}:${trip.to}:${trip.arrival}`;
+  const [liveResult, setLiveResult] = useState<{
+    key: string;
+    response?: VerdictResponse;
+    error?: string;
+  }>();
+  const [retry, setRetry] = useState(0);
+  const startingPlace = trip.from.trim();
+  const useDemoOrigin =
+    startingPlace === demoOrigin || startingPlace === 'Current location';
+  const resolvePlace = (name: string) =>
+    saved.places.find(place => place.name.toLowerCase() === name.toLowerCase())
+      ?.address ?? name;
+  const fromQuery = resolvePlace(startingPlace);
+  const toQuery = resolvePlace(trip.to.trim());
+  const deadline = trip.arrival ? arrivalAt(trip) : undefined;
+  const liveKey = JSON.stringify([tripKey, fromQuery, toQuery, retry]);
+  useEffect(() => {
+    if (!livePreview || welcome || !toQuery) {
+      return;
+    }
+    const controller = new AbortController();
+    previewVerdict(
+      fromQuery,
+      toQuery,
+      useDemoOrigin,
+      deadline,
+      controller.signal,
+    )
+      .then(response => setLiveResult({ key: liveKey, response }))
+      .catch(error => {
+        if (!controller.signal.aborted) {
+          setLiveResult({ key: liveKey, error: error.message });
+        }
+      });
+    return () => controller.abort();
+  }, [deadline, fromQuery, liveKey, toQuery, useDemoOrigin, welcome]);
+  const liveTrip = liveResult?.key === liveKey ? liveResult : undefined;
+  const liveVerdict = liveTrip?.response?.verdict;
   const trafficNotice = saved.departureTrip === tripKey ? saved.notice : null;
   const [estimateAnchor, setEstimateAnchor] = useState(Date.now);
-  const estimate = useMemo(
+  const sampleEstimate = useMemo(
     () =>
       recommend(trip.date, trip.arrival, Math.max(estimateAnchor, Date.now())),
     [trip.date, trip.arrival, estimateAnchor],
   );
   useEffect(() => {
-    if (estimate.at <= now) {
+    if (!livePreview && sampleEstimate.at <= now) {
       setEstimateAnchor(now);
     }
-  }, [estimate.at, now]);
+  }, [sampleEstimate.at, now]);
+  const estimate = liveVerdict
+    ? {
+        ...sampleEstimate,
+        at: Date.parse(liveVerdict.recommended.departAt),
+        drive: liveVerdict.recommended.driveMinutes,
+      }
+    : sampleEstimate;
   const matchingDeparture =
-    saved.departureTrip === tripKey ? saved.departure : null;
+    saved.departureTrip === (livePreview ? liveKey : tripKey)
+      ? saved.departure
+      : null;
   const departure =
     matchingDeparture?.confirmed ||
     (matchingDeparture && matchingDeparture.at > now)
@@ -784,7 +874,9 @@ export default function Prototype() {
     }));
     setWelcome(false);
     setShowQuick(true);
-    setToast('Your sample departure is ready.');
+    if (!livePreview) {
+      setToast('Your sample departure is ready.');
+    }
   }
   function selectDeparture(value: Departure) {
     if (value.at <= Date.now()) {
@@ -794,7 +886,7 @@ export default function Prototype() {
     setSaved(current => ({
       ...current,
       departure: { ...value, confirmed: true },
-      departureTrip: tripKey,
+      departureTrip: livePreview ? liveKey : tripKey,
       notice: null,
     }));
     setPage('main');
@@ -802,7 +894,7 @@ export default function Prototype() {
     setToast('Departure confirmed. Reminder is simulated.');
   }
   function simulateTraffic() {
-    if (!trip.to || !departure.confirmed || !validDeparture) {
+    if (livePreview || !trip.to || !departure.confirmed || !validDeparture) {
       setToast('Confirm a future departure first to preview a traffic update.');
       return;
     }
@@ -814,7 +906,7 @@ export default function Prototype() {
     setSaved(current => ({
       ...current,
       departure: after,
-      departureTrip: tripKey,
+      departureTrip: livePreview ? liveKey : tripKey,
       notice: { before: departure, after },
     }));
   }
@@ -839,6 +931,18 @@ export default function Prototype() {
       ? 'At departure'
       : `${departure.reminder} min before`;
   function alternatives() {
+    if (livePreview) {
+      const options = (liveTrip?.response?.slots ?? []).map(slot => ({
+        ...departure,
+        at: Date.parse(slot.departAt),
+        drive: slot.driveMinutes,
+      }));
+      const recommended = options.findIndex(
+        option => option.at === estimate.at,
+      );
+      const first = Math.max(0, Math.min(recommended - 2, options.length - 4));
+      return options.slice(first, first + 4);
+    }
     return [-30, -15, 0, 15].map((offset, index) => {
       const drive = [58, 44, estimate.drive, 38][index];
       return { ...departure, at: estimate.at + offset * 60000, drive };
@@ -1003,6 +1107,40 @@ export default function Prototype() {
                 Schedule a future trip
               </button>
             </section>
+          ) : livePreview &&
+            (!liveVerdict || liveVerdict.action === 'no_rush') ? (
+            <section className="card empty-home" role="status">
+              <h2>
+                {liveTrip?.error
+                  ? 'Trip estimate unavailable'
+                  : liveVerdict
+                  ? 'No need to leave yet'
+                  : 'Checking traffic…'}
+              </h2>
+              <p>
+                {liveTrip?.error ??
+                  liveVerdict?.reason ??
+                  'Getting a live departure estimate.'}
+              </p>
+              {liveTrip?.error && (
+                <>
+                  <button
+                    className="primary"
+                    onClick={() => setRetry(value => value + 1)}
+                  >
+                    Try again
+                  </button>
+                  <button
+                    className="text-button"
+                    onClick={() =>
+                      editTrip(trip.id === 'quick' ? 'quick' : 'schedule', trip)
+                    }
+                  >
+                    Edit trip
+                  </button>
+                </>
+              )}
+            </section>
           ) : (
             <>
               {trafficNotice && (
@@ -1047,6 +1185,8 @@ export default function Prototype() {
                         <span>{countdown}</span>
                       </>
                     )
+                  ) : liveVerdict?.action === 'leave_now' ? (
+                    'Leave now'
                   ) : (
                     <>
                       Leave at
@@ -1058,7 +1198,8 @@ export default function Prototype() {
                 <p className="departure-reason">
                   {departure.confirmed
                     ? `${time(departure.at)} departure · You’re all set.`
-                    : 'Shortest estimated drive among the sample departures.'}
+                    : liveVerdict?.reason ??
+                      'Shortest estimated drive among the sample departures.'}
                 </p>
                 {trip.arrival &&
                   departure.at + departure.drive * 60000 > arrivalAt(trip) && (
@@ -1102,7 +1243,7 @@ export default function Prototype() {
                   >
                     Change departure <Icon name="arrow" size={16} />
                   </button>
-                ) : (
+                ) : liveVerdict?.action === 'leave_now' ? null : (
                   <button
                     className="primary"
                     onClick={() => selectDeparture(departure)}
@@ -1111,7 +1252,11 @@ export default function Prototype() {
                   </button>
                 )}
                 <small className="demo-footnote">
-                  Sample estimate · Reminder preview only
+                  {livePreview
+                    ? `Backend estimate${
+                        useDemoOrigin ? ' · Suisun City demo start' : ''
+                      } · Reminder preview only`
+                    : 'Sample estimate · Reminder preview only'}
                 </small>
               </section>
               <section className="other-times">
@@ -1569,7 +1714,9 @@ export default function Prototype() {
                   setDraft(current => ({ ...current, from: CURRENT_LOCATION }))
                 }
               >
-                Use current location
+                {livePreview
+                  ? 'Use Suisun City demo start'
+                  : 'Use current location'}
               </button>
             )}
             <PlaceField
@@ -1707,7 +1854,9 @@ export default function Prototype() {
             <Icon name="clock" size={18} />
             <p>
               {editMode === 'schedule'
-                ? 'Your departure is based on the arrival time you choose. Drive times in this preview are simulated.'
+                ? livePreview
+                  ? 'Your departure is based on the arrival time you choose.'
+                  : 'Your departure is based on the arrival time you choose. Drive times in this preview are simulated.'
                 : 'Your arrival deadline helps us find a departure that fits. Leave it blank if your time is flexible.'}
             </p>
           </div>
@@ -1744,6 +1893,19 @@ export default function Prototype() {
     );
   }
   function renderPredictions() {
+    const options = alternatives();
+    const driveTimes = options.map(option => option.drive);
+    const min = Math.min(...driveTimes);
+    const range = Math.max(1, Math.max(...driveTimes) - min);
+    const points = options.map((option, index) => ({
+      x: 35 + index * 80,
+      y: livePreview
+        ? 100 - (75 * (option.drive - min)) / range
+        : [25, 57, 83, 75][index],
+    }));
+    const line = points
+      .map(({ x, y }, index) => `${index ? 'L' : 'M'}${x} ${y}`)
+      .join(' ');
     return (
       <div className="predictions-page">
         {pageHeader('Choose a departure')}
@@ -1751,7 +1913,9 @@ export default function Prototype() {
           <p className="page-description">
             {trip.from} → {trip.to}
             <br />
-            Sample traffic estimates for your drive.
+            {livePreview
+              ? 'Backend traffic estimates for your drive.'
+              : 'Sample traffic estimates for your drive.'}
           </p>
           <div className="prediction-columns">
             <span>Departure</span>
@@ -1759,23 +1923,25 @@ export default function Prototype() {
             <span>Arrival</span>
           </div>
           <div className="prediction-list">
-            {alternatives().map((option, index) => (
+            {options.map(option => (
               <button
                 key={option.at}
-                className={`prediction-row ${index === 2 ? 'recommended' : ''}`}
+                className={`prediction-row ${
+                  option.at === estimate.at ? 'recommended' : ''
+                }`}
                 disabled={option.at <= now}
                 onClick={() => selectDeparture(option)}
               >
                 <span>
                   <strong>{time(option.at)}</strong>
                   {(option.at <= now ||
-                    index === 2 ||
+                    option.at === estimate.at ||
                     (trip.arrival &&
                       option.at + option.drive * 60000 > arrivalAt(trip))) && (
                     <small>
                       {option.at <= now
                         ? 'Already passed'
-                        : index === 2
+                        : option.at === estimate.at
                         ? 'Recommended'
                         : 'After deadline'}
                     </small>
@@ -1812,37 +1978,34 @@ export default function Prototype() {
               <svg
                 viewBox="0 0 320 160"
                 role="img"
-                aria-label="Sample drive times: 58, 44, 35 and 38 minutes across four departure options"
+                aria-label={`Drive times in minutes: ${driveTimes.join(', ')}`}
               >
                 <path
                   d="M30 20v110h265M30 70h265M30 20h265"
                   stroke="var(--border)"
                   fill="none"
                 />
+                <path d={line && `${line}V130H35Z`} fill="var(--blue-soft)" />
                 <path
-                  d="M35 25 115 57 195 83 275 75V130H35Z"
-                  fill="var(--blue-soft)"
-                />
-                <path
-                  d="M35 25 115 57 195 83 275 75"
+                  d={line}
                   stroke="var(--blue)"
                   strokeWidth="3"
                   fill="none"
                 />
-                {alternatives().map((option, index) => (
+                {options.map((option, index) => (
                   <g key={option.at}>
                     <circle
-                      cx={35 + index * 80}
-                      cy={[25, 57, 83, 75][index]}
+                      cx={points[index].x}
+                      cy={points[index].y}
                       r="5"
                       fill="var(--blue)"
                     />
-                    <text x={35 + index * 80} y="149" textAnchor="middle">
+                    <text x={points[index].x} y="149" textAnchor="middle">
                       {time(option.at)}
                     </text>
                     <text
-                      x={35 + index * 80}
-                      y={[15, 47, 73, 65][index]}
+                      x={points[index].x}
+                      y={points[index].y - 10}
                       textAnchor="middle"
                     >
                       {option.drive}
@@ -1926,22 +2089,24 @@ export default function Prototype() {
               }
             />
           </Section>
-          <Section label="AUTOMATIC DEPARTURE UPDATES">
-            <div className="about-preview">
-              <span className="auto-label">
-                <Icon name="check" size={16} /> Always on for confirmed
-                departures
-              </span>
-              <p>
-                When sample traffic changes, the departure and reminder move
-                together. Undo restores the previous time; future updates remain
-                on.
-              </p>
-              <button className="secondary" onClick={simulateTraffic}>
-                Preview a traffic update <Icon name="arrow" size={16} />
-              </button>
-            </div>
-          </Section>
+          {!livePreview && (
+            <Section label="AUTOMATIC DEPARTURE UPDATES">
+              <div className="about-preview">
+                <span className="auto-label">
+                  <Icon name="check" size={16} /> Always on for confirmed
+                  departures
+                </span>
+                <p>
+                  When sample traffic changes, the departure and reminder move
+                  together. Undo restores the previous time; future updates
+                  remain on.
+                </p>
+                <button className="secondary" onClick={simulateTraffic}>
+                  Preview a traffic update <Icon name="arrow" size={16} />
+                </button>
+              </div>
+            </Section>
+          )}
           <p className="subtle-note">
             These controls save your preferences only. This local prototype does
             not send notifications.
@@ -1953,8 +2118,9 @@ export default function Prototype() {
   return (
     <div className={`prototype-workspace ${dark ? 'dark-preview' : ''}`}>
       <header className="preview-toolbar" inert={modalOpen}>
-        <a href="/" className="preview-wordmark">
-          <Icon name="car" size={18} /> Wait It Out <span>Web demo</span>
+        <a href={livePreview ? '/?live=1' : '/'} className="preview-wordmark">
+          <Icon name="car" size={18} /> Wait It Out{' '}
+          <span>{livePreview ? 'Live preview' : 'Web demo'}</span>
         </a>
         <div className="preview-tools">
           <select
@@ -1969,7 +2135,9 @@ export default function Prototype() {
             <option value="standard">Standard · 390</option>
             <option value="large">Large · 430</option>
           </select>
-          <button onClick={simulateTraffic}>Simulate traffic</button>
+          {!livePreview && (
+            <button onClick={simulateTraffic}>Simulate traffic</button>
+          )}
           <button
             onClick={() => {
               setWelcomeArrival(Boolean(saved.quick.arrival));
@@ -2104,7 +2272,7 @@ export default function Prototype() {
                   setSaved(current => ({
                     ...current,
                     departure: { ...departure, reminder: reminderDraft },
-                    departureTrip: tripKey,
+                    departureTrip: livePreview ? liveKey : tripKey,
                   }));
                   setReminderOpen(false);
                   setToast(
@@ -2216,8 +2384,9 @@ export default function Prototype() {
         )}
       </main>
       <footer className="studio-footer">
-        Sample locations, routes and traffic · Simulated reminders · Saved in
-        this browser
+        {livePreview
+          ? 'Backend traffic estimates · Schematic routes · Simulated reminders'
+          : 'Sample locations, routes and traffic · Simulated reminders · Saved in this browser'}
       </footer>
     </div>
   );
