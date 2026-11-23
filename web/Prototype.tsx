@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import { departuresAround } from '../src/lib/departureWindow';
 import type { VerdictResponse } from '../src/api/types';
 import {
   demoOrigin,
@@ -971,16 +972,17 @@ export default function Prototype() {
       : `${departure.reminder} min before`;
   function alternatives() {
     if (livePreview) {
-      const options = (liveTrip?.response?.slots ?? []).map(slot => ({
-        ...departure,
-        at: Date.parse(slot.departAt),
-        drive: slot.driveMinutes,
-      }));
-      const recommended = options.findIndex(
-        option => option.at === estimate.at,
-      );
-      const first = Math.max(0, Math.min(recommended - 2, options.length - 4));
-      return options.slice(first, first + 4);
+      return liveTrip?.response && liveVerdict
+        ? departuresAround(
+            liveTrip.response.slots,
+            liveVerdict.recommended,
+            4,
+          ).map(slot => ({
+            ...departure,
+            at: Date.parse(slot.departAt),
+            drive: slot.driveMinutes,
+          }))
+        : [];
     }
     return [-30, -15, 0, 15].map((offset, index) => {
       const drive = [58, 44, estimate.drive, 38][index];
@@ -1993,10 +1995,10 @@ export default function Prototype() {
                     (trip.arrival &&
                       option.at + option.drive * 60000 > arrivalAt(trip))) && (
                     <small>
-                      {option.at <= now
-                        ? 'Already passed'
-                        : option.at === estimate.at
+                      {option.at === estimate.at
                         ? 'Recommended'
+                        : option.at <= now
+                        ? 'Already passed'
                         : 'After deadline'}
                     </small>
                   )}
@@ -2032,7 +2034,9 @@ export default function Prototype() {
               <svg
                 viewBox="0 0 320 160"
                 role="img"
-                aria-label={`Drive times in minutes: ${driveTimes.join(', ')}`}
+                aria-label={`Recommended departure at ${time(
+                  estimate.at,
+                )}. Drive times in minutes: ${driveTimes.join(', ')}`}
               >
                 <path
                   d="M30 20v110h265M30 70h265M30 20h265"
@@ -2051,10 +2055,19 @@ export default function Prototype() {
                     <circle
                       cx={points[index].x}
                       cy={points[index].y}
-                      r="5"
+                      r={option.at === estimate.at ? 7 : 5}
                       fill="var(--blue)"
+                      stroke={
+                        option.at === estimate.at ? 'currentColor' : undefined
+                      }
+                      strokeWidth={option.at === estimate.at ? 2 : undefined}
                     />
-                    <text x={points[index].x} y="149" textAnchor="middle">
+                    <text
+                      x={points[index].x}
+                      y="149"
+                      textAnchor="middle"
+                      fontWeight={option.at === estimate.at ? 700 : undefined}
+                    >
                       {time(option.at)}
                     </text>
                     <text

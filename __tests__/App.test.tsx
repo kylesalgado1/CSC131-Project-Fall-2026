@@ -4,6 +4,7 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import App from '../App';
 import { LatLng, Place, VerdictResponse } from '../src/api/types';
 import { nextOccurrence } from '../src/lib/clockTime';
+import { formatTime } from '../src/lib/format';
 import { LocationError } from '../src/location/errors';
 import { lastKnownLocation } from '../src/location/currentLocation';
 import { sampleResponse } from '../src/samples';
@@ -172,6 +173,18 @@ describe('first launch', () => {
     expect(hasText(root, 'Finding your location...')).toBe(false);
     expect(allText(root)).toContain('Leave now');
   });
+});
+
+it('marks the verdict departure on the departure chart', async () => {
+  await saveTrip(campusTrip);
+  const response = sampleResponse('wait', START);
+  const root = await open(backend([response]));
+  await flush(600);
+
+  pressLabeled(root, 'Departure chart. Show.');
+  expect(allText(root)).toContain(
+    `${formatTime(response.verdict.recommended.departAt)} · Recommended`,
+  );
 });
 
 describe('choosing places', () => {

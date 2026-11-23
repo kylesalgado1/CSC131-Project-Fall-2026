@@ -29,6 +29,7 @@ import { PreferencesPanel } from './src/components/PreferencesPanel';
 import { useTheme } from './src/components/theme';
 import { TimeLimits } from './src/components/TimeLimits';
 import { TripCard } from './src/components/TripCard';
+import { DepartureChart } from './src/components/DepartureChart';
 import { VerdictCard } from './src/components/VerdictCard';
 import { WaitPlan } from './src/components/WaitPlan';
 import { useTrip } from './src/hooks/useTrip';
@@ -160,6 +161,13 @@ function Screen({
           {response ? (
             <View style={styles.verdict}>
               <VerdictCard verdict={response.verdict} />
+              {response.verdict.action !== 'no_rush' &&
+                response.slots.length > 0 && (
+                  <DepartureChart
+                    slots={response.slots}
+                    recommended={response.verdict.recommended}
+                  />
+                )}
             </View>
           ) : null}
           <TripCard
