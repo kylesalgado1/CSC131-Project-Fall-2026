@@ -61,6 +61,7 @@ function Screen({
   const {
     trip,
     recents,
+    recentTrips,
     savedPlaces,
     setSavedPlaces,
     ready,
@@ -169,6 +170,8 @@ function Screen({
             onPressFrom={() => setPicking('from')}
             onPressTo={() => setPicking('to')}
             onSwap={swapped(trip) ? swap : undefined}
+            recentTrips={recentTrips}
+            onRecentTrip={recent => setTo(recent.to, recent.from)}
           />
 
           {ready ? (

@@ -33,6 +33,7 @@ type Trip = {
   days: number[];
   color?: TripColor;
 };
+type RecentTrip = Pick<Trip, 'from' | 'to'>;
 type Place = { id: string; name: string; address: string };
 type Departure = {
   at: number;
@@ -54,6 +55,7 @@ type Saved = {
   preferences: Preferences;
   welcomed: boolean;
   recentDestinations: string[];
+  recentTrips: RecentTrip[];
   quick: Trip;
   departure: Departure | null;
   departureTrip?: string;
@@ -116,6 +118,7 @@ const initial = (): Saved => ({
   },
   welcomed: false,
   recentDestinations: [],
+  recentTrips: [],
   quick: defaultTrip(),
   departure: null,
   notice: null,
@@ -130,7 +133,23 @@ function read(): Saved {
       saved.preferences &&
       saved.quick
     ) {
-      return { ...initial(), ...saved };
+      return {
+        ...initial(),
+        ...saved,
+        recentTrips: Array.isArray(saved.recentTrips)
+          ? saved.recentTrips
+              .filter(
+                (trip: RecentTrip | null) =>
+                  typeof trip?.from === 'string' &&
+                  typeof trip.to === 'string' &&
+                  trip.from.trim() &&
+                  trip.to.trim(),
+              )
+              .slice(0, 5)
+          : saved.welcomed && saved.quick.from?.trim() && saved.quick.to?.trim()
+          ? [{ from: saved.quick.from, to: saved.quick.to }]
+          : [],
+      };
     }
   } catch {
     /* A fresh prototype also works with storage disabled. */
@@ -186,6 +205,21 @@ function nextScheduled(trips: Trip[], now: number): Trip | undefined {
 const rememberDestination = (recent: string[], destination: string) =>
   [destination, ...recent.filter(value => value !== destination)].slice(0, 3);
 
+function rememberTrip(recent: RecentTrip[], trip: RecentTrip): RecentTrip[] {
+  const from = trip.from.trim();
+  const to = trip.to.trim();
+  if (!from || !to) {
+    return recent;
+  }
+  return [
+    { from, to },
+    ...recent.filter(
+      item =>
+        item.from.toLowerCase() !== from.toLowerCase() ||
+        item.to.toLowerCase() !== to.toLowerCase(),
+    ),
+  ].slice(0, 5);
+}
 function recommend(date: string, arrival: string, now: number): Departure {
   const preferred = arrival
     ? new Date(`${date}T${arrival}:00`).getTime() - 45 * 60000
@@ -405,7 +439,7 @@ function Row({
   onClick: () => void;
 }) {
   return (
-    <button className="setting-row" onClick={onClick}>
+    <button type="button" className="setting-row" onClick={onClick}>
       {icon && (
         <span className="row-icon">
           <Icon name={icon} size={19} />
@@ -801,6 +835,7 @@ export default function Prototype() {
         existing && matches(existing, viewedDate) && matches(draft, viewedDate);
       setSaved(current => ({
         ...current,
+        recentTrips: rememberTrip(current.recentTrips, draft),
         trips: [
           ...current.trips.filter(item => item.id !== draft.id),
           { ...draft, name: draft.name || draft.to },
@@ -828,6 +863,7 @@ export default function Prototype() {
       setSaved(current => ({
         ...current,
         quick: { ...draft, id: 'quick', to: draft.to.trim() },
+        recentTrips: rememberTrip(current.recentTrips, draft),
         recentDestinations: rememberDestination(
           current.recentDestinations,
           draft.to.trim(),
@@ -842,9 +878,11 @@ export default function Prototype() {
     setPage('main');
   }
   function driveTo(place: Place) {
+    const quick = { ...defaultTrip(), to: place.name };
     setSaved(current => ({
       ...current,
-      quick: { ...defaultTrip(), to: place.name },
+      quick,
+      recentTrips: rememberTrip(current.recentTrips, quick),
       recentDestinations: rememberDestination(
         current.recentDestinations,
         place.name,
@@ -864,6 +902,7 @@ export default function Prototype() {
     setSaved(current => ({
       ...current,
       welcomed: true,
+      recentTrips: rememberTrip(current.recentTrips, current.quick),
       quick: { ...current.quick, date: today(), to: current.quick.to.trim() },
       recentDestinations: rememberDestination(
         current.recentDestinations,
@@ -1685,6 +1724,21 @@ export default function Prototype() {
               ? 'Make a plan. We’ll help with the timing.'
               : 'A new destination, a better departure.'}
           </p>
+          {saved.recentTrips.length > 0 && (
+            <Section label="Recent trips">
+              {saved.recentTrips.map(({ from, to }) => (
+                <Row
+                  key={JSON.stringify([from, to])}
+                  title={to}
+                  detail={`From ${from}`}
+                  icon="clock"
+                  onClick={() =>
+                    setDraft(current => ({ ...current, from, to }))
+                  }
+                />
+              ))}
+            </Section>
+          )}
           {editMode === 'schedule' && (
             <label>
               Trip name <span>Optional</span>

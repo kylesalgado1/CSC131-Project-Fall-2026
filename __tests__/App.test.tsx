@@ -175,6 +175,32 @@ describe('first launch', () => {
 });
 
 describe('choosing places', () => {
+  it('reuses both endpoints of a persisted recent trip', async () => {
+    await saveTrip(campusTrip);
+    await AsyncStorage.setItem(
+      'waitItOut.recentTrips.v1',
+      JSON.stringify([{ from: { kind: 'place', place: SFSU }, to: HOME }]),
+    );
+    const api = backend([sampleResponse('leave_now', START)]);
+    const root = await open(api);
+    await flush(600);
+
+    pressExact(root, `${SFSU.name} → ${HOME.name}`);
+    await flush(600);
+
+    expect(api.verdicts.at(-1)).toMatchObject({
+      origin: { lat: SFSU.lat, lng: SFSU.lng },
+      destination: { lat: HOME.lat, lng: HOME.lng },
+    });
+    const stored = JSON.parse(
+      (await AsyncStorage.getItem('waitItOut.recentTrips.v1'))!,
+    );
+    expect(stored[0]).toEqual({
+      from: { kind: 'place', place: SFSU },
+      to: HOME,
+    });
+  });
+
   it('starts destination search at three characters, shows up to five ranked suggestions, and uses the pick', async () => {
     (lastKnownLocation as jest.Mock).mockResolvedValue(HERE);
     const api = backend([sampleResponse('leave_now', START)], q => [
