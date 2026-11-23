@@ -4,6 +4,7 @@ import { SavedPlace, Trip } from './types';
 
 const TRIP_KEY = 'waitItOut.trip.v1';
 const SAVED_PLACES_KEY = 'waitItOut.savedPlaces.v1';
+const RECENT_TRIPS_KEY = 'waitItOut.recentTrips.v1';
 const RECENTS_KEY = 'waitItOut.recents.v1';
 export const MAX_RECENTS = 5;
 
@@ -38,8 +39,8 @@ async function write(key: string, value: unknown): Promise<void> {
   }
 }
 
-export async function loadTrip(): Promise<Trip | undefined> {
-  const saved = (await read(TRIP_KEY)) as
+function parseTrip(value: unknown): Trip | undefined {
+  const saved = value as
     | { from?: { kind?: string; place?: unknown }; to?: unknown }
     | undefined;
   if (!saved?.from) {
@@ -54,6 +55,31 @@ export async function loadTrip(): Promise<Trip | undefined> {
   }
   return undefined;
 }
+
+export async function loadTrip(): Promise<Trip | undefined> {
+  return parseTrip(await read(TRIP_KEY));
+}
+
+export type RecentTrip = Trip & { to: Place };
+
+export const recentTripKey = ({ from, to }: RecentTrip): string =>
+  JSON.stringify([
+    from.kind === 'current' ? null : [from.place.lat, from.place.lng],
+    [to.lat, to.lng],
+  ]);
+
+export async function loadRecentTrips(): Promise<RecentTrip[]> {
+  const saved = await read(RECENT_TRIPS_KEY);
+  return Array.isArray(saved)
+    ? saved
+        .map(parseTrip)
+        .filter((trip): trip is RecentTrip => !!trip?.to)
+        .slice(0, MAX_RECENTS)
+    : [];
+}
+
+export const saveRecentTrips = (trips: RecentTrip[]): Promise<void> =>
+  write(RECENT_TRIPS_KEY, trips);
 
 export const saveTrip = (trip: Trip): Promise<void> => write(TRIP_KEY, trip);
 

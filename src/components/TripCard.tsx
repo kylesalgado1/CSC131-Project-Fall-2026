@@ -5,6 +5,8 @@ import {
   Text,
   View,
 } from 'react-native';
+import { RecentTrip, recentTripKey } from '../trip/storage';
+import { startLabel } from '../trip/types';
 import { useTheme } from './theme';
 
 interface Props {
@@ -18,6 +20,8 @@ interface Props {
   onPressTo: () => void;
   /** Absent when there is nothing sensible to swap. */
   onSwap?: () => void;
+  recentTrips?: RecentTrip[];
+  onRecentTrip?: (trip: RecentTrip) => void;
 }
 
 /** Where from and where to, with one tap on either to change it. */
@@ -29,6 +33,8 @@ export function TripCard({
   onPressFrom,
   onPressTo,
   onSwap,
+  recentTrips = [],
+  onRecentTrip,
 }: Props) {
   const theme = useTheme();
   return (
@@ -44,7 +50,7 @@ export function TripCard({
         onPress={onPressFrom}
         style={styles.row}
       >
-        <View style={[styles.dot, { backgroundColor: theme.tone.go }]} />
+        <View style={[styles.dot, { backgroundColor: theme.muted }]} />
         <View style={styles.text}>
           <Text style={[styles.label, { color: theme.muted }]}>FROM</Text>
           <Text numberOfLines={1} style={[styles.value, { color: theme.text }]}>
@@ -68,7 +74,7 @@ export function TripCard({
         onPress={onPressTo}
         style={styles.row}
       >
-        <View style={[styles.square, { backgroundColor: theme.tone.late }]} />
+        <View style={[styles.square, { backgroundColor: theme.accent }]} />
         <View style={styles.text}>
           <Text style={[styles.label, { color: theme.muted }]}>TO</Text>
           <Text
@@ -93,6 +99,25 @@ export function TripCard({
           <Text style={[styles.swapText, { color: theme.text }]}>⇅</Text>
         </Pressable>
       ) : null}
+      {recentTrips.length > 0 && onRecentTrip && (
+        <View style={[styles.recent, { borderColor: theme.border }]}>
+          <Text style={[styles.label, { color: theme.muted }]}>
+            RECENT TRIPS
+          </Text>
+          {recentTrips.map(recent => (
+            <Pressable
+              accessibilityRole="button"
+              key={recentTripKey(recent)}
+              onPress={() => onRecentTrip(recent)}
+              style={styles.recentRow}
+            >
+              <Text style={{ color: theme.text }}>
+                {startLabel(recent.from)} → {recent.to.name}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -116,13 +141,18 @@ const styles = StyleSheet.create({
   swap: {
     position: 'absolute',
     right: 14,
-    top: '50%',
-    marginTop: -20,
+    top: 34,
     width: 40,
     height: 40,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  recent: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 12,
+    paddingHorizontal: 16,
+  },
+  recentRow: { minHeight: 44, justifyContent: 'center' },
   swapText: { fontSize: 20 },
 });

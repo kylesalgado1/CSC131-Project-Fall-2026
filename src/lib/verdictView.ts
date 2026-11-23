@@ -83,7 +83,9 @@ export function optionViews(
     return [now];
   }
   const title =
-    verdict.action === 'leave_later' ? 'Leave later' : headline(verdict);
+    verdict.action === 'leave_later'
+      ? 'Leave later'
+      : headline(verdict, timeOptions);
   return [now, view(title, verdict.recommended, true)];
 }
 

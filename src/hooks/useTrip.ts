@@ -2,9 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Place } from '../api/types';
 import {
   loadRecents,
+  loadRecentTrips,
+  MAX_RECENTS,
+  RecentTrip,
+  recentTripKey,
   loadSavedPlaces,
   loadTrip,
   saveRecents,
+  saveRecentTrips,
   saveSavedPlaces,
   saveTrip,
   withRecent,
@@ -19,25 +24,30 @@ const FRESH: Trip = { from: { kind: 'current' } };
  */
 export function useTrip() {
   const [trip, setTrip] = useState<Trip>(FRESH);
+  const [recentTrips, setRecentTrips] = useState<RecentTrip[]>([]);
   const [recents, setRecents] = useState<Place[]>([]);
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    Promise.all([loadTrip(), loadRecents(), loadSavedPlaces()]).then(
-      ([saved, lately, places]) => {
-        if (!alive) {
-          return;
-        }
-        if (saved) {
-          setTrip(saved);
-        }
-        setRecents(lately);
-        setSavedPlaces(places);
-        setReady(true);
-      },
-    );
+    Promise.all([
+      loadTrip(),
+      loadRecents(),
+      loadSavedPlaces(),
+      loadRecentTrips(),
+    ]).then(([saved, lately, places, trips]) => {
+      if (!alive) {
+        return;
+      }
+      if (saved) {
+        setTrip(saved);
+      }
+      setRecents(lately);
+      setSavedPlaces(places);
+      setRecentTrips(trips);
+      setReady(true);
+    });
     return () => {
       alive = false;
     };
@@ -47,6 +57,18 @@ export function useTrip() {
   useEffect(() => {
     if (ready) {
       saveTrip(trip);
+      if (trip.to) {
+        const completeTrip = { from: trip.from, to: trip.to };
+        const key = recentTripKey(completeTrip);
+        setRecentTrips(current =>
+          current.length && recentTripKey(current[0]) === key
+            ? current
+            : [
+                completeTrip,
+                ...current.filter(item => recentTripKey(item) !== key),
+              ].slice(0, MAX_RECENTS),
+        );
+      }
     }
   }, [trip, ready]);
   useEffect(() => {
@@ -60,6 +82,12 @@ export function useTrip() {
       saveSavedPlaces(savedPlaces);
     }
   }, [savedPlaces, ready]);
+
+  useEffect(() => {
+    if (ready) {
+      saveRecentTrips(recentTrips);
+    }
+  }, [recentTrips, ready]);
 
   const remember = useCallback((place: Place) => {
     setRecents(current => withRecent(current, place));
@@ -90,6 +118,7 @@ export function useTrip() {
   return {
     trip,
     recents,
+    recentTrips,
     savedPlaces,
     setSavedPlaces,
     ready,

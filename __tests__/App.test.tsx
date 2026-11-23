@@ -4,6 +4,7 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import App from '../App';
 import { LatLng, Place, VerdictResponse } from '../src/api/types';
 import { nextOccurrence } from '../src/lib/clockTime';
+import { formatTime } from '../src/lib/format';
 import { LocationError } from '../src/location/errors';
 import { lastKnownLocation } from '../src/location/currentLocation';
 import { sampleResponse } from '../src/samples';
@@ -84,7 +85,11 @@ let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
 async function open(
   api: ReturnType<typeof backend>,
   locate: jest.Mock = jest.fn().mockResolvedValue(HERE),
+  firstVisit = false,
 ) {
+  if (!firstVisit) {
+    await AsyncStorage.setItem('waitItOut.welcome.v1', 'done');
+  }
   await act(async () => {
     renderer = ReactTestRenderer.create(
       <App
@@ -170,7 +175,45 @@ describe('first launch', () => {
   });
 });
 
+it('marks the verdict departure on the departure chart', async () => {
+  await saveTrip(campusTrip);
+  const response = sampleResponse('wait', START);
+  const root = await open(backend([response]));
+  await flush(600);
+
+  pressLabeled(root, 'Departure chart. Show.');
+  expect(allText(root)).toContain(
+    `${formatTime(response.verdict.recommended.departAt)} · Recommended`,
+  );
+});
+
 describe('choosing places', () => {
+  it('reuses both endpoints of a persisted recent trip', async () => {
+    await saveTrip(campusTrip);
+    await AsyncStorage.setItem(
+      'waitItOut.recentTrips.v1',
+      JSON.stringify([{ from: { kind: 'place', place: SFSU }, to: HOME }]),
+    );
+    const api = backend([sampleResponse('leave_now', START)]);
+    const root = await open(api);
+    await flush(600);
+
+    pressExact(root, `${SFSU.name} → ${HOME.name}`);
+    await flush(600);
+
+    expect(api.verdicts.at(-1)).toMatchObject({
+      origin: { lat: SFSU.lat, lng: SFSU.lng },
+      destination: { lat: HOME.lat, lng: HOME.lng },
+    });
+    const stored = JSON.parse(
+      (await AsyncStorage.getItem('waitItOut.recentTrips.v1'))!,
+    );
+    expect(stored[0]).toEqual({
+      from: { kind: 'place', place: SFSU },
+      to: HOME,
+    });
+  });
+
   it('starts destination search at three characters, shows up to five ranked suggestions, and uses the pick', async () => {
     (lastKnownLocation as jest.Mock).mockResolvedValue(HERE);
     const api = backend([sampleResponse('leave_now', START)], q => [
@@ -212,19 +255,24 @@ describe('choosing places', () => {
     expect(allText(root)).toContain('California State University, Sacramento');
   });
 
-  it("starts from a chosen place instead of the phone's position", async () => {
+  it("starts from a typed address instead of the phone's position", async () => {
     await saveTrip({ from: { kind: 'current' }, to: SAC_STATE });
-    const api = backend([sampleResponse('leave_now', START)]);
+    const api = backend([sampleResponse('leave_now', START)], q =>
+      q === '1 Home' ? [HOME] : [],
+    );
     const locate = jest.fn().mockResolvedValue(HERE);
     const root = await open(api, locate);
     expect(locate).toHaveBeenCalledTimes(1);
     press(root, 'Current location'); // the FROM row
     expect(hasText(root, 'Start from')).toBe(true);
-    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    expect(api.searches[0].searchParams.get('q')).toBe('1 Home');
+    press(root, HOME.name);
     await flush(600);
-    expect(api.verdicts[1].origin).toEqual({ lat: SFSU.lat, lng: SFSU.lng });
+    expect(api.verdicts[1].origin).toEqual({ lat: HOME.lat, lng: HOME.lng });
     expect(locate).toHaveBeenCalledTimes(1); // not asked again
-    expect(hasText(root, SFSU.name)).toBe(true);
+    expect(hasText(root, HOME.name)).toBe(true);
   });
 
   it("goes back to the phone's position when asked", async () => {
@@ -321,17 +369,23 @@ describe('when the phone cannot say where it is', () => {
     }
   });
 
-  it('lets the user choose a starting address instead', async () => {
+  it('lets the user search for a starting address when permission is denied', async () => {
     await saveTrip({ from: { kind: 'current' }, to: SAC_STATE });
-    const api = backend([sampleResponse('leave_now', START)]);
+    const api = backend([sampleResponse('leave_now', START)], q =>
+      q === '1 Home' ? [HOME] : [],
+    );
     const root = await open(api, jest.fn().mockRejectedValue(denied()));
+    expect(api.verdicts).toHaveLength(0);
     press(root, 'Choose a starting address');
     expect(hasText(root, 'Start from')).toBe(true);
-    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    press(root, HOME.name);
     await flush(600);
     expect(hasText(root, "Can't find your location")).toBe(false);
     expect(allText(root)).toContain('Leave now');
-    expect(api.verdicts[0].origin).toEqual({ lat: SFSU.lat, lng: SFSU.lng });
+    expect(hasText(root, HOME.name)).toBe(true);
+    expect(api.verdicts[0].origin).toEqual({ lat: HOME.lat, lng: HOME.lng });
   });
 
   it('can try again, for example after turning location on', async () => {
@@ -833,5 +887,43 @@ describe('weather credit', () => {
     } finally {
       opened.mockRestore();
     }
+  });
+});
+
+describe('welcome onboarding', () => {
+  it('waits for confirmation and remembers completion on the next launch', async () => {
+    const api = backend([sampleResponse('leave_now', START)]);
+    const locate = jest.fn().mockResolvedValue(HERE);
+    const root = await open(api, locate, true);
+    expect(hasText(root, 'Less traffic.')).toBe(true);
+    expect(locate).not.toHaveBeenCalled();
+    press(root, 'Search for a place or address');
+    await flush(1);
+    press(root, SAC_STATE.name);
+    await flush(1);
+    expect(hasText(root, 'Have an arrival time? Optional.')).toBe(true);
+    expect(locate).not.toHaveBeenCalled();
+    expect(api.fetchFn).not.toHaveBeenCalled();
+    press(root, 'Find my best time');
+    await flush(1);
+    expect(hasText(root, 'YOUR BEST TIME TO LEAVE')).toBe(true);
+    expect(await AsyncStorage.getItem('waitItOut.welcome.v1')).toBe('done');
+    await act(async () => {
+      renderer?.unmount();
+    });
+    const reopened = await open(api, locate, true);
+    expect(hasText(reopened, 'Less traffic.')).toBe(false);
+    expect(hasText(reopened, 'YOUR BEST TIME TO LEAVE')).toBe(true);
+  });
+
+  it('lets the user explore without choosing a trip', async () => {
+    const api = backend([sampleResponse('leave_now', START)]);
+    const locate = jest.fn();
+    const root = await open(api, locate, true);
+    press(root, 'Explore first');
+    await flush(1);
+    expect(hasText(root, 'Where are you going?')).toBe(true);
+    expect(await AsyncStorage.getItem('waitItOut.welcome.v1')).toBe('done');
+    expect(locate).not.toHaveBeenCalled();
   });
 });

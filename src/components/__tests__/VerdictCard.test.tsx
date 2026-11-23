@@ -24,6 +24,7 @@ describe('VerdictCard', () => {
     const root = render('wait');
     const text = allText(root);
     expect(text).toContain('Wait 60 minutes');
+    expect(text.filter(t => t === 'Recommended')).toHaveLength(1);
     expect(text).toContain(
       "Wait 60 minutes: you'll save 32 minutes in traffic and you arrive 28 minutes later.",
     );

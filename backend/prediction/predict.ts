@@ -21,6 +21,29 @@ export const MAX_PLAN_MINUTES = 12 * 60;
 const WEATHER_EXTRA_HOURS = 3;
 /** Live congestion fades to zero this many minutes after "now". */
 export const LIVE_DECAY_MINUTES = 60;
+/** Leave room in the 3-second response target for transport and rendering. */
+export const OPTIONAL_SOURCE_TIMEOUT_MS = 2_000;
+
+/** Optional feeds must not hold the baseline verdict indefinitely. */
+async function optionalSource<T>(
+  source: Promise<T>,
+  fallback: () => T,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      source.catch(fallback),
+      new Promise<T>(resolve => {
+        timer = setTimeout(
+          () => resolve(fallback()),
+          OPTIONAL_SOURCE_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * The earliest the user can leave: now, or later if they said they cannot
@@ -97,11 +120,12 @@ export async function predictSlots(
 
   // The three sources are independent, so ask for them at the same time.
   const [live, forecast, bases] = await Promise.all([
-    liveSource.getAdjustment(route, now).catch(liveUnavailable),
+    optionalSource(liveSource.getAdjustment(route, now), liveUnavailable),
     weather
-      ? weather
-          .getHourly(midpointOf(route), now, weatherHours)
-          .catch((): HourlyWeather[] => [])
+      ? optionalSource(
+          weather.getHourly(midpointOf(route), now, weatherHours),
+          (): HourlyWeather[] => [],
+        )
       : [],
     baseline.getBaselines
       ? baseline.getBaselines(route, departures)
