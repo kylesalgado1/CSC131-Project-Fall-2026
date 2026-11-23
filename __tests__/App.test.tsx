@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Linking } from 'react-native';
+import { Linking, Switch } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import App from '../App';
 import { LatLng, Place, VerdictResponse } from '../src/api/types';
@@ -185,6 +185,31 @@ it('marks the verdict departure on the departure chart', async () => {
   expect(allText(root)).toContain(
     `${formatTime(response.verdict.recommended.departAt)} · Recommended`,
   );
+});
+
+it('loads saved alert preferences and persists changes from the settings panel', async () => {
+  const key = 'waitItOut.leaveAlerts.v1';
+  await AsyncStorage.setItem(key, JSON.stringify({ enabled: false, lead: 5 }));
+  await saveTrip(campusTrip);
+  const root = await open(backend([sampleResponse('wait', START)]));
+  await flush(600);
+
+  expect(allText(root)).not.toContain('Remind me 5 min before');
+  pressLabeled(root, 'Alert settings. Show.');
+  const toggle = root.findByType(Switch);
+  expect(toggle.props.value).toBe(false);
+  await act(async () => {
+    toggle.props.onValueChange(true);
+  });
+  expect(allText(root)).toContain('Remind me 5 min before');
+  pressExact(root, '15 min');
+  await flush(1);
+
+  expect(allText(root)).toContain('Remind me 15 min before');
+  expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({
+    enabled: true,
+    lead: 15,
+  });
 });
 
 describe('choosing places', () => {

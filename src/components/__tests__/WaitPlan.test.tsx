@@ -269,6 +269,50 @@ describe('WaitPlan', () => {
   });
 
   describe('reminder', () => {
+    it('applies a new lead and cancels the reminder when alerts are switched off', async () => {
+      const { root, renderer, fetchFn, reminders } = await render('wait', {
+        reminderLead: 5,
+      });
+      const verdict = sampleResponse('wait', NOW).verdict;
+      const update = async (reminderLead: number, alertsEnabled: boolean) => {
+        await act(async () => {
+          renderer.update(
+            <WaitPlan
+              verdict={verdict}
+              baseUrl="http://h:3000"
+              located={here}
+              clock={() => NOW}
+              reminders={reminders}
+              fetchFn={fetchFn}
+              timeOptions={time}
+              alertsEnabled={alertsEnabled}
+              reminderLead={reminderLead}
+            />,
+          );
+        });
+      };
+
+      await act(async () => {
+        press(root, 'Remind me 5 min before');
+      });
+      expect(reminders.schedule.mock.calls[0][0]).toEqual(
+        new Date(NOW.getTime() + 55 * 60_000),
+      );
+
+      await update(15, true);
+      expect(reminders.cancel).toHaveBeenCalledWith('id-1');
+      expect(reminders.schedule.mock.calls[1][0]).toEqual(
+        new Date(NOW.getTime() + 45 * 60_000),
+      );
+
+      await update(15, false);
+      expect(reminders.cancel).toHaveBeenCalledWith('id-2');
+      expect(allText(root)).not.toContain('Reminder on');
+      await update(15, true);
+      expect(allText(root)).toContain('Remind me 15 min before');
+      expect(reminders.schedule).toHaveBeenCalledTimes(2);
+    });
+
     it('schedules one ten minutes before leaving, then turns off', async () => {
       const { root, reminders } = await render('wait');
       expect(reminders.schedule).not.toHaveBeenCalled();
