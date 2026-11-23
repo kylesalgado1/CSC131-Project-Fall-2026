@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 const CHANNEL = 'leave-reminder';
@@ -15,7 +16,8 @@ export class ReminderError extends Error {
  * Expo Go on Android prints a warning about push notifications, which this
  * app does not use.
  */
-const notifications = () => import('expo-notifications');
+const notifications = (): typeof import('expo-notifications') =>
+  require('expo-notifications');
 
 let ready = false;
 
@@ -24,7 +26,7 @@ async function prepare(): Promise<void> {
   if (ready) {
     return;
   }
-  const Notifications = await notifications();
+  const Notifications = notifications();
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowBanner: true,
@@ -51,7 +53,7 @@ export async function scheduleLeaveReminder(
   body: string,
 ): Promise<string> {
   await prepare();
-  const Notifications = await notifications();
+  const Notifications = notifications();
   let permission = await Notifications.getPermissionsAsync();
   if (!permission.granted && permission.canAskAgain) {
     permission = await Notifications.requestPermissionsAsync();
@@ -72,6 +74,46 @@ export async function scheduleLeaveReminder(
 }
 
 export async function cancelLeaveReminder(id: string): Promise<void> {
-  const Notifications = await notifications();
+  const Notifications = notifications();
   await Notifications.cancelScheduledNotificationAsync(id);
+}
+
+const CHANGE_ALERT_KEY = 'waitItOut.departureChangeAlertAt.v1';
+const CHANGE_ALERT_COOLDOWN = 15 * 60_000;
+let sendingChange = false;
+let lastChangeAlert = 0;
+
+/** Send at most one departure update in fifteen minutes, across trips and relaunches. */
+export async function notifyDepartureChange(body: string): Promise<void> {
+  if (sendingChange) {
+    return;
+  }
+  sendingChange = true;
+  try {
+    const saved = await AsyncStorage.getItem(CHANGE_ALERT_KEY).catch(
+      () => null,
+    );
+    if (
+      Date.now() - Math.max(Number(saved) || 0, lastChangeAlert) <
+      CHANGE_ALERT_COOLDOWN
+    ) {
+      return;
+    }
+
+    await prepare();
+    const Notifications = notifications();
+    if (!(await Notifications.getPermissionsAsync()).granted) {
+      return;
+    }
+    await Notifications.scheduleNotificationAsync({
+      content: { title: 'Departure time changed', body },
+      trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
+    });
+    lastChangeAlert = Date.now();
+    await AsyncStorage.setItem(CHANGE_ALERT_KEY, String(lastChangeAlert)).catch(
+      () => {},
+    );
+  } finally {
+    sendingChange = false;
+  }
 }

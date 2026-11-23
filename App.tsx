@@ -298,6 +298,7 @@ function Screen({
                 verdict={response.verdict}
                 alertsEnabled={alerts?.enabled ?? false}
                 reminderLead={alerts?.lead}
+                departureShift={state.departureShift}
                 baseUrl={baseUrl}
                 located={located}
                 locate={locate}

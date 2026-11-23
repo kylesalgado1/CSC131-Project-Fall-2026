@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -30,6 +30,7 @@ import {
 } from '../lib/waitPlan';
 import {
   cancelLeaveReminder,
+  notifyDepartureChange,
   scheduleLeaveReminder,
 } from '../notifications/leaveReminder';
 import { useTheme } from './theme';
@@ -43,6 +44,8 @@ interface Props {
   verdict: Verdict;
   alertsEnabled?: boolean;
   reminderLead?: number;
+  departureShift?: { before: string; after: string };
+  notifyChange?: (body: string) => Promise<void>;
   baseUrl: string;
   located?: LatLng;
   locate?: () => Promise<LatLng>;
@@ -68,6 +71,8 @@ export function WaitPlan({
   verdict,
   alertsEnabled = true,
   reminderLead,
+  departureShift,
+  notifyChange = notifyDepartureChange,
   baseUrl,
   located,
   locate,
@@ -165,6 +170,28 @@ export function WaitPlan({
     // The reminders and clock are fixed for the life of the screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alertsEnabled, waiting, remind, departAt, driveMinutes, lead, latest]);
+
+  const handledShift = useRef<typeof departureShift>(undefined);
+  useEffect(() => {
+    if (!departureShift || handledShift.current === departureShift) {
+      return;
+    }
+    handledShift.current = departureShift;
+    if (!alertsEnabled || !remind) {
+      return;
+    }
+    const { before, after } = departureShift;
+    const direction =
+      Date.parse(after) < Date.parse(before) ? 'earlier' : 'later';
+    const body =
+      Date.parse(after) <= clock().getTime()
+        ? 'Your recommended departure moved earlier. Leave now.'
+        : `Your recommended departure moved ${direction} to ${formatTime(
+            after,
+            timeOptions,
+          )}.`;
+    notifyChange(body).catch(() => {});
+  }, [alertsEnabled, clock, departureShift, notifyChange, remind, timeOptions]);
 
   if (!waiting) {
     return null;
