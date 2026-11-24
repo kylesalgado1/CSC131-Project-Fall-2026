@@ -112,10 +112,12 @@ async function main() {
     // Errors only, so Render's logs show what failed (requests are not
     // logged; see buildServer).
     logger: { level: 'error' },
-    // Render forwards each request through its proxy, which adds the
-    // caller's address to X-Forwarded-For. Trusting only that last hop means
-    // a caller cannot dodge the rate limit by sending a made-up address.
-    trustProxy: Number(process.env.TRUST_PROXY_HOPS ?? 1),
+    // On Render a request passes through Cloudflare and then Render's own
+    // proxy, and each adds an address to X-Forwarded-For. Trusting exactly
+    // those two hops gives the caller's real address; anything earlier in
+    // the header is the caller's own claim and is ignored, so a made-up
+    // address does not get a fresh rate limit.
+    trustProxy: Number(process.env.TRUST_PROXY_HOPS ?? 2),
   });
   const port = Number(process.env.PORT ?? 3000);
   await app.listen({ port, host: '0.0.0.0' });
