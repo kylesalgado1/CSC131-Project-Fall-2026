@@ -1,7 +1,10 @@
+import rateLimit from '@fastify/rate-limit';
 import Fastify, {
   FastifyInstance,
+  LogController,
   FastifyReply,
   FastifyRequest,
+  FastifyServerOptions,
 } from 'fastify';
 import { getVerdict } from '../prediction';
 import { bearerToken, InvalidTokenError, TokenVerifier } from './auth';
@@ -20,7 +23,37 @@ export interface ServerDeps {
   now?: () => Date;
   /** Checks sign-in tokens. Absent when accounts are not set up. */
   auth?: TokenVerifier;
+  /** Requests allowed per address per minute, or false for none (tests). */
+  limits?: RequestLimits | false;
+  /** Fastify's logger. Off by default, so tests stay quiet. */
+  logger?: FastifyServerOptions['logger'];
+  /**
+   * How many proxies in front of the server to trust when reading the
+   * caller's address from X-Forwarded-For. Needed behind a proxy such as
+   * Render's, or every caller looks like the proxy and shares one limit.
+   * Trust no more than are really there: a client can put any address in the
+   * header, and only the hops added by trusted proxies are real.
+   */
+  trustProxy?: number;
 }
+
+export interface RequestLimits {
+  /** Any route. Place search fires as the user types, so this is generous. */
+  perMinute: number;
+  /** A new trip costs about 8 TomTom requests, so verdicts get less. */
+  verdictPerMinute: number;
+}
+
+/**
+ * The API has no login, so anyone with its address can spend the TomTom
+ * quota (about 2,500 requests a day). These limits keep one caller from
+ * using it all. A phone refreshes its verdict every 5 minutes, so real use is
+ * far below them.
+ */
+export const DEFAULT_LIMITS: RequestLimits = {
+  perMinute: 120,
+  verdictPerMinute: 20,
+};
 
 interface VerdictBody {
   origin: { lat: number; lng: number };
@@ -93,6 +126,12 @@ function sendError(
   request: FastifyRequest,
   reply: FastifyReply,
 ): FastifyReply {
+  if ((error as { statusCode?: number }).statusCode === 429) {
+    return reply.code(429).send({
+      error: 'rate_limited',
+      message: 'Too many requests. Wait a minute and try again.',
+    });
+  }
   if (error instanceof InvalidTokenError) {
     return reply
       .code(401)
@@ -135,95 +174,120 @@ export function buildServer({
   places,
   now = () => new Date(),
   auth,
+  limits = DEFAULT_LIMITS,
+  logger = false,
+  trustProxy = 0,
 }: ServerDeps): FastifyInstance {
-  const app = Fastify();
-
-  app.get('/health', async () => ({ status: 'ok' }));
-
-  // Where a confirmation email's link lands: the Supabase project's Site URL.
-  app.get('/auth/confirmed', async (_request, reply) =>
-    reply
-      .type('text/html; charset=utf-8')
-      .header('cache-control', 'no-store')
-      .header('referrer-policy', 'no-referrer')
-      .header(
-        'content-security-policy',
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-      )
-      .send(CONFIRMED_PAGE),
-  );
-
-  // Who is signed in. Everything else works without an account (story 8-2),
-  // so this is the only route that needs one, for now.
-  app.get('/me', async (request, reply) => {
-    if (!auth) {
-      return reply.code(503).send({
-        error: 'accounts_unavailable',
-        message: 'Accounts are not set up on this server.',
-      });
-    }
-    const token = bearerToken(request.headers.authorization);
-    if (!token) {
-      throw new InvalidTokenError('Sign in first.');
-    }
-    return auth.verify(token);
+  const app = Fastify({
+    logger,
+    // The README promises the server never logs requests or coordinates, so
+    // only errors are logged, and they carry no request details.
+    logController: new LogController({ disableRequestLogging: true }),
+    // Trust the nearest `trustProxy` hops, counting back from this server.
+    trustProxy: (_address: string, hop: number) => hop < trustProxy,
   });
-
-  app.get<{ Querystring: { q: string; lat?: number; lng?: number } }>(
-    '/places',
-    { schema: placesSchema },
-    async (request, reply) => {
-      if (!places) {
-        return reply.code(503).send({
-          error: 'search_unavailable',
-          message: 'Place search is not set up on this server.',
-        });
-      }
-      const { q, lat, lng } = request.query;
-      if ((lat === undefined) !== (lng === undefined)) {
-        return reply.code(400).send({
-          error: 'bad_request',
-          message: 'Give both lat and lng, or neither.',
-        });
-      }
-      const near = lat === undefined ? undefined : { lat, lng: lng as number };
-      return { places: await places.search(q, near) };
-    },
-  );
-
-  app.post<{ Body: VerdictBody }>(
-    '/verdict',
-    { schema: verdictSchema },
-    async request => {
-      const {
-        origin,
-        destination,
-        arriveBy,
-        leaveBy,
-        leaveAfter,
-        preferences,
-      } = request.body;
-      return getVerdict(
-        {
-          route: { origin, destination },
-          now: now(),
-          preferences: {
-            ...DEFAULT_PREFERENCES,
-            // With a deadline the aim is to arrive just in time; without one,
-            // to wait only when traffic clears. A client can still say which.
-            goal: arriveBy ? 'arrive_by' : 'minimize_time',
-            ...preferences,
-            ...(arriveBy ? { arriveBy: new Date(arriveBy) } : {}),
-            ...(leaveBy ? { leaveBy: new Date(leaveBy) } : {}),
-            ...(leaveAfter ? { leaveAfter: new Date(leaveAfter) } : {}),
-          },
-        },
-        providers,
-      );
-    },
-  );
+  // Every route after this counts against the caller's limit. Counts are kept
+  // in memory, which is fine for a single server.
+  if (limits) {
+    app.register(rateLimit, { max: limits.perMinute, timeWindow: '1 minute' });
+  }
+  const verdictLimit = limits
+    ? { rateLimit: { max: limits.verdictPerMinute, timeWindow: '1 minute' } }
+    : {};
 
   app.setErrorHandler(sendError);
+
+  // Routes go in a plugin so they load after the rate limiter: it only applies
+  // to routes declared once it is ready.
+  app.register(async api => {
+    api.get('/health', { config: { rateLimit: false } }, async () => ({
+      status: 'ok',
+    }));
+
+    // Where a confirmation email's link lands: the Supabase project's Site URL.
+    api.get('/auth/confirmed', async (_request, reply) =>
+      reply
+        .type('text/html; charset=utf-8')
+        .header('cache-control', 'no-store')
+        .header('referrer-policy', 'no-referrer')
+        .header(
+          'content-security-policy',
+          "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        )
+        .send(CONFIRMED_PAGE),
+    );
+
+    // Who is signed in. Everything else works without an account (story 8-2),
+    // so this is the only route that needs one, for now.
+    api.get('/me', async (request, reply) => {
+      if (!auth) {
+        return reply.code(503).send({
+          error: 'accounts_unavailable',
+          message: 'Accounts are not set up on this server.',
+        });
+      }
+      const token = bearerToken(request.headers.authorization);
+      if (!token) {
+        throw new InvalidTokenError('Sign in first.');
+      }
+      return auth.verify(token);
+    });
+
+    api.get<{ Querystring: { q: string; lat?: number; lng?: number } }>(
+      '/places',
+      { schema: placesSchema },
+      async (request, reply) => {
+        if (!places) {
+          return reply.code(503).send({
+            error: 'search_unavailable',
+            message: 'Place search is not set up on this server.',
+          });
+        }
+        const { q, lat, lng } = request.query;
+        if ((lat === undefined) !== (lng === undefined)) {
+          return reply.code(400).send({
+            error: 'bad_request',
+            message: 'Give both lat and lng, or neither.',
+          });
+        }
+        const near =
+          lat === undefined ? undefined : { lat, lng: lng as number };
+        return { places: await places.search(q, near) };
+      },
+    );
+
+    api.post<{ Body: VerdictBody }>(
+      '/verdict',
+      { schema: verdictSchema, config: verdictLimit },
+      async request => {
+        const {
+          origin,
+          destination,
+          arriveBy,
+          leaveBy,
+          leaveAfter,
+          preferences,
+        } = request.body;
+        return getVerdict(
+          {
+            route: { origin, destination },
+            now: now(),
+            preferences: {
+              ...DEFAULT_PREFERENCES,
+              // With a deadline the aim is to arrive just in time; without one,
+              // to wait only when traffic clears. A client can still say which.
+              goal: arriveBy ? 'arrive_by' : 'minimize_time',
+              ...preferences,
+              ...(arriveBy ? { arriveBy: new Date(arriveBy) } : {}),
+              ...(leaveBy ? { leaveBy: new Date(leaveBy) } : {}),
+              ...(leaveAfter ? { leaveAfter: new Date(leaveAfter) } : {}),
+            },
+          },
+          providers,
+        );
+      },
+    );
+  });
 
   return app;
 }
