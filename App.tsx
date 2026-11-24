@@ -17,6 +17,13 @@ import {
 } from 'react-native-safe-area-context';
 import { defaultBaseUrl } from './src/api/baseUrl';
 import { LatLng } from './src/api/types';
+import { AccountService } from './src/auth/accounts';
+import { defaultAccounts } from './src/auth/supabase';
+import {
+  AccountPanel,
+  accountSummary,
+  useAccount,
+} from './src/components/AccountPanel';
 import { AlertSettingsPanel } from './src/components/AlertSettingsPanel';
 import { Attribution } from './src/components/Attribution';
 import { Collapsible } from './src/components/Collapsible';
@@ -54,6 +61,7 @@ interface Props {
   baseUrl?: string;
   fetchFn?: typeof fetch;
   locate?: () => Promise<LatLng>;
+  accounts?: AccountService;
 }
 
 function Screen({
@@ -62,6 +70,7 @@ function Screen({
   locate,
   initialSource = 'live',
   previewOnboarding = false,
+  accounts = defaultAccounts(),
 }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -77,6 +86,7 @@ function Screen({
     swap,
   } = useTrip();
   const [source, setSource] = useState<VerdictSource>(initialSource);
+  const { account } = useAccount(accounts);
   const [settings, setSettings] = useState<VerdictSettings>(DEFAULT_SETTINGS);
   const [alerts, setAlerts] = useState<AlertSettings>();
   useEffect(() => {
@@ -331,6 +341,13 @@ function Screen({
             summary={summarizeSettings(settings)}
           >
             <PreferencesPanel settings={settings} onChange={setSettings} />
+          </Collapsible>
+
+          <Collapsible
+            title="Account"
+            summary={accountSummary(accounts, account)}
+          >
+            <AccountPanel accounts={accounts} />
           </Collapsible>
 
           {alerts && (

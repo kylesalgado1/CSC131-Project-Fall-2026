@@ -9,9 +9,11 @@
  * config/campus-breaks.json (or CAMPUS_BREAKS_FILE) and are treated like
  * holidays. TRAFFIC_SOURCE=pems skips TomTom
  * entirely, which is handy for comparing the two. OSRM is the public demo
- * server and is for development only. Rain comes from Open-Meteo. PORT
- * defaults to 3000.
+ * server and is for development only. Rain comes from Open-Meteo. With
+ * SUPABASE_URL set, GET /me checks Supabase sign-in tokens. PORT defaults
+ * to 3000.
  */
+import { supabaseVerifier } from '../api/auth';
 import { buildServer } from '../api/server';
 import { loadCampusBreaks } from '../config/campusBreaks';
 import { databaseFromEnv } from '../db/pool';
@@ -96,7 +98,18 @@ async function main() {
 
   console.log(`Campus breaks loaded: ${campusBreaks.length}`);
 
-  const app = buildServer({ providers, places });
+  const supabaseUrl = process.env.SUPABASE_URL;
+  console.log(
+    supabaseUrl
+      ? 'Accounts: Supabase sign-in tokens are checked'
+      : 'Accounts: off (SUPABASE_URL is not set)',
+  );
+
+  const app = buildServer({
+    providers,
+    places,
+    auth: supabaseUrl ? supabaseVerifier(supabaseUrl) : undefined,
+  });
   const port = Number(process.env.PORT ?? 3000);
   await app.listen({ port, host: '0.0.0.0' });
   console.log(`Listening on port ${port}`);
