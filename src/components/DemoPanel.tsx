@@ -9,13 +9,15 @@ const SOURCES: VerdictSource[] = ['live', 'wait', 'leave_now', 'late'];
 interface Props {
   source: VerdictSource;
   onChange: (source: VerdictSource) => void;
+  /** Replays the first-launch welcome, for demos and testing onboarding. */
+  onShowWelcome?: () => void;
 }
 
 /**
  * Switches between live traffic and made-up answers. Real traffic on the demo
  * commute rarely says "wait", so samples show every state the screen can be in.
  */
-export function DemoPanel({ source, onChange }: Props) {
+export function DemoPanel({ source, onChange, onShowWelcome }: Props) {
   const theme = useTheme();
   return (
     <View>
@@ -37,6 +39,15 @@ export function DemoPanel({ source, onChange }: Props) {
           />
         ))}
       </View>
+      {onShowWelcome ? (
+        <View style={styles.welcome}>
+          <Chip
+            label="Show welcome again"
+            selected={false}
+            onPress={onShowWelcome}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -44,4 +55,5 @@ export function DemoPanel({ source, onChange }: Props) {
 const styles = StyleSheet.create({
   note: { fontSize: 13, lineHeight: 18, marginBottom: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap' },
+  welcome: { flexDirection: 'row', marginTop: 10 },
 });

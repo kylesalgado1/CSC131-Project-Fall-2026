@@ -183,6 +183,7 @@ function Screen({
             setSettings(current => ({ ...current, arriveBy }))
           }
           onFinish={finishWelcome}
+          accounts={accounts}
         />
       ) : (
         <>
@@ -365,7 +366,15 @@ function Screen({
             title="Demo options"
             summary={live ? 'Live traffic' : 'Showing a sample'}
           >
-            <DemoPanel source={source} onChange={setSource} />
+            <DemoPanel
+              source={source}
+              onChange={setSource}
+              onShowWelcome={() => {
+                // The welcome only shows over live traffic.
+                setSource('live');
+                setWelcome(true);
+              }}
+            />
           </Collapsible>
 
           {live ? (

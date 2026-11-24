@@ -1,0 +1,68 @@
+import ReactTestRenderer, { act } from 'react-test-renderer';
+import { Account, AccountService } from '../../auth/accounts';
+import { hasText, pressable, press, typeInto } from '../../testing';
+import { Welcome } from '../Welcome';
+
+const SAM: Account = { id: 'u1', email: 'sam@example.com' };
+
+/** An account server in memory that confirms sign-ups by email. */
+function fakeAccounts(): AccountService {
+  return {
+    current: jest.fn(async () => undefined),
+    onChange: jest.fn(() => () => {}),
+    signIn: jest.fn(async () => {}),
+    signUp: jest.fn(async () => 'confirm_email' as const),
+    signOut: jest.fn(async () => {}),
+    sendResetCode: jest.fn(async () => {}),
+    resetPassword: jest.fn(async () => {}),
+    accessToken: jest.fn(async () => undefined),
+  };
+}
+
+async function show(accounts?: AccountService, onFinish = jest.fn()) {
+  let renderer!: ReactTestRenderer.ReactTestRenderer;
+  await act(async () => {
+    renderer = ReactTestRenderer.create(
+      <Welcome
+        recents={[]}
+        onSearch={() => {}}
+        onPick={() => {}}
+        onTime={() => {}}
+        onFinish={onFinish}
+        accounts={accounts}
+      />,
+    );
+  });
+  return renderer.root;
+}
+
+describe('Welcome', () => {
+  it('offers to create an account, without requiring one', async () => {
+    const accounts = fakeAccounts();
+    const onFinish = jest.fn();
+    const root = await show(accounts, onFinish);
+    expect(hasText(root, 'Keep your places with you')).toBe(true);
+
+    await act(async () => {
+      pressable(root, '+ Create an account').props.onPress();
+    });
+    typeInto(root, 'Email', SAM.email!);
+    typeInto(root, 'Password', 'abcdef');
+    await act(async () => {
+      pressable(root, 'Create account').props.onPress();
+    });
+
+    expect(accounts.signUp).toHaveBeenCalledWith(SAM.email, 'abcdef');
+    expect(hasText(root, 'We sent a confirmation email')).toBe(true);
+    expect(onFinish).not.toHaveBeenCalled();
+
+    press(root, 'Explore first');
+    expect(onFinish).toHaveBeenCalled();
+  });
+
+  it('leaves accounts out when the build has no account server', async () => {
+    const root = await show(undefined);
+    expect(hasText(root, 'Create an account')).toBe(false);
+    expect(hasText(root, 'No account. No questionnaire.')).toBe(true);
+  });
+});

@@ -17,11 +17,14 @@ import {
 import { Notice } from './Notice';
 import { useTheme } from './theme';
 
-type Mode = 'sign_in' | 'sign_up' | 'forgot' | 'reset';
+export type AccountMode = 'sign_in' | 'sign_up' | 'forgot' | 'reset';
+type Mode = AccountMode;
 
 interface Props {
   /** Undefined when this build has no account server. */
   accounts?: AccountService;
+  /** The form shown first. Onboarding opens on "create an account". */
+  initialMode?: AccountMode;
 }
 
 /** Who is signed in, tracked from the session saved on the phone. */
@@ -70,10 +73,10 @@ export const accountSummary = (
  * Story 8-1: create an account, sign in and out, and reset a forgotten
  * password with a code sent by email. Signing in is optional (story 8-2).
  */
-export function AccountPanel({ accounts }: Props) {
+export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
   const theme = useTheme();
   const { account, ready } = useAccount(accounts);
-  const [mode, setMode] = useState<Mode>('sign_in');
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');

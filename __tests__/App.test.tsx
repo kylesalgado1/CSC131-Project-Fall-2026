@@ -991,4 +991,16 @@ describe('welcome onboarding', () => {
     expect(await AsyncStorage.getItem('waitItOut.welcome.v1')).toBe('done');
     expect(locate).not.toHaveBeenCalled();
   });
+  it('can be shown again from the demo options', async () => {
+    const api = backend([sampleResponse('leave_now', START)]);
+    const root = await open(api, jest.fn(), true);
+    press(root, 'Explore first');
+    await flush(1);
+    expect(hasText(root, 'Less traffic.')).toBe(false);
+
+    press(root, 'Demo options');
+    press(root, 'Show welcome again');
+    await flush(1);
+    expect(hasText(root, 'Less traffic.')).toBe(true);
+  });
 });
