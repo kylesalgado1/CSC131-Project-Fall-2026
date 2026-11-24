@@ -10,6 +10,9 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # Public: the app ships it too. GET /me checks sign-in tokens with it.
+      - key: SUPABASE_URL
+        value: https://nflyyijimfupzauqtagy.supabase.co
       # Set these in the Render dashboard. They are secrets, so they are not
       # stored here.
       - key: DATABASE_URL

@@ -4,6 +4,8 @@ import Fastify, {
   FastifyRequest,
 } from 'fastify';
 import { getVerdict } from '../prediction';
+import { bearerToken, InvalidTokenError, TokenVerifier } from './auth';
+import { CONFIRMED_PAGE } from './confirmedPage';
 import { PlaceSearch, SearchError } from '../places/types';
 import { PredictionProviders } from '../prediction/predict';
 import { NoBaselineCoverageError } from '../prediction/providers/pems/provider';
@@ -16,6 +18,8 @@ export interface ServerDeps {
   places?: PlaceSearch;
   /** The server's clock decides "now". Overridable for tests. */
   now?: () => Date;
+  /** Checks sign-in tokens. Absent when accounts are not set up. */
+  auth?: TokenVerifier;
 }
 
 interface VerdictBody {
@@ -89,6 +93,11 @@ function sendError(
   request: FastifyRequest,
   reply: FastifyReply,
 ): FastifyReply {
+  if (error instanceof InvalidTokenError) {
+    return reply
+      .code(401)
+      .send({ error: 'unauthorized', message: error.message });
+  }
   if (error instanceof NoBaselineCoverageError) {
     return reply.code(422).send({
       error: 'no_coverage',
@@ -125,10 +134,40 @@ export function buildServer({
   providers,
   places,
   now = () => new Date(),
+  auth,
 }: ServerDeps): FastifyInstance {
   const app = Fastify();
 
   app.get('/health', async () => ({ status: 'ok' }));
+
+  // Where a confirmation email's link lands: the Supabase project's Site URL.
+  app.get('/auth/confirmed', async (_request, reply) =>
+    reply
+      .type('text/html; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .header('referrer-policy', 'no-referrer')
+      .header(
+        'content-security-policy',
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      )
+      .send(CONFIRMED_PAGE),
+  );
+
+  // Who is signed in. Everything else works without an account (story 8-2),
+  // so this is the only route that needs one, for now.
+  app.get('/me', async (request, reply) => {
+    if (!auth) {
+      return reply.code(503).send({
+        error: 'accounts_unavailable',
+        message: 'Accounts are not set up on this server.',
+      });
+    }
+    const token = bearerToken(request.headers.authorization);
+    if (!token) {
+      throw new InvalidTokenError('Sign in first.');
+    }
+    return auth.verify(token);
+  });
 
   app.get<{ Querystring: { q: string; lat?: number; lng?: number } }>(
     '/places',
