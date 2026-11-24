@@ -204,35 +204,6 @@ export function buildServer({
       status: 'ok',
     }));
 
-    // TEMPORARY: how requests reach the server through Render's proxies, to
-    // set the rate limit's proxy hops. Reports counts and header names only,
-    // never addresses. Remove once TRUST_PROXY_HOPS is settled.
-    api.get(
-      '/debug/proxy-hops',
-      { config: { rateLimit: false } },
-      async (request, reply) => {
-        const chain = String(request.headers['x-forwarded-for'] ?? '')
-          .split(',')
-          .map(part => part.trim())
-          .filter(Boolean);
-        const cf = request.headers['cf-connecting-ip'];
-        const cfIndex = typeof cf === 'string' ? chain.lastIndexOf(cf) : -1;
-        return reply.header('cache-control', 'no-store').send({
-          forwardedForEntries: chain.length,
-          // Counted from the right: 0 is the hop nearest the server.
-          cloudflareCallerHopFromRight:
-            cfIndex === -1 ? null : chain.length - 1 - cfIndex,
-          proxyHeaders: Object.keys(request.headers)
-            .filter(name =>
-              /^(x-forwarded-|x-real-ip|forwarded|cf-|true-client-ip|rndr-|via)/.test(
-                name,
-              ),
-            )
-            .sort(),
-        });
-      },
-    );
-
     // Where a confirmation email's link lands: the Supabase project's Site URL.
     api.get('/auth/confirmed', async (_request, reply) =>
       reply

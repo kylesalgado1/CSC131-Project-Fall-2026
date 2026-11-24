@@ -100,14 +100,16 @@ describe('caller addresses behind a proxy', () => {
     assert.equal((await viaProxy(app, '203.0.113.9')).statusCode, 429);
   });
 
-  it("finds the caller behind two proxies, as on Render (Cloudflare, then Render's own)", async () => {
-    const app = serverWith({ perMinute: 2, verdictPerMinute: 2 }, 2);
-    // Cloudflare's edge address changes from request to request; the caller
+  it('finds the caller behind three proxies, as measured on Render', async () => {
+    const app = serverWith({ perMinute: 2, verdictPerMinute: 2 }, 3);
+    // The proxies' addresses change from request to request; the caller
     // (203.0.113.9) does not, whatever they put in front.
     const codes = await statuses(3, i =>
       viaProxy(
         app,
-        `${i === 1 ? '198.51.100.1, ' : ''}203.0.113.9, 172.68.0.${i}`,
+        `${
+          i === 1 ? '198.51.100.1, ' : ''
+        }203.0.113.9, 172.68.0.${i}, 10.1.0.${i}`,
       ),
     );
     assert.deepEqual(codes, [200, 200, 429]);
