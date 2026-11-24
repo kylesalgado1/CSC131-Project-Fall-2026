@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Place } from '../api/types';
+import { AccountService } from '../auth/accounts';
 import { ClockTime, formatClockTime, suggestedTime } from '../lib/clockTime';
+import { AccountPanel } from './AccountPanel';
 import { TimePickerSheet } from './TimePickerSheet';
 import { useTheme } from './theme';
 
@@ -13,6 +15,8 @@ interface Props {
   onPick: (place: Place) => void;
   onTime: (time: ClockTime | undefined) => void;
   onFinish: () => void;
+  /** Undefined when this build has no account server. */
+  accounts?: AccountService;
 }
 
 export function Welcome({
@@ -23,9 +27,11 @@ export function Welcome({
   onPick,
   onTime,
   onFinish,
+  accounts,
 }: Props) {
   const theme = useTheme();
   const [pickingTime, setPickingTime] = useState(false);
+  const [signingUp, setSigningUp] = useState(false);
   return (
     <View style={styles.container}>
       <View style={[styles.mark, { backgroundColor: theme.accent }]}>
@@ -105,8 +111,40 @@ export function Welcome({
           </>
         ) : null}
       </View>
+      {accounts ? (
+        <View
+          style={[
+            styles.card,
+            styles.account,
+            { backgroundColor: theme.card, borderColor: theme.border },
+          ]}
+        >
+          {signingUp ? (
+            <AccountPanel accounts={accounts} initialMode="sign_up" />
+          ) : (
+            <>
+              <Text style={[styles.label, { color: theme.text }]}>
+                Keep your places with you
+              </Text>
+              <Text style={[styles.note, { color: theme.muted }]}>
+                Optional. Create an account to keep your saved places and
+                settings with your email.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setSigningUp(true)}
+                style={[styles.destination, { borderColor: theme.border }]}
+              >
+                <Text style={{ color: theme.accent }}>+ Create an account</Text>
+              </Pressable>
+            </>
+          )}
+        </View>
+      ) : null}
       <Text style={[styles.footnote, { color: theme.muted }]}>
-        No account. No questionnaire. Your trips stay handy for next time.
+        {accounts
+          ? 'No questionnaire. Your trips stay handy for next time, with or without an account.'
+          : 'No account. No questionnaire. Your trips stay handy for next time.'}
       </Text>
       <Pressable
         accessibilityRole="button"
@@ -165,6 +203,8 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   optional: { fontSize: 13, marginTop: 24 },
+  account: { marginTop: 16 },
+  note: { fontSize: 13, lineHeight: 19, marginTop: 8 },
   primary: {
     minHeight: 52,
     justifyContent: 'center',
