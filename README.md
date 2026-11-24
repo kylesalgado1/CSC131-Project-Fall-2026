@@ -2,7 +2,7 @@
 
 This is our repository for our 131 class project. We are Group 3: Aldrin Quiambao, Terence Sharabati, Kyle Salgado, Nathan Barnes.
 
-The app is built with [React Native](https://reactnative.dev) and [Expo](https://expo.dev) (SDK 57, React Native 0.86). The backend uses PostgreSQL.
+The app is built with [React Native](https://reactnative.dev) and [Expo](https://expo.dev) (SDK 58, React Native 0.88). The backend uses PostgreSQL.
 
 ## Getting started
 
@@ -64,7 +64,7 @@ To test from a phone on another network, or without running the backend yourself
 3. When it is live, check `https://YOUR-SERVICE.onrender.com/health`.
 4. In the project root `.env`, set `EXPO_PUBLIC_API_URL=https://YOUR-SERVICE.onrender.com`, then run `npm start -- -c` (`-c` clears the cache so the new address is picked up).
 
-The free plan sleeps after about 15 minutes idle, so the first request can take up to a minute. The API has no login, so do not share its address publicly: anyone with it can use your TomTom quota.
+The free plan sleeps after about 15 minutes idle, so the first request can take up to a minute. The API has no login, so do not share its address publicly: anyone with it can use your TomTom quota. Each address may send 120 requests a minute, and 20 of them verdicts, which keeps one caller from using it all (real use is far below that: a phone refreshes every 5 minutes). On Render the server reads callers' addresses through one proxy hop; set `TRUST_PROXY_HOPS` if that changes, or `0` when the server is reached directly.
 
 **Teammates do not need to run the backend.** `npm run serve` needs `backend/.env` with the database password, which is gitignored and must not be shared. To use the team's deployed backend instead, create a file named `.env` in the project root (not in `backend/`) with one line, `EXPO_PUBLIC_API_URL=https://wait-it-out-api.onrender.com`, then run `npm start -- -c`. Ask the project owner for the address if it has changed.
 
@@ -158,7 +158,7 @@ cd backend && npm run rebuild-profiles -- --min-observed 0
 
 ### Location and privacy
 
-A trip that starts at the current location sends the phone's coordinates to our backend in each verdict request, and TomTom receives them as part of the route request. The server does not log requests or coordinates and stores nothing about them. Place search sends the typed text, and a rough position to rank nearby places first, to TomTom and to Photon (a search engine over OpenStreetMap data, run by komoot) through the backend. Set `PLACE_SEARCH_PHOTON=off` to keep search on TomTom only, or `PHOTON_URL` to use a Photon server you host. Location permission is asked for only while the app is open ("when in use"), and the app never reads location in the background.
+A trip that starts at the current location sends the phone's coordinates to our backend in each verdict request, and TomTom receives them as part of the route request. The server does not log requests or coordinates and stores nothing about them; it logs only its own errors, without the request. Place search sends the typed text, and a rough position to rank nearby places first, to TomTom and to Photon (a search engine over OpenStreetMap data, run by komoot) through the backend. Set `PLACE_SEARCH_PHOTON=off` to keep search on TomTom only, or `PHOTON_URL` to use a Photon server you host. Location permission is asked for only while the app is open ("when in use"), and the app never reads location in the background.
 
 ### Tests and checks
 
@@ -223,11 +223,12 @@ curl -X POST localhost:3000/verdict -H 'content-type: application/json' -d '{
 
 `arriveBy`, `leaveBy` and `preferences` are optional. `leaveBy` caps how long the answer may tell you to wait; leaving now is always allowed. `verdict.action` is `leave_now`, `wait`, `leave_later` or `no_rush`; with a deadline the verdict also carries `deadline` (`arriveBy`, `marginMinutes` and, when it can be found, `latestDeparture`). A deadline more than 3 hours out makes the response carry more slots. A deadline more than about 12 hours out (past the farthest the forecast reaches) gets `no_rush`: no departure is recommended yet, `recommended` repeats `leaveNow`, and the reason says how far off the deadline is and when a plan will appear. `no_rush` is also given for a deadline that can be planned when the Least driving goal finds that waiting would save less than the minimum; `deadline.latestDeparture` then shows the window. It is also given when the deadline is within the forecast but traffic is steady (waiting saves less than the minimum and does not get worse) and there are at least 30 minutes before the latest departure. `goal` is `minimize_time` (default) or `arrive_by`; there is no longer a `balance` goal, and the server answers 400 to it. `maxWaitMinutes` is optional, 15 to 180; leave it out for no limit (the default). The server's clock decides "now"; a `now` in the request is ignored. Dates in the response are ISO 8601 UTC strings.
 
-| Status                    | Meaning                                                           |
-| ------------------------- | ----------------------------------------------------------------- |
-| 400                       | The request is invalid (bad coordinates, out-of-range preference) |
-| 422 `no_coverage`         | No PeMS data for the route yet                                    |
-| 502 `routing_unavailable` | The routing service could not plan the trip                       |
-| 500 `internal`            | Unexpected failure (details are logged, not returned)             |
+| Status                    | Meaning                                                              |
+| ------------------------- | -------------------------------------------------------------------- |
+| 400                       | The request is invalid (bad coordinates, out-of-range preference)    |
+| 422 `no_coverage`         | No PeMS data for the route yet                                       |
+| 429 `rate_limited`        | Too many requests from one address; `Retry-After` says when to retry |
+| 502 `routing_unavailable` | The routing service could not plan the trip                          |
+| 500 `internal`            | Unexpected failure (details are logged, not returned)                |
 
 Route paths and traffic come from TomTom, with the public OSRM demo server as a development-only fallback, and rain from Open-Meteo. Open-Meteo's data is CC BY 4.0 and its free service is non-commercial only, so the app credits it under every live answer, with a link and a note that the data is changed. Keep that credit if you move the weather display, and look into a paid plan before any commercial launch.

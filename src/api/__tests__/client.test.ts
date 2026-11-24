@@ -33,6 +33,7 @@ describe('fetchVerdict', () => {
   it.each([
     [400, 'bad_request'],
     [422, 'no_coverage'],
+    [429, 'rate_limited'],
     [502, 'routing_unavailable'],
     [500, 'server'],
     [503, 'server'],
