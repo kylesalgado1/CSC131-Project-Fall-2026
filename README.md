@@ -66,6 +66,12 @@ To test from a phone on another network, or without running the backend yourself
 
 The free plan sleeps after about 15 minutes idle, so the first request can take up to a minute. The API has no login, so do not share its address publicly: anyone with it can use your TomTom quota.
 
+**Teammates do not need to run the backend.** `npm run serve` needs `backend/.env` with the database password, which is gitignored and must not be shared. To use the team's deployed backend instead, create a file named `.env` in the project root (not in `backend/`) with one line, `EXPO_PUBLIC_API_URL=https://wait-it-out-api.onrender.com`, then run `npm start -- -c`. Ask the project owner for the address if it has changed.
+
+#### Sharing the app without your computer (EAS Update)
+
+`npx eas-cli update --branch main --environment production --message "what changed"` publishes the app to Expo's servers. It prints an update group ID. Anyone can open `exp://u.expo.dev/662421fd-96aa-4ddd-9b73-72c4287b91d8/group/GROUP_ID` in Expo Go (Enter URL manually), with no Expo login and without your computer running. The link changes with each update. The backend address comes from the `EXPO_PUBLIC_API_URL` variable in the EAS `production` environment, not from your local `.env`. Only the Expo account owner (`retr0_contr0ller`) can publish.
+
 #### Testing on a phone that is not on your Wi-Fi
 
 `npm run start:tunnel` serves the app through a tunnel, which needs `@expo/ngrok` (Expo offers to install it). The tunnel only carries the app, not the backend, so also set `EXPO_PUBLIC_API_URL` to a deployed backend as above.

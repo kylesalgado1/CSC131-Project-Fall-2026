@@ -19,6 +19,18 @@
           "locationWhenInUsePermission": "Wait It Out uses your location to start your trip from where you are. It is only used while the app is open."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "662421fd-96aa-4ddd-9b73-72c4287b91d8"
+      }
+    },
+    "owner": "retr0_contr0ller",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/662421fd-96aa-4ddd-9b73-72c4287b91d8"
+    }
   }
 }
