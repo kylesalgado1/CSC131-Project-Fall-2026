@@ -7,6 +7,7 @@ import { nextOccurrence } from '../src/lib/clockTime';
 import { formatTime } from '../src/lib/format';
 import { LocationError } from '../src/location/errors';
 import { lastKnownLocation } from '../src/location/currentLocation';
+import * as leaveReminder from '../src/notifications/leaveReminder';
 import { sampleResponse } from '../src/samples';
 import {
   allText,
@@ -771,6 +772,45 @@ describe('the answer', () => {
 });
 
 describe('keeping the answer fresh', () => {
+  it('alerts an opted-in user only after a live departure moves at least ten minutes', async () => {
+    const schedule = jest
+      .spyOn(leaveReminder, 'scheduleLeaveReminder')
+      .mockResolvedValue('reminder');
+    const cancel = jest
+      .spyOn(leaveReminder, 'cancelLeaveReminder')
+      .mockResolvedValue();
+    const notify = jest
+      .spyOn(leaveReminder, 'notifyDepartureChange')
+      .mockResolvedValue();
+    try {
+      await saveTrip(campusTrip);
+      const samples = [0, 5, 15].map(minutes =>
+        sampleResponse('wait', new Date(START.getTime() + minutes * 60_000)),
+      );
+      const root = await open(backend(samples));
+      await flush(600);
+      press(root, 'Remind me 10 min before');
+      await flush(1);
+
+      await flush(5 * 60_000);
+      expect(notify).not.toHaveBeenCalled();
+      await flush(5 * 60_000);
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(
+        `Your recommended departure moved later to ${formatTime(
+          samples[2].verdict.recommended.departAt,
+        )}.`,
+      );
+    } finally {
+      const finished = renderer;
+      renderer = undefined;
+      await act(async () => finished?.unmount());
+      schedule.mockRestore();
+      cancel.mockRestore();
+      notify.mockRestore();
+    }
+  });
+
   it('asks again every five minutes while open', async () => {
     await saveTrip(campusTrip);
     const api = backend([sampleResponse('leave_now', START)]);
