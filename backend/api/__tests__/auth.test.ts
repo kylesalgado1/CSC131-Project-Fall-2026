@@ -142,3 +142,31 @@ describe('guests (story 8-2)', () => {
     assert.equal(res.statusCode, 200);
   });
 });
+
+describe('GET /auth/confirmed', () => {
+  it('tells the person their email is confirmed, without caching or leaking the address', async () => {
+    const res = await serverWith().inject({
+      method: 'GET',
+      url: '/auth/confirmed',
+    });
+    assert.equal(res.statusCode, 200);
+    assert.match(String(res.headers['content-type']), /^text\/html/);
+    assert.equal(res.headers['cache-control'], 'no-store');
+    assert.equal(res.headers['referrer-policy'], 'no-referrer');
+    assert.match(
+      String(res.headers['content-security-policy']),
+      /default-src 'none'/,
+    );
+    assert.match(res.body, /Your email is confirmed/);
+    // Clears Supabase's tokens from the address bar.
+    assert.match(res.body, /history\.replaceState/);
+  });
+
+  it('works when the server has no account settings', async () => {
+    const res = await serverWith(undefined).inject({
+      method: 'GET',
+      url: '/auth/confirmed',
+    });
+    assert.equal(res.statusCode, 200);
+  });
+});

@@ -196,7 +196,7 @@ Then `npm start -- -c`. The publishable key is meant to ship in apps, so it is s
 **Dashboard settings** (Authentication):
 
 - **Password resets use a code, not a link**, because a link in an email cannot open the app inside Expo Go. In **Emails, Templates, Reset password**, put `{{ .Token }}` in the message, for example: `Your Wait It Out code is {{ .Token }}`. Without it the email has only a link, and there is no code to type in.
-- **Confirm email** (Sign In / Providers, Email) is on by default: new users must open a link in an email before they can sign in. The link lands on the project's Site URL, which can show an error page, but the account is confirmed anyway. For demos it is simpler to turn it off.
+- **Confirm email** (Sign In / Providers, Email) is on by default: new users must open a link in an email before they can sign in. After confirming, Supabase opens the project's **Site URL** (URL Configuration). Set it to `https://wait-it-out-api.onrender.com/auth/confirmed`, a page on our backend that says the email is confirmed and to go back to the app (or that the link expired). The default, `http://localhost:3000`, cannot load on a phone, though the account is confirmed anyway. For demos it is simpler to turn confirmation off.
 - Supabase's built-in email sender allows only a few emails an hour. Set up custom SMTP (Authentication, Emails) before a real launch.
 
 **Backend.** With `SUPABASE_URL` set (in `backend/.env` and in Render; `render.yaml` sets it), `GET /me` checks the sign-in token sent as `Authorization: Bearer <access token>` and returns `{ "id": ..., "email": ... }`. It checks the token with the project's public signing keys, so the server needs no Supabase secret. A missing, expired or forged token gets 401; without `SUPABASE_URL`, 503. No other route needs an account.
@@ -207,7 +207,7 @@ Then `npm start -- -c`. The publishable key is meant to ship in apps, so it is s
 cd backend && npm run serve    # PORT defaults to 3000
 ```
 
-`POST /verdict` takes a trip and returns the stay-or-go verdict plus the 13 departure slots behind it (15-minute steps over 3 hours). `GET /health` reports ok. `GET /me` says who is signed in (see Accounts above).
+`POST /verdict` takes a trip and returns the stay-or-go verdict plus the 13 departure slots behind it (15-minute steps over 3 hours). `GET /health` reports ok. `GET /me` says who is signed in, and `GET /auth/confirmed` is the page confirmation emails land on (see Accounts above).
 
 `GET /places?q=sac&lat=38.2&lng=-122.0` returns up to 5 places matching text being typed (at least 2 characters), closest to `lat`/`lng` first. Give both `lat` and `lng`, or neither. Short and informal names are matched first from a built-in list of campuses, stadiums and airports ("csus", "sac state", "ucla", "sofi" and so on, in `backend/places/aliases.ts`), then results from TomTom and Photon are merged, taking turns so neither crowds out the other and dropping repeats of the same place. The key stays on the server. A source that fails is skipped; the endpoint returns 502 only when every source fails and the text is not a known name. Results are kept in memory for 10 minutes and never stored. Photon's public server asks for fair use, and its results are credited to OpenStreetMap contributors under the results in the app.
 

@@ -5,6 +5,7 @@ import Fastify, {
 } from 'fastify';
 import { getVerdict } from '../prediction';
 import { bearerToken, InvalidTokenError, TokenVerifier } from './auth';
+import { CONFIRMED_PAGE } from './confirmedPage';
 import { PlaceSearch, SearchError } from '../places/types';
 import { PredictionProviders } from '../prediction/predict';
 import { NoBaselineCoverageError } from '../prediction/providers/pems/provider';
@@ -138,6 +139,19 @@ export function buildServer({
   const app = Fastify();
 
   app.get('/health', async () => ({ status: 'ok' }));
+
+  // Where a confirmation email's link lands: the Supabase project's Site URL.
+  app.get('/auth/confirmed', async (_request, reply) =>
+    reply
+      .type('text/html; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .header('referrer-policy', 'no-referrer')
+      .header(
+        'content-security-policy',
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      )
+      .send(CONFIRMED_PAGE),
+  );
 
   // Who is signed in. Everything else works without an account (story 8-2),
   // so this is the only route that needs one, for now.
