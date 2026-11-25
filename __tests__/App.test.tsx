@@ -1011,20 +1011,25 @@ describe('welcome onboarding', () => {
     expect(hasText(reopened, 'YOUR BEST TIME TO LEAVE')).toBe(true);
   });
 
-  it('lets the user explore without choosing a trip', async () => {
+  it('lets a guest plan a trip and get a recommendation', async () => {
     const api = backend([sampleResponse('leave_now', START)]);
-    const locate = jest.fn();
+    const locate = jest.fn().mockResolvedValue(HERE);
     const root = await open(api, locate, true);
-    press(root, 'Explore first');
+    press(root, 'Continue as guest');
     await flush(1);
     expect(hasText(root, 'Where are you going?')).toBe(true);
     expect(await AsyncStorage.getItem('waitItOut.welcome.v1')).toBe('done');
     expect(locate).not.toHaveBeenCalled();
+
+    press(root, SAC_STATE.name);
+    await flush(1);
+    expect(api.verdicts[0].origin).toEqual(HERE);
+    expect(hasText(root, 'YOUR BEST TIME TO LEAVE')).toBe(true);
   });
   it('can be shown again from the demo options', async () => {
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api, jest.fn(), true);
-    press(root, 'Explore first');
+    press(root, 'Continue as guest');
     await flush(1);
     expect(hasText(root, 'Less traffic.')).toBe(false);
 
