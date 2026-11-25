@@ -1,11 +1,8 @@
-import { DepartureOption, LatLng, Verdict } from '../api/types';
-import { formatDuration } from './format';
+import { LatLng, Verdict } from '../api/types';
 import { startsLater } from './verdictView';
 
 /** How long before the departure time the reminder goes off. */
 export const REMINDER_LEAD_MINUTES = 10;
-/** Give latest-departure warnings a longer lead because there is no margin. */
-export const LATEST_REMINDER_LEAD_MINUTES = 15;
 
 const MINUTE = 60_000;
 const EARTH_RADIUS_MILES = 3958.8;
@@ -13,23 +10,6 @@ const EARTH_RADIUS_MILES = 3958.8;
 /** Whole minutes until a time, rounded up so "0 min" never shows early. */
 export function minutesUntil(at: string | Date, now: Date): number {
   return Math.ceil((new Date(at).getTime() - now.getTime()) / MINUTE);
-}
-
-/**
- * "Leave in 1 hr 42 min", or "Time to leave" once the time has come. For a
- * latest departure it is "Leave within 1 hr 42 min", since any time before
- * it will do.
- */
-export function countdownLabel(
-  departAt: string | Date,
-  now: Date,
-  latest = false,
-): string {
-  const left = minutesUntil(departAt, now);
-  if (left <= 0) {
-    return 'Time to leave';
-  }
-  return `Leave ${latest ? 'within' : 'in'} ${formatDuration(left)}`;
 }
 
 /**
@@ -46,22 +26,6 @@ export function planKind(verdict: Verdict): 'wait' | 'window' | undefined {
       return startsLater(verdict) ? 'wait' : undefined;
     case 'no_rush':
       return 'window';
-    default:
-      return undefined;
-  }
-}
-
-/**
- * The departure to count down to: the recommended one for a wait, the latest
- * one that still arrives in time for a window. A deadline too far off to plan
- * has none.
- */
-export function departureTarget(verdict: Verdict): DepartureOption | undefined {
-  switch (planKind(verdict)) {
-    case 'wait':
-      return verdict.recommended;
-    case 'window':
-      return verdict.deadline?.latestDeparture;
     default:
       return undefined;
   }

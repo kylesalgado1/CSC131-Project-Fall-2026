@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Place } from '../api/types';
 import { dateKey, parseDateKey } from '../lib/calendarDays';
 import { ClockTime } from '../lib/clockTime';
+import { isPlace, parseStart } from './storage';
 import { Start } from './types';
 
 /**
@@ -133,27 +134,9 @@ export const arrivalTime = (trip: ScheduledTrip, day: string): ClockTime => ({
 
 const KEY = 'waitItOut.scheduledTrips.v1';
 
-const isPlace = (value: unknown): value is Place => {
-  const p = value as Place | null;
-  return (
-    !!p &&
-    typeof p.id === 'string' &&
-    typeof p.name === 'string' &&
-    typeof p.address === 'string' &&
-    Number.isFinite(p.lat) &&
-    Number.isFinite(p.lng)
-  );
-};
-
 function parse(value: unknown): ScheduledTrip | undefined {
   const t = value as Partial<ScheduledTrip> | null;
-  const from = t?.from as { kind?: string; place?: unknown } | undefined;
-  const start: Start | undefined =
-    from?.kind === 'current'
-      ? { kind: 'current' }
-      : from?.kind === 'place' && isPlace(from.place)
-      ? { kind: 'place', place: from.place }
-      : undefined;
+  const start = parseStart(t?.from);
   if (
     !t ||
     typeof t.id !== 'string' ||

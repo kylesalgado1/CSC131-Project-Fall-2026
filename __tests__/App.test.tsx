@@ -1183,3 +1183,67 @@ describe('appearance', () => {
     ).toEqual({ theme: 'dark', home: 'next' });
   });
 });
+
+describe('accounts', () => {
+  it('signs in and out from Settings → Account', async () => {
+    type Listener = (account?: { id: string; email?: string }) => void;
+    const listeners = new Set<Listener>();
+    let signedIn: { id: string; email?: string } | undefined;
+    const announce = (account?: { id: string; email?: string }) => {
+      signedIn = account;
+      listeners.forEach(listener => listener(account));
+    };
+    const accounts = {
+      current: jest.fn(async () => signedIn),
+      onChange: jest.fn((next: Listener) => {
+        listeners.add(next);
+        return () => {
+          listeners.delete(next);
+        };
+      }),
+      signIn: jest.fn(async () =>
+        announce({ id: 'u1', email: 'sam@example.com' }),
+      ),
+      signUp: jest.fn(async () => 'confirm_email' as const),
+      signOut: jest.fn(async () => announce(undefined)),
+      sendResetCode: jest.fn(async () => {}),
+      resetPassword: jest.fn(async () => {}),
+      accessToken: jest.fn(async () => undefined),
+    };
+    await AsyncStorage.setItem('waitItOut.welcome.v1', 'done');
+    await act(async () => {
+      renderer = ReactTestRenderer.create(
+        <App
+          baseUrl={BASE_URL}
+          fetchFn={backend([]).fetchFn as unknown as typeof fetch}
+          locate={jest.fn()}
+          accounts={accounts}
+        />,
+      );
+    });
+    await flush(1);
+    const root = renderer!.root;
+    goTo(root, 'Settings');
+    expect(
+      hasText(root, 'Not signed in. The app works without an account.'),
+    ).toBe(true);
+    press(root, 'Account');
+    await flush(1); // the panel reads the saved session first
+    typeInto(root, 'Email', 'sam@example.com');
+    typeInto(root, 'Password', 'hunter22');
+    await act(async () => {
+      pressable(root, 'Sign in').props.onPress();
+    });
+    expect(accounts.signIn).toHaveBeenCalledWith('sam@example.com', 'hunter22');
+    expect(hasText(root, 'sam@example.com')).toBe(true);
+
+    pressLabeled(root, 'Back');
+    expect(hasText(root, 'Signed in as sam@example.com')).toBe(true);
+    press(root, 'Account');
+    await flush(1);
+    await act(async () => {
+      pressable(root, 'Sign out').props.onPress();
+    });
+    expect(accounts.signOut).toHaveBeenCalled();
+  });
+});

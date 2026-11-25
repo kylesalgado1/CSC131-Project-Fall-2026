@@ -212,15 +212,6 @@ export function useDeparture({
     [],
   );
 
-  const clear = useCallback(() => {
-    setSaved(current => {
-      if (current?.notificationId) {
-        latest.current.reminders.cancel(current.notificationId).catch(() => {});
-      }
-      return undefined;
-    });
-  }, []);
-
   // Shown until the drive should be over.
   const departure =
     saved &&
@@ -229,5 +220,5 @@ export function useDeparture({
       ? saved
       : undefined;
 
-  return { departure, loaded, error, confirm, setReminder, move, clear };
+  return { departure, error, confirm, setReminder, move };
 }

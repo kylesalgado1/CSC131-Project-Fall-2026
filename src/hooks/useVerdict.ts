@@ -5,7 +5,6 @@ import { LatLng, Verdict, VerdictResponse } from '../api/types';
 import { getCurrentLocation } from '../location/currentLocation';
 import { buildRequest, VerdictSettings } from '../lib/request';
 import { departureChange } from '../lib/verdictView';
-import { departureTarget } from '../lib/waitPlan';
 import { sampleResponse, SampleKind } from '../samples';
 import { Trip } from '../trip/types';
 
@@ -47,7 +46,6 @@ export interface VerdictState {
   updatedAt?: Date;
   /** Set when a refresh changed the advice noticeably. */
   change?: string;
-  departureShift?: { before: string; after: string };
 }
 
 const IDLE: VerdictState = {
@@ -136,22 +134,6 @@ export function useVerdict(input: UseVerdictInput): VerdictState & {
         reason === 'refresh'
           ? departureChange(previous.current, response.verdict)
           : undefined;
-      const before =
-        current.source === 'live' && reason === 'refresh' && previous.current
-          ? departureTarget(previous.current)
-          : undefined;
-      const after =
-        departureTarget(response.verdict) ??
-        (response.verdict.action === 'leave_now'
-          ? response.verdict.recommended
-          : undefined);
-      const departureShift =
-        before &&
-        after &&
-        Math.abs(Date.parse(after.departAt) - Date.parse(before.departAt)) >=
-          10 * 60_000
-          ? { before: before.departAt, after: after.departAt }
-          : undefined;
       previous.current = response.verdict;
       updatedAt.current = asked;
       setState({
@@ -161,7 +143,6 @@ export function useVerdict(input: UseVerdictInput): VerdictState & {
         locating: false,
         updatedAt: asked,
         change,
-        departureShift,
       });
     } catch (error) {
       if (id !== requestId.current) {

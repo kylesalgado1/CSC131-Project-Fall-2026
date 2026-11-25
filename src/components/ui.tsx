@@ -509,7 +509,7 @@ export function Toast({
   );
 }
 
-export const styles = StyleSheet.create({
+const styles = StyleSheet.create({
   card: { borderRadius: 24, borderWidth: 1, padding: 20, marginTop: 14 },
   largeHeader: { paddingTop: 8, paddingBottom: 6 },
   largeTitleRow: {
