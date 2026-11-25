@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Linking, Switch } from 'react-native';
+import { Linking } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import App from '../App';
 import { LatLng, Place, VerdictResponse } from '../src/api/types';
+import { dateKey } from '../src/lib/calendarDays';
 import { nextOccurrence } from '../src/lib/clockTime';
 import { formatTime } from '../src/lib/format';
 import { LocationError } from '../src/location/errors';
@@ -15,6 +16,7 @@ import {
   hasText,
   press,
   pressExact,
+  pressable,
   pressLabeled,
   tapLink,
   typeInto,
@@ -104,6 +106,17 @@ async function open(
   return renderer!.root;
 }
 
+/** Switches tabs with the bar at the bottom. */
+const goTo = (root: ReactTestRenderer.ReactTestInstance, tab: string) =>
+  pressLabeled(root, tab);
+
+/** Picks a made-up answer in Settings, then goes back Home. */
+function showSample(root: ReactTestRenderer.ReactTestInstance, label: string) {
+  goTo(root, 'Settings');
+  press(root, label);
+  goTo(root, 'Home');
+}
+
 const saveTrip = (trip: Trip) =>
   AsyncStorage.setItem('waitItOut.trip.v1', JSON.stringify(trip));
 const campusTrip: Trip = {
@@ -176,41 +189,45 @@ describe('first launch', () => {
   });
 });
 
-it('marks the verdict departure on the departure chart', async () => {
+it('lists departure times with the recommended one marked, and charts them', async () => {
   await saveTrip(campusTrip);
   const response = sampleResponse('wait', START);
   const root = await open(backend([response]));
   await flush(600);
 
-  pressLabeled(root, 'Departure chart. Show.');
-  expect(allText(root)).toContain(
-    `${formatTime(response.verdict.recommended.departAt)} · Recommended`,
-  );
+  press(root, 'See traffic predictions');
+  expect(hasText(root, 'Choose a departure')).toBe(true);
+  const text = allText(root);
+  const at = text.indexOf(formatTime(response.verdict.recommended.departAt));
+  expect(text[at + 1]).toBe('Recommended');
+  press(root, 'Show traffic chart');
+  expect(hasText(root, 'Estimated drive time')).toBe(true);
 });
 
-it('loads saved alert preferences and persists changes from the settings panel', async () => {
+it('loads saved alert preferences and persists changes from Alerts & reminders', async () => {
   const key = 'waitItOut.leaveAlerts.v1';
   await AsyncStorage.setItem(key, JSON.stringify({ enabled: false, lead: 5 }));
   await saveTrip(campusTrip);
   const root = await open(backend([sampleResponse('wait', START)]));
   await flush(600);
 
-  expect(allText(root)).not.toContain('Remind me 5 min before');
-  pressLabeled(root, 'Alert settings. Show.');
-  const toggle = root.findByType(Switch);
-  expect(toggle.props.value).toBe(false);
-  await act(async () => {
-    toggle.props.onValueChange(true);
-  });
-  expect(allText(root)).toContain('Remind me 5 min before');
-  pressExact(root, '15 min');
+  expect(hasText(root, 'Off in Alerts')).toBe(true);
+  goTo(root, 'Settings');
+  expect(hasText(root, 'Reminders off')).toBe(true);
+  press(root, 'Alerts & reminders');
+  pressLabeled(root, 'Departure reminders');
+  press(root, '15 min before');
   await flush(1);
 
-  expect(allText(root)).toContain('Remind me 15 min before');
   expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({
     enabled: true,
     lead: 15,
+    traffic: true,
+    delay: true,
   });
+  pressLabeled(root, 'Back');
+  goTo(root, 'Home');
+  expect(hasText(root, '15 min before')).toBe(true);
 });
 
 describe('choosing places', () => {
@@ -318,7 +335,7 @@ describe('choosing places', () => {
     await saveTrip({ from: { kind: 'place', place: HOME }, to: SAC_STATE });
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api);
-    press(root, '⇅');
+    pressLabeled(root, 'Swap start and destination');
     await flush(600);
     expect(api.verdicts[1].origin).toEqual({
       lat: SAC_STATE.lat,
@@ -331,7 +348,11 @@ describe('choosing places', () => {
 
     await AsyncStorage.clear();
     const fromPhone = await open(backend([sampleResponse('leave_now', START)]));
-    expect(hasText(fromPhone, '⇅')).toBe(false);
+    expect(
+      fromPhone.findAll(
+        node => node.props.accessibilityLabel === 'Swap start and destination',
+      ),
+    ).toHaveLength(0);
   });
 
   it('remembers places that were used, and shows them first next time', async () => {
@@ -548,6 +569,7 @@ describe('the answer', () => {
     expect(allText(root)).toContain('Leave now');
     expect(hasText(root, 'Updated')).toBe(true);
     expect(hasText(root, 'refreshes every 5 minutes')).toBe(true);
+    goTo(root, 'Settings');
     expect(hasText(root, `Server: ${BASE_URL}`)).toBe(true);
   });
 
@@ -562,9 +584,10 @@ describe('the answer', () => {
   it('keeps the settings folded away until they are wanted', async () => {
     await saveTrip(campusTrip);
     const root = await open(backend([sampleResponse('leave_now', START)]));
-    expect(hasText(root, 'no wait limit · only if it saves 10 min')).toBe(true);
     expect(hasText(root, 'LONGEST I WILL WAIT')).toBe(false);
-    press(root, 'Preferences');
+    goTo(root, 'Settings');
+    expect(hasText(root, 'no wait limit · only if it saves 10 min')).toBe(true);
+    press(root, 'Trip preferences');
     expect(hasText(root, 'LONGEST I WILL WAIT')).toBe(true);
     // There is one aim, which follows from whether an Arrive by time is set.
     expect(hasText(root, 'WHAT MATTERS TO ME')).toBe(false);
@@ -575,7 +598,8 @@ describe('the answer', () => {
     await saveTrip(campusTrip);
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api);
-    press(root, 'Preferences');
+    goTo(root, 'Settings');
+    press(root, 'Trip preferences');
     press(root, '1 hr');
     press(root, '5 min');
     await flush(600);
@@ -590,7 +614,8 @@ describe('the answer', () => {
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api);
     const last = () => api.verdicts[api.verdicts.length - 1].preferences;
-    press(root, 'Preferences');
+    goTo(root, 'Settings');
+    press(root, 'Trip preferences');
     press(root, '1 hr');
     await flush(600);
     expect(last()).toMatchObject({ maxWaitMinutes: 60 });
@@ -749,22 +774,20 @@ describe('the answer', () => {
     await saveTrip(campusTrip);
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api);
-    press(root, 'Demo options');
-    press(root, 'Sample: Wait');
+    showSample(root, 'Sample: Wait');
     await flush(600);
     expect(allText(root)).toContain('Wait 60 minutes');
     expect(hasText(root, 'Sample data')).toBe(true);
     expect(hasText(root, 'refreshes every 5 minutes')).toBe(false);
     expect(api.verdicts).toHaveLength(1);
-    press(root, 'Sample: Running late');
+    showSample(root, 'Sample: Running late');
     await flush(600);
     expect(hasText(root, 'You may arrive about 35 minutes late.')).toBe(true);
   });
 
   it('shows a sample even before a destination is chosen', async () => {
     const root = await open(backend([sampleResponse('leave_now', START)]));
-    press(root, 'Demo options');
-    press(root, 'Sample: Wait');
+    showSample(root, 'Sample: Wait');
     await flush(600);
     expect(allText(root)).toContain('Wait 60 minutes');
     expect(hasText(root, 'Where are you going?')).toBe(true); // the trip card still asks
@@ -772,7 +795,7 @@ describe('the answer', () => {
 });
 
 describe('keeping the answer fresh', () => {
-  it('alerts an opted-in user only after a live departure moves at least ten minutes', async () => {
+  it('moves a confirmed departure with traffic, and alerts only after it moves ten minutes', async () => {
     const schedule = jest
       .spyOn(leaveReminder, 'scheduleLeaveReminder')
       .mockResolvedValue('reminder');
@@ -789,18 +812,26 @@ describe('keeping the answer fresh', () => {
       );
       const root = await open(backend(samples));
       await flush(600);
-      press(root, 'Remind me 10 min before');
+      press(root, 'Confirm departure');
       await flush(1);
+      expect(schedule).toHaveBeenCalledTimes(1);
+      expect(hasText(root, 'YOUR DEPARTURE IS SET')).toBe(true);
 
       await flush(5 * 60_000);
       expect(notify).not.toHaveBeenCalled();
       await flush(5 * 60_000);
       expect(notify).toHaveBeenCalledTimes(1);
       expect(notify).toHaveBeenCalledWith(
-        `Your recommended departure moved later to ${formatTime(
+        `Traffic changed, so your departure moved later to ${formatTime(
           samples[2].verdict.recommended.departAt,
         )}.`,
       );
+      // The reminder moved with it, and Undo puts the old time back.
+      expect(cancel).toHaveBeenCalled();
+      expect(hasText(root, 'Traffic has changed')).toBe(true);
+      press(root, 'Undo');
+      await flush(1);
+      expect(hasText(root, 'Traffic has changed')).toBe(false);
     } finally {
       const finished = renderer;
       renderer = undefined;
@@ -917,8 +948,7 @@ describe('weather credit', () => {
     await saveTrip(campusTrip);
     const root = await open(backend([new TypeError('offline')]));
     expect(hasText(root, 'Open-Meteo')).toBe(false);
-    press(root, 'Demo options');
-    press(root, 'Sample: Wait');
+    showSample(root, 'Sample: Wait');
     await flush(600);
     expect(hasText(root, 'Open-Meteo')).toBe(false);
   });
@@ -998,9 +1028,158 @@ describe('welcome onboarding', () => {
     await flush(1);
     expect(hasText(root, 'Less traffic.')).toBe(false);
 
-    press(root, 'Demo options');
+    goTo(root, 'Settings');
     press(root, 'Show welcome again');
     await flush(1);
     expect(hasText(root, 'Less traffic.')).toBe(true);
+  });
+});
+
+describe('trips planned ahead', () => {
+  const classTrip = {
+    id: 'class',
+    name: 'Class',
+    from: { kind: 'current' },
+    to: SAC_STATE,
+    date: dateKey(START),
+    arrival: { hour: 23, minute: 30 },
+    repeat: 'weekdays',
+    days: [],
+    color: 'Green',
+  };
+
+  it('plans a trip in Trips, then shows its departure on Home', async () => {
+    const api = backend([sampleResponse('wait', START)]);
+    const root = await open(api);
+    goTo(root, 'Trips');
+    expect(hasText(root, 'A little room in your day.')).toBe(true);
+
+    press(root, 'Plan a trip');
+    expect(hasText(root, 'New trip')).toBe(true);
+    expect(pressable(root, 'Save trip').props.disabled).toBe(true);
+    pressLabeled(root, 'Choose a destination.');
+    press(root, SAC_STATE.name);
+    typeInto(root, 'Trip name', 'Class');
+    press(root, 'Weekdays');
+    press(root, 'Save trip');
+    await flush(1);
+
+    expect(hasText(root, 'Trip saved.')).toBe(true);
+    expect(hasText(root, 'Mon–Fri')).toBe(true);
+    const saved = JSON.parse(
+      (await AsyncStorage.getItem('waitItOut.scheduledTrips.v1'))!,
+    );
+    expect(saved).toEqual([
+      expect.objectContaining({ name: 'Class', repeat: 'weekdays' }),
+    ]);
+
+    press(root, 'See departure');
+    await flush(600);
+    expect(hasText(root, 'Class')).toBe(true);
+    const last = api.verdicts[api.verdicts.length - 1];
+    expect(last.destination).toEqual({
+      lat: SAC_STATE.lat,
+      lng: SAC_STATE.lng,
+    });
+    expect(typeof last.arriveBy).toBe('string');
+  });
+
+  it('opens Home on the next planned trip, unless told to plan quick drives', async () => {
+    await AsyncStorage.setItem(
+      'waitItOut.scheduledTrips.v1',
+      JSON.stringify([classTrip]),
+    );
+    const api = backend([sampleResponse('wait', START)]);
+    const root = await open(api);
+    await flush(600);
+    expect(allText(root)).toContain('Class');
+    expect(api.verdicts[0].arriveBy).toBeDefined();
+
+    goTo(root, 'Settings');
+    press(root, 'Quick trip planning');
+    goTo(root, 'Home');
+    expect(allText(root)).toContain('Departure planner');
+    expect(
+      JSON.parse((await AsyncStorage.getItem('waitItOut.appPreferences.v1'))!),
+    ).toEqual({ theme: 'system', home: 'quick' });
+  });
+
+  it('deletes a planned trip', async () => {
+    await AsyncStorage.setItem(
+      'waitItOut.scheduledTrips.v1',
+      JSON.stringify([classTrip]),
+    );
+    const root = await open(backend([sampleResponse('wait', START)]));
+    goTo(root, 'Trips');
+    pressLabeled(root, 'Edit Class');
+    press(root, 'Delete trip');
+    await flush(1);
+    expect(hasText(root, 'Trip deleted.')).toBe(true);
+    expect(hasText(root, 'A little room in your day.')).toBe(true);
+  });
+});
+
+describe('confirming a departure', () => {
+  it('sets a reminder that can be changed or turned off', async () => {
+    const schedule = jest
+      .spyOn(leaveReminder, 'scheduleLeaveReminder')
+      .mockResolvedValue('reminder');
+    const cancel = jest
+      .spyOn(leaveReminder, 'cancelLeaveReminder')
+      .mockResolvedValue();
+    try {
+      await saveTrip(campusTrip);
+      const root = await open(backend([sampleResponse('wait', START)]));
+      await flush(600);
+      expect(hasText(root, '10 min before')).toBe(true);
+      press(root, 'Confirm departure');
+      await flush(1);
+      expect(schedule).toHaveBeenCalledTimes(1);
+      expect(hasText(root, 'Leaving in 1 hr')).toBe(true);
+
+      pressLabeled(root, 'Edit reminder');
+      press(root, 'No reminder');
+      press(root, 'Save reminder');
+      await flush(1);
+      expect(cancel).toHaveBeenCalledWith('reminder');
+      expect(hasText(root, 'Reminder turned off.')).toBe(true);
+    } finally {
+      const finished = renderer;
+      renderer = undefined;
+      await act(async () => finished?.unmount());
+      schedule.mockRestore();
+      cancel.mockRestore();
+    }
+  });
+
+  it('confirms another time from the list of departures', async () => {
+    jest.spyOn(leaveReminder, 'scheduleLeaveReminder').mockResolvedValue('r');
+    await saveTrip(campusTrip);
+    const response = sampleResponse('wait', START);
+    const root = await open(backend([response]));
+    await flush(600);
+    press(root, 'See traffic predictions');
+    const later = response.slots.find(
+      slot =>
+        Date.parse(slot.departAt) >
+        Date.parse(response.verdict.recommended.departAt),
+    )!;
+    press(root, formatTime(later.departAt));
+    await flush(1);
+    expect(hasText(root, 'YOUR DEPARTURE IS SET')).toBe(true);
+    expect(hasText(root, `${formatTime(later.departAt)} departure`)).toBe(true);
+    (leaveReminder.scheduleLeaveReminder as jest.Mock).mockRestore();
+  });
+});
+
+describe('appearance', () => {
+  it('saves a light or dark choice', async () => {
+    const root = await open(backend([sampleResponse('wait', START)]));
+    goTo(root, 'Settings');
+    press(root, 'Dark');
+    await flush(1);
+    expect(
+      JSON.parse((await AsyncStorage.getItem('waitItOut.appPreferences.v1'))!),
+    ).toEqual({ theme: 'dark', home: 'next' });
   });
 });

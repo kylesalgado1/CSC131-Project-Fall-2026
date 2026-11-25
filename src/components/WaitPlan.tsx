@@ -55,6 +55,11 @@ interface Props {
   openUrl?: (url: string) => Promise<unknown>;
   reminders?: Reminders;
   timeOptions?: { locale?: string; timeZone?: string };
+  /**
+   * Only the places nearby. The departure card already counts down and
+   * handles the reminder once the user confirms a departure.
+   */
+  placesOnly?: boolean;
 }
 
 const TICK_MS = 30_000;
@@ -81,6 +86,7 @@ export function WaitPlan({
   openUrl = url => Linking.openURL(url),
   reminders = { schedule: scheduleLeaveReminder, cancel: cancelLeaveReminder },
   timeOptions,
+  placesOnly = false,
 }: Props) {
   const theme = useTheme();
   const [now, setNow] = useState(clock);
@@ -236,7 +242,7 @@ export function WaitPlan({
       >
         While you wait
       </Text>
-      {departAt && arriveAt ? (
+      {departAt && arriveAt && !placesOnly ? (
         <>
           <Text style={[styles.countdown, { color: theme.tone.wait }]}>
             {countdownLabel(departAt, now, latest)}
@@ -380,7 +386,7 @@ export function WaitPlan({
 }
 
 const styles = StyleSheet.create({
-  card: { borderRadius: 18, borderWidth: 1, padding: 18, marginTop: 14 },
+  card: { borderRadius: 24, borderWidth: 1, padding: 20, marginTop: 14 },
   title: { fontSize: 15, fontWeight: '700' },
   countdown: { fontSize: 28, fontWeight: '800', marginTop: 4 },
   sub: { fontSize: 14, lineHeight: 20, marginTop: 4 },

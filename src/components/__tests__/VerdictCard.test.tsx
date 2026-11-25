@@ -20,30 +20,27 @@ function render(kind: SampleKind) {
 }
 
 describe('VerdictCard', () => {
-  it('shows a wait: the answer, both choices, the tradeoff and the heads-up', () => {
+  it('shows a wait: the answer, the drive, the tradeoff and the heads-up', () => {
     const root = render('wait');
     const text = allText(root);
     expect(text).toContain('Wait 60 minutes');
-    expect(text.filter(t => t === 'Recommended')).toHaveLength(1);
     expect(text).toContain(
       "Wait 60 minutes: you'll save 32 minutes in traffic and you arrive 28 minutes later.",
     );
-    // Both choices, with local times.
+    // The recommended departure's drive and arrival, in local time.
     expect(text).toEqual(
-      expect.arrayContaining(['Leave 7:00 AM', 'Arrive 8:10 AM']),
-    );
-    expect(text).toEqual(
-      expect.arrayContaining(['Leave 8:00 AM', 'Arrive 8:38 AM']),
+      expect.arrayContaining(['38 min', 'Drive time', '8:38 AM']),
     );
     expect(text).toContain('Save 32 minutes in the car');
     expect(text).toContain('Arrive 28 minutes later');
     expect(hasText(root, 'Light rain is expected')).toBe(true);
   });
 
-  it('shows leaving now as a single choice with no tradeoff', () => {
+  it('shows leaving now with no tradeoff', () => {
     const root = render('leave_now');
     const text = allText(root);
-    expect(text.filter(t => t === 'Leave now')).toHaveLength(2); // headline and choice
+    expect(text).toContain('Leave now');
+    expect(text).toContain('Estimated arrival');
     expect(hasText(root, "Traffic won't improve much")).toBe(true);
     expect(hasText(root, 'Save ')).toBe(false);
     expect(hasText(root, 'late')).toBe(false);
@@ -129,7 +126,25 @@ describe('VerdictCard', () => {
       'You would arrive 12:00 PM, 1 hr 30 min before your 1:30 PM deadline.',
     );
     expect(text).toContain('Latest you can leave and still make it: 12:15 PM.');
-    expect(text).toEqual(expect.arrayContaining(['Leave now', 'Leave later']));
+    expect(text).toEqual(expect.arrayContaining(['1 hr', '12:00 PM']));
+  });
+
+  it('counts down to a confirmed departure', () => {
+    const verdict = sampleResponse('wait', NOW).verdict;
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = ReactTestRenderer.create(
+        <VerdictCard
+          verdict={verdict}
+          confirmed={{ ...verdict.recommended, minutesLeft: 75 }}
+          timeOptions={time}
+        />,
+      );
+    });
+    const text = allText(renderer.root);
+    expect(text).toContain('YOUR DEPARTURE IS SET');
+    expect(text).toContain('Leaving in 1 hr 15 min');
+    expect(text).toContain("8:00 AM departure · You're all set.");
   });
 
   it('shows the room to spare under "Leave now" too', () => {

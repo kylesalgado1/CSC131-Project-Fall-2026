@@ -73,7 +73,9 @@ export function SavedPlaces({
             style={styles.action}
             onPress={() => setDraft({ name: '' })}
           >
-            <Text style={{ color: theme.accent }}>Add place</Text>
+            <Text style={[styles.placeName, { color: theme.accent }]}>
+              Add place
+            </Text>
           </Pressable>
         ) : null}
       </View>
@@ -91,7 +93,7 @@ export function SavedPlaces({
             }}
             style={[styles.action, styles.destination]}
           >
-            <Text style={[styles.placeName, { color: theme.accent }]}>
+            <Text style={[styles.placeName, { color: theme.text }]}>
               {`Drive to ${item.name}`}
             </Text>
             <Text numberOfLines={2} style={{ color: theme.muted }}>
@@ -204,9 +206,10 @@ export function SavedPlaces({
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
-    borderRadius: 16,
-    marginTop: 12,
-    paddingHorizontal: 14,
+    borderRadius: 24,
+    marginTop: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 6,
   },
   row: {
     flexDirection: 'row',
@@ -215,8 +218,8 @@ const styles = StyleSheet.create({
     gap: 8,
     minHeight: 48,
   },
-  title: { fontSize: 16, fontWeight: '700' },
-  placeName: { fontWeight: '600' },
+  title: { fontSize: 18, fontWeight: '800' },
+  placeName: { fontSize: 16, fontWeight: '700' },
   action: {
     minHeight: 44,
     minWidth: 44,
@@ -224,13 +227,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   destination: { flex: 1, paddingVertical: 7 },
-  place: { borderTopWidth: 1 },
-  editor: { gap: 8, borderTopWidth: 1, paddingTop: 12 },
+  place: { borderTopWidth: StyleSheet.hairlineWidth },
+  editor: {
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12,
+  },
   input: {
-    minHeight: 44,
-    paddingHorizontal: 10,
+    minHeight: 48,
+    paddingHorizontal: 14,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 14,
   },
   actions: {
     flexDirection: 'row',
