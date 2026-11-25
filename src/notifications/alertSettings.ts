@@ -5,22 +5,38 @@ const KEY = 'waitItOut.leaveAlerts.v1';
 export const ALERT_LEADS = [5, 10, 15] as const;
 
 export interface AlertSettings {
+  /** Departure reminders: a nudge before it is time to go. */
   enabled: boolean;
+  /** The reminder a newly confirmed departure starts with. */
   lead: (typeof ALERT_LEADS)[number];
+  /** A notification when traffic moves a confirmed departure. */
+  traffic: boolean;
+  /** A notification when a confirmed departure may now arrive late. */
+  delay: boolean;
 }
 
-const DEFAULT: AlertSettings = { enabled: true, lead: REMINDER_LEAD_MINUTES };
+export const DEFAULT_ALERTS: AlertSettings = {
+  enabled: true,
+  lead: REMINDER_LEAD_MINUTES,
+  traffic: true,
+  delay: true,
+};
+
+const flag = (value: unknown, fallback: boolean): boolean =>
+  typeof value === 'boolean' ? value : fallback;
 
 export async function loadAlertSettings(): Promise<AlertSettings> {
   try {
     const saved = JSON.parse((await AsyncStorage.getItem(KEY)) ?? 'null');
     return {
-      enabled:
-        typeof saved?.enabled === 'boolean' ? saved.enabled : DEFAULT.enabled,
-      lead: ALERT_LEADS.find(lead => lead === saved?.lead) ?? DEFAULT.lead,
+      enabled: flag(saved?.enabled, DEFAULT_ALERTS.enabled),
+      lead:
+        ALERT_LEADS.find(lead => lead === saved?.lead) ?? DEFAULT_ALERTS.lead,
+      traffic: flag(saved?.traffic, DEFAULT_ALERTS.traffic),
+      delay: flag(saved?.delay, DEFAULT_ALERTS.delay),
     };
   } catch {
-    return DEFAULT;
+    return DEFAULT_ALERTS;
   }
 }
 
