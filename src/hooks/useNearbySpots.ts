@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isAbort, searchPlaces } from '../api/places';
 import { LatLng, Place } from '../api/types';
-import { getCurrentLocation } from '../location/currentLocation';
 import { distanceMiles } from '../lib/waitPlan';
 
 /** The kinds of place offered for a wait, each found by one search. */
@@ -32,9 +31,8 @@ interface Options {
   /** Look only while this is true, which is while the advice is to wait. */
   active: boolean;
   baseUrl: string;
-  /** The last position the app knows; the phone is asked if there is none. */
+  /** Origin the user chose for this trip, including an already-authorized fix. */
   located?: LatLng;
-  locate?: () => Promise<LatLng>;
   fetchFn?: typeof fetch;
 }
 
@@ -72,18 +70,17 @@ export function useNearbySpots({
   active,
   baseUrl,
   located,
-  locate = getCurrentLocation,
   fetchFn,
 }: Options): NearbySpotsState {
   const [state, setState] = useState<NearbySpotsState>({
     spots: [],
     loading: false,
   });
-  const locatedRef = useRef(located);
-  locatedRef.current = located;
+  const lat = located?.lat;
+  const lng = located?.lng;
 
   useEffect(() => {
-    if (!active) {
+    if (!active || lat === undefined || lng === undefined) {
       setState({ spots: [], loading: false });
       return undefined;
     }
@@ -91,7 +88,7 @@ export function useNearbySpots({
     setState({ spots: [], loading: true });
     (async () => {
       try {
-        const here = locatedRef.current ?? (await locate());
+        const here = { lat, lng };
         const found = await Promise.allSettled(
           SPOT_CATEGORIES.map(({ id, query }) =>
             searchPlaces(baseUrl, query, here, {
@@ -119,9 +116,9 @@ export function useNearbySpots({
       }
     })();
     return () => controller.abort();
-    // `locate` and `fetchFn` are fixed for the life of the screen.
+    // `fetchFn` is fixed for the life of the screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, baseUrl]);
+  }, [active, baseUrl, lat, lng]);
 
   return state;
 }
