@@ -1,19 +1,10 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
-import {
-  ReactElement,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import {
@@ -33,29 +24,24 @@ import { EmptyState } from './src/components/EmptyState';
 import { Notice } from './src/components/Notice';
 import { PlaceSearchModal } from './src/components/PlaceSearchModal';
 import { PreferencesPanel } from './src/components/PreferencesPanel';
+import { ReminderSheet } from './src/components/ReminderSheet';
 import { SavedPlaces } from './src/components/SavedPlaces';
 import { Tab, TabBar, TAB_BAR_SPACE } from './src/components/TabBar';
 import { ThemeOverride, useTheme } from './src/components/theme';
 import { TimeLimits } from './src/components/TimeLimits';
 import { TripCard } from './src/components/TripCard';
-import {
-  BottomSheet,
-  Button,
-  Card,
-  ChoiceRow,
-  Note,
-  PageHeader,
-  Toast,
-} from './src/components/ui';
+import { Card, PageHeader, Toast } from './src/components/ui';
 import { WaitPlan } from './src/components/WaitPlan';
 import { Welcome } from './src/components/Welcome';
 import {
   NO_REMINDER,
-  REMINDER_CHOICES,
   reminderChoiceLabel,
   useDeparture,
 } from './src/hooks/useDeparture';
+import { useFollowTraffic } from './src/hooks/useFollowTraffic';
+import { useStored } from './src/hooks/useStored';
 import { useTrip } from './src/hooks/useTrip';
+import { useWelcome } from './src/hooks/useWelcome';
 import { useVerdict, VerdictSource } from './src/hooks/useVerdict';
 import {
   AppPreferences,
@@ -71,12 +57,10 @@ import { summarizeSettings } from './src/lib/settingsSummary';
 import { lastKnownLocation } from './src/location/currentLocation';
 import { LocationError } from './src/location/errors';
 import {
-  AlertSettings,
   DEFAULT_ALERTS,
   loadAlertSettings,
   saveAlertSettings,
 } from './src/notifications/alertSettings';
-import { notifyDepartureChange } from './src/notifications/leaveReminder';
 import { AlertsScreen } from './src/screens/AlertsScreen';
 import { HomeScreen, Loading } from './src/screens/HomeScreen';
 import { PredictionsScreen } from './src/screens/PredictionsScreen';
@@ -153,68 +137,24 @@ function Screen({
   const [source, setSource] = useState<VerdictSource>(initialSource);
   const { account } = useAccount(accounts);
   const [settings, setSettings] = useState<VerdictSettings>(DEFAULT_SETTINGS);
-  const [alerts, setAlerts] = useState<AlertSettings>();
-  useEffect(() => {
-    let active = true;
-    loadAlertSettings().then(value => {
-      if (active) {
-        setAlerts(value);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (alerts) {
-      saveAlertSettings(alerts);
-    }
-  }, [alerts]);
-  const alertSettings = alerts ?? DEFAULT_ALERTS;
-
-  const [welcome, setWelcome] = useState<boolean | undefined>(
-    previewOnboarding ? true : undefined,
+  const [alertSettings, setAlerts] = useStored(
+    loadAlertSettings,
+    saveAlertSettings,
+    DEFAULT_ALERTS,
   );
-  useEffect(() => {
-    let active = true;
-    if (!previewOnboarding) {
-      AsyncStorage.getItem('waitItOut.welcome.v1')
-        .catch(() => null)
-        .then(value => {
-          if (active) {
-            setWelcome(value !== 'done');
-          }
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [previewOnboarding]);
-  const finishWelcome = () => {
-    setWelcome(false);
-    AsyncStorage.setItem('waitItOut.welcome.v1', 'done').catch(() => {});
-  };
+
+  const {
+    welcome,
+    finish: finishWelcome,
+    replay: replayWelcome,
+  } = useWelcome(previewOnboarding);
 
   // Trips planned ahead.
-  const [scheduled, setScheduled] = useState<ScheduledTrip[]>([]);
-  const [scheduledReady, setScheduledReady] = useState(false);
-  useEffect(() => {
-    let active = true;
-    loadScheduledTrips().then(trips => {
-      if (active) {
-        setScheduled(trips);
-        setScheduledReady(true);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (scheduledReady) {
-      saveScheduledTrips(scheduled);
-    }
-  }, [scheduled, scheduledReady]);
+  const [scheduled, setScheduled] = useStored<ScheduledTrip[]>(
+    loadScheduledTrips,
+    saveScheduledTrips,
+    [],
+  );
 
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -236,7 +176,6 @@ function Screen({
   const [quick, setQuick] = useState(false);
   const [picking, setPicking] = useState<'from' | 'to' | undefined>();
   const [reminderOpen, setReminderOpen] = useState(false);
-  const [reminderDraft, setReminderDraft] = useState<number>(NO_REMINDER);
   const [toast, setToast] = useState<string>();
   const clearToast = useCallback(() => setToast(undefined), []);
   // Where the phone last was, used to rank place search results.
@@ -320,66 +259,13 @@ function Screen({
   const { departure } = departures;
 
   // A confirmed recommended departure follows traffic, with Undo.
-  const [moved, setMoved] = useState<{
-    before: DepartureOption;
-    after: DepartureOption;
-  }>();
-  useEffect(() => {
-    setMoved(undefined);
-  }, [tripKey]);
-  const followed = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (
-      !response ||
-      !departure?.follows ||
-      response.verdict.action === 'no_rush'
-    ) {
-      return;
-    }
-    const next = response.verdict.recommended;
-    if (
-      next.departAt === departure.departAt ||
-      followed.current === response.verdict.generatedAt
-    ) {
-      return;
-    }
-    followed.current = response.verdict.generatedAt;
-    const shift =
-      (Date.parse(next.departAt) - Date.parse(departure.departAt)) / 60_000;
-    departures.move(next);
-    if (Math.abs(shift) >= 10) {
-      setMoved({ before: departure, after: next });
-      if (alertSettings.traffic) {
-        notifyDepartureChange(
-          Date.parse(next.departAt) <= Date.now()
-            ? 'Traffic changed. Leave now.'
-            : `Traffic changed, so your departure moved ${
-                shift < 0 ? 'earlier' : 'later'
-              } to ${formatTime(next.departAt)}.`,
-        ).catch(() => {});
-      }
-    }
-    // Only a new answer should move the departure.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [response]);
-
-  // Warn once per departure when it may now arrive late.
-  const warnedLate = useRef<string | undefined>(undefined);
-  const lateBy = response?.verdict.lateByMinutes;
-  useEffect(() => {
-    if (
-      !departure ||
-      lateBy === undefined ||
-      !alertSettings.delay ||
-      warnedLate.current === departure.departAt
-    ) {
-      return;
-    }
-    warnedLate.current = departure.departAt;
-    notifyDepartureChange(
-      `Heads-up: you may arrive about ${lateBy} minutes late.`,
-    ).catch(() => {});
-  }, [departure, lateBy, alertSettings.delay]);
+  const { moved, dismiss: dismissMoved } = useFollowTraffic({
+    response,
+    departure,
+    move: departures.move,
+    alerts: alertSettings,
+    tripKey,
+  });
 
   const openTab = (next: Tab) => {
     setTab(next);
@@ -427,7 +313,7 @@ function Screen({
       return;
     }
     departures.confirm(option, recommended);
-    setMoved(undefined);
+    dismissMoved();
     setTab('home');
     setPage('main');
     setToast('Departure confirmed.');
@@ -453,7 +339,7 @@ function Screen({
               label: 'Undo',
               onPress: () => {
                 departures.confirm(moved.before, false);
-                setMoved(undefined);
+                dismissMoved();
                 setToast('Previous departure restored.');
               },
             },
@@ -609,7 +495,7 @@ function Screen({
         }
         now={now}
         onChoose={confirm}
-        onEditReminder={() => openReminder()}
+        onEditReminder={() => setReminderOpen(true)}
         onBack={() => setPage('main')}
       />
     );
@@ -710,7 +596,7 @@ function Screen({
         onShowWelcome={() => {
           // The welcome only shows over live traffic.
           setSource('live');
-          setWelcome(true);
+          replayWelcome();
           openTab('home');
         }}
         baseUrl={baseUrl}
@@ -739,7 +625,7 @@ function Screen({
         now={now}
         onConfirm={option => confirm(option, true)}
         onChange={() => setPage('predictions')}
-        onEditReminder={() => openReminder()}
+        onEditReminder={() => setReminderOpen(true)}
         updatedAt={updatedAt}
         live={live}
         refreshing={state.refreshing}
@@ -748,8 +634,6 @@ function Screen({
           response ? (
             <WaitPlan
               verdict={response.verdict}
-              placesOnly
-              alertsEnabled={false}
               baseUrl={baseUrl}
               located={located}
               locate={locate}
@@ -777,11 +661,6 @@ function Screen({
         route={route}
       />
     );
-  }
-
-  function openReminder() {
-    setReminderDraft(departure?.reminder ?? defaultReminder);
-    setReminderOpen(true);
   }
 
   const showTabs = !(welcome === true && ready) && page === 'main';
@@ -812,44 +691,20 @@ function Screen({
       </ScrollView>
       {showTabs ? <TabBar tab={tab} onChange={openTab} /> : null}
       <Toast message={toast} onDone={clearToast} />
-      <BottomSheet
+      <ReminderSheet
         visible={reminderOpen}
-        title="Departure reminder"
+        current={departure?.reminder ?? defaultReminder}
         onClose={() => setReminderOpen(false)}
-      >
-        <Text style={[styles.sheetText, { color: theme.muted }]}>
-          A little nudge before you hit the road.
-        </Text>
-        <View
-          style={[
-            styles.choices,
-            { borderColor: theme.border, backgroundColor: theme.card },
-          ]}
-        >
-          {REMINDER_CHOICES.map(value => (
-            <ChoiceRow
-              key={value}
-              title={reminderChoiceLabel(value)}
-              selected={reminderDraft === value}
-              onPress={() => setReminderDraft(value)}
-            />
-          ))}
-        </View>
-        <Button
-          label="Save reminder"
-          icon="check"
-          onPress={() => {
-            departures.setReminder(reminderDraft);
-            setReminderOpen(false);
-            setToast(
-              reminderDraft === NO_REMINDER
-                ? 'Reminder turned off.'
-                : 'Reminder saved.',
-            );
-          }}
-        />
-        <Note>Sent as a notification on this phone.</Note>
-      </BottomSheet>
+        onSave={minutes => {
+          departures.setReminder(minutes);
+          setReminderOpen(false);
+          setToast(
+            minutes === NO_REMINDER
+              ? 'Reminder turned off.'
+              : 'Reminder saved.',
+          );
+        }}
+      />
       <PlaceSearchModal
         visible={picking !== undefined}
         mode={picking ?? 'to'}
@@ -878,26 +733,11 @@ function Screen({
 }
 
 function Themed(props: Props) {
-  const [preferences, setPreferences] =
-    useState<AppPreferences>(DEFAULT_PREFERENCES);
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    let active = true;
-    loadPreferences().then(value => {
-      if (active) {
-        setPreferences(value);
-        setLoaded(true);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (loaded) {
-      savePreferences(preferences);
-    }
-  }, [preferences, loaded]);
+  const [preferences, setPreferences] = useStored(
+    loadPreferences,
+    savePreferences,
+    DEFAULT_PREFERENCES,
+  );
   return (
     <ThemeOverride.Provider
       value={preferences.theme === 'system' ? undefined : preferences.theme}
@@ -928,6 +768,4 @@ export default function App(props: Props) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   content: { paddingHorizontal: 20 },
-  sheetText: { fontSize: 15, marginTop: 6, marginBottom: 12 },
-  choices: { borderWidth: 1, borderRadius: 18, overflow: 'hidden' },
 });
