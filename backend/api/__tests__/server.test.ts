@@ -111,6 +111,16 @@ describe('POST /verdict', () => {
       assert.ok(body.verdict.deadline.marginMinutes >= 10);
     });
 
+    it('limits a just-in-time plan to the selected maximum wait', async () => {
+      const response = await post(serverWith(flat), {
+        ...trip,
+        arriveBy: inTwoHours,
+        preferences: { maxWaitMinutes: 15 },
+      });
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.json().verdict.waitMinutes, 15);
+    });
+
     it('waits only for clearing traffic when there is not', async () => {
       const body = (await post(serverWith(flat), trip)).json();
       assert.equal(body.verdict.action, 'leave_now');

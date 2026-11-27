@@ -399,13 +399,38 @@ describe('decide', () => {
       );
     });
 
-    it('ignores the longest-wait setting, which is for short waits', () => {
+    it('caps a far-off deadline plan at the maximum wait', () => {
       const v = decide(
         longSlots(() => 60, 330),
         farRequest({ arriveBy: min(300), maxWaitMinutes: 30 }),
       );
       expect(v.action).toBe('leave_later');
-      expect(v.waitMinutes).toBe(210);
+      expect(v.waitMinutes).toBe(30);
+      expect(v.reason).toMatch(/within your maximum wait/);
+    });
+
+    it('leaves now when a far-off forecast has no later slot within the cap', () => {
+      const v = decide(
+        longSlots(() => 60, 330).filter(
+          slot => slot.departAt.getTime() !== min(15).getTime(),
+        ),
+        farRequest({ arriveBy: min(300), maxWaitMinutes: 15 }),
+      );
+      expect(v.action).toBe('leave_now');
+      expect(v.waitMinutes).toBe(0);
+    });
+
+    it('does not recommend a farther quiet slot outside the cap', () => {
+      const v = decide(
+        longSlots(minutes => (minutes >= 60 ? 35 : 60), 330),
+        farRequest({
+          arriveBy: min(300),
+          goal: 'minimize_time',
+          maxWaitMinutes: 30,
+        }),
+      );
+      expect(v.action).toBe('leave_now');
+      expect(v.waitMinutes).toBe(0);
     });
 
     it('stops at the leave-by time, and says so', () => {
