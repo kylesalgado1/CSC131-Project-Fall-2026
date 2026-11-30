@@ -27,13 +27,33 @@ const MESSAGES: Record<string, string> = {
   otp_expired: 'That code is wrong or has expired. Ask for a new one.',
   same_password: 'Choose a password you have not used here before.',
   signup_disabled: 'New accounts are turned off for now.',
+  // Supabase's built-in sender refusing an address outside the team.
+  email_address_not_authorized:
+    'We could not send an email to that address. Try again later.',
 };
+
+/**
+ * When the mail service fails, Supabase answers with a general server error,
+ * so only its message tells this apart.
+ */
+const EMAIL_FAILURES: Array<[RegExp, string]> = [
+  [
+    /error sending confirmation (e-?)?mail/i,
+    'We could not send the confirmation email. Try again later.',
+  ],
+  [
+    /error sending recovery (e-?)?mail/i,
+    'We could not send the password reset email. Try again later.',
+  ],
+];
 
 /** Turns a Supabase failure into one the screen can show. */
 export function accountError(error: SupabaseFailure): AccountError {
-  const known = error.code ? MESSAGES[error.code] : undefined;
+  const known =
+    (error.code ? MESSAGES[error.code] : undefined) ??
+    EMAIL_FAILURES.find(([text]) => text.test(error.message ?? ''))?.[1];
   if (known) {
-    return new AccountError(known);
+    return new AccountError(known, error.code);
   }
   // supabase-js reports a failed request (no connection) as status 0.
   if (!error.status) {
@@ -61,6 +81,9 @@ async function check<T extends { error: SupabaseFailure | null }>(
 
 /** Accounts backed by a Supabase client's auth API. */
 export function supabaseAccounts(auth: Auth): AccountService {
+  // Kept here, not on the screen, so closing the Account section part way
+  // through a reset does not lose it.
+  let resetting: string | undefined;
   return {
     async current() {
       // The saved session, read from the phone. Supabase refreshes it when
@@ -69,9 +92,12 @@ export function supabaseAccounts(auth: Auth): AccountService {
       return toAccount(data.session?.user);
     },
     onChange(listener) {
-      const { data } = auth.onAuthStateChange((_event, session) =>
-        listener(toAccount(session?.user)),
-      );
+      const { data } = auth.onAuthStateChange((_event, session) => {
+        if (!session) {
+          resetting = undefined;
+        }
+        listener(toAccount(session?.user));
+      });
       return () => data.subscription.unsubscribe();
     },
     async signIn(email, password) {
@@ -83,13 +109,17 @@ export function supabaseAccounts(auth: Auth): AccountService {
       );
       return data.session ? 'signed_in' : 'confirm_email';
     },
+    async resendConfirmation(email) {
+      await check(auth.resend({ type: 'signup', email: email.trim() }));
+    },
     async signOut() {
       await check(auth.signOut());
+      resetting = undefined;
     },
     async sendResetCode(email) {
       await check(auth.resetPasswordForEmail(email.trim()));
     },
-    async resetPassword(email, code, password) {
+    async verifyResetCode(email, code) {
       await check(
         auth.verifyOtp({
           email: email.trim(),
@@ -97,8 +127,13 @@ export function supabaseAccounts(auth: Auth): AccountService {
           type: 'recovery',
         }),
       );
-      await check(auth.updateUser({ password }));
+      resetting = email.trim();
     },
+    async setNewPassword(password) {
+      await check(auth.updateUser({ password }));
+      resetting = undefined;
+    },
+    pendingReset: () => resetting,
     async accessToken() {
       const { data } = await auth.getSession();
       return data.session?.access_token;

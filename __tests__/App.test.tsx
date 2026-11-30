@@ -1216,7 +1216,10 @@ describe('accounts', () => {
       signUp: jest.fn(async () => 'confirm_email' as const),
       signOut: jest.fn(async () => announce(undefined)),
       sendResetCode: jest.fn(async () => {}),
-      resetPassword: jest.fn(async () => {}),
+      resendConfirmation: jest.fn(async () => {}),
+      verifyResetCode: jest.fn(async () => {}),
+      setNewPassword: jest.fn(async () => {}),
+      pendingReset: () => undefined,
       accessToken: jest.fn(async () => undefined),
     };
     await AsyncStorage.setItem('waitItOut.welcome.v1', 'done');

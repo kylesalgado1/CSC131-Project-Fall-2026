@@ -21,6 +21,7 @@ function fakeAuth(over: Record<string, jest.Mock> = {}) {
     signInWithPassword: jest.fn(() => ok({ session })),
     signUp: jest.fn(() => ok({ session, user })),
     signOut: jest.fn(() => ok()),
+    resend: jest.fn(() => ok()),
     resetPasswordForEmail: jest.fn(() => ok()),
     verifyOtp: jest.fn(() => ok({ session })),
     updateUser: jest.fn(() => ok({ user })),
@@ -86,25 +87,64 @@ describe('supabaseAccounts', () => {
     );
   });
 
+  it('resends the sign-up confirmation to a trimmed email', async () => {
+    const { auth, accounts } = fakeAuth();
+    await accounts.resendConfirmation(' sam@example.com ');
+    expect(auth.resend).toHaveBeenCalledWith({
+      type: 'signup',
+      email: 'sam@example.com',
+    });
+  });
+
   it('resets a password by checking the code, then saving the new password', async () => {
     const { auth, accounts } = fakeAuth();
-    await accounts.resetPassword(' sam@example.com', ' 123456 ', 'new-pw');
+    await accounts.verifyResetCode(' sam@example.com', ' 123456 ');
     expect(auth.verifyOtp).toHaveBeenCalledWith({
       email: 'sam@example.com',
       token: '123456',
       type: 'recovery',
     });
+    expect(accounts.pendingReset()).toBe('sam@example.com');
+
+    await accounts.setNewPassword('new-pw');
     expect(auth.updateUser).toHaveBeenCalledWith({ password: 'new-pw' });
+    expect(accounts.pendingReset()).toBeUndefined();
   });
 
-  it('does not change the password when the code is wrong', async () => {
-    const { auth, accounts } = fakeAuth({
+  it('keeps the reset pending when the new password is rejected', async () => {
+    const { accounts } = fakeAuth({
+      updateUser: jest.fn(() => failed({ code: 'same_password', status: 422 })),
+    });
+    await accounts.verifyResetCode('sam@example.com', '123456');
+    await expect(accounts.setNewPassword('old-pw')).rejects.toThrow(
+      'not used here before',
+    );
+    expect(accounts.pendingReset()).toBe('sam@example.com');
+
+    await accounts.signOut();
+    expect(accounts.pendingReset()).toBeUndefined();
+  });
+
+  it('drops a pending reset when the session ends', async () => {
+    const { auth, accounts } = fakeAuth();
+    accounts.onChange(() => {});
+    await accounts.verifyResetCode('sam@example.com', '123456');
+    const callback = (auth.onAuthStateChange.mock.calls[0] as unknown[])[0] as (
+      event: string,
+      next: unknown,
+    ) => void;
+    callback('SIGNED_OUT', null);
+    expect(accounts.pendingReset()).toBeUndefined();
+  });
+
+  it('does not start a new password when the code is wrong', async () => {
+    const { accounts } = fakeAuth({
       verifyOtp: jest.fn(() => failed({ code: 'otp_expired', status: 403 })),
     });
     await expect(
-      accounts.resetPassword('sam@example.com', '000000', 'new-pw'),
+      accounts.verifyResetCode('sam@example.com', '000000'),
     ).rejects.toThrow('That code is wrong or has expired');
-    expect(auth.updateUser).not.toHaveBeenCalled();
+    expect(accounts.pendingReset()).toBeUndefined();
   });
 
   it('turns failures into plain words', async () => {
@@ -126,6 +166,23 @@ describe('accountError', () => {
     expect(
       accountError({ status: 0, message: 'fetch failed' }).message,
     ).toMatch(/Could not reach the account server/);
+  });
+
+  // What supabase-js reports for a 500: no code, only the server's message.
+  it.each([
+    ['Error sending confirmation email', 'confirmation email'],
+    ['Error sending recovery email', 'password reset email'],
+  ])('explains "%s"', (message, email) => {
+    expect(accountError({ status: 500, message }).message).toBe(
+      `We could not send the ${email}. Try again later.`,
+    );
+  });
+
+  it('explains an address the mail sender will not deliver to', () => {
+    expect(
+      accountError({ status: 400, code: 'email_address_not_authorized' })
+        .message,
+    ).toMatch(/could not send an email to that address/);
   });
 
   it('never shows an unknown error as is', () => {
