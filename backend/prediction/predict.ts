@@ -103,10 +103,12 @@ const midpointOf = ({ origin, destination }: Route): LatLng => ({
 
 /**
  * Predicts drive time for every departure slot from now through the horizon.
- * Live congestion is added on top of the baseline and fades out linearly,
- * since a current slowdown says little about traffic an hour from now. Rain
- * lengthens the baseline for the hours it falls in. A live feed or forecast
- * that fails is treated as unavailable; the baseline must succeed.
+ * A departure right now takes the live feed's own drive time, when it gives
+ * one. For later departures, live congestion is added on top of the baseline
+ * and fades out linearly, since a current slowdown says little about traffic
+ * an hour from now. Rain lengthens the baseline for the hours it falls in; the
+ * live drive time already reflects the rain on the road. A live feed or
+ * forecast that fails is treated as unavailable; the baseline must succeed.
  */
 export async function predictSlots(
   request: TripRequest,
@@ -141,9 +143,13 @@ export async function predictSlots(
     const weatherFactor = rainDelayFactor(
       weatherAt(forecast, departAt)?.precipitationMm ?? 0,
     );
+    const measured =
+      departAt.getTime() === now.getTime() ? live.currentMinutes : undefined;
     const driveMinutes = Math.max(
       1,
-      Math.round(base.minutes * weatherFactor + live.extraMinutes * liveFade),
+      Math.round(
+        measured ?? base.minutes * weatherFactor + live.extraMinutes * liveFade,
+      ),
     );
     const { confidence, reason } = assessConfidence(base, live);
     return {

@@ -133,6 +133,7 @@ function boxesAlong(points: LatLng[], maxBoxes: number): BoundingBox[] {
  * - Typical times for later slots come from departure-time predictions on a
  *   coarse grid (every 30 minutes) and are interpolated between.
  * - Live extra delay is how much slower than typical it is right now.
+ * - Leaving right now uses the live time itself, so nothing is interpolated.
  */
 export class TomTomTraffic
   implements RoutePathProvider, BaselineProvider, LiveConditionsProvider
@@ -246,6 +247,7 @@ export class TomTomTraffic
     return {
       available: true,
       extraMinutes,
+      currentMinutes: live.travelMinutes,
       // A failed incidents lookup should not discard the live delay.
       incidents: await this.incidentsAlong(live.points).catch(() => []),
     };

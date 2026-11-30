@@ -66,6 +66,11 @@ export interface LiveAdjustment {
   available: boolean;
   /** Extra minutes of drive time right now, on top of the baseline. */
   extraMinutes: number;
+  /**
+   * The whole drive time for leaving right now, as the live feed measures it.
+   * Absent when the feed only reports the extra delay.
+   */
+  currentMinutes?: number;
   incidents: Incident[];
 }
 
