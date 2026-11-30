@@ -41,7 +41,7 @@ describe('Welcome', () => {
     const accounts = fakeAccounts();
     const onFinish = jest.fn();
     const root = await show(accounts, onFinish);
-    expect(hasText(root, 'Keep your places with you')).toBe(true);
+    expect(hasText(root, 'Account (optional)')).toBe(true);
 
     await act(async () => {
       pressable(root, '+ Create an account').props.onPress();
@@ -56,13 +56,20 @@ describe('Welcome', () => {
     expect(hasText(root, 'We sent a confirmation email')).toBe(true);
     expect(onFinish).not.toHaveBeenCalled();
 
-    press(root, 'Explore first');
+    press(root, 'Continue as guest');
     expect(onFinish).toHaveBeenCalled();
+  });
+
+  it('opens the sign-in form from onboarding', async () => {
+    const root = await show(fakeAccounts());
+    press(root, 'Sign in');
+    await act(async () => {});
+    expect(hasText(root, 'Forgot password?')).toBe(true);
   });
 
   it('leaves accounts out when the build has no account server', async () => {
     const root = await show(undefined);
     expect(hasText(root, 'Create an account')).toBe(false);
-    expect(hasText(root, 'No account. No questionnaire.')).toBe(true);
+    expect(hasText(root, 'Continue as guest')).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 import { DemoPanel } from '../components/DemoPanel';
 import { useTheme } from '../components/theme';
 import {
@@ -107,6 +107,19 @@ export function SettingsScreen({
         />
       </Group>
       <Note>No upcoming trip? Home opens to quick planning.</Note>
+
+      <Group label="PRIVACY">
+        <Row
+          title="Device location settings"
+          detail="Manage permission or enter a starting address in your trip."
+          icon="pin"
+          onPress={() => Linking.openSettings()}
+        />
+      </Group>
+      <Note>
+        Trip logging is off. Your planned and recent trips are saved on this
+        device.
+      </Note>
 
       <Group label="DEMO OPTIONS">
         <View style={styles.demo}>

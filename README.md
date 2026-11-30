@@ -160,7 +160,7 @@ cd backend && npm run rebuild-profiles -- --min-observed 0
 
 ### Location and privacy
 
-A trip that starts at the current location sends the phone's coordinates to our backend in each verdict request, and TomTom receives them as part of the route request. The server does not log requests or coordinates and stores nothing about them; it logs only its own errors, without the request. Place search sends the typed text, and a rough position to rank nearby places first, to TomTom and to Photon (a search engine over OpenStreetMap data, run by komoot) through the backend. Set `PLACE_SEARCH_PHOTON=off` to keep search on TomTom only, or `PHOTON_URL` to use a Photon server you host. Location permission is asked for only while the app is open ("when in use"), and the app never reads location in the background.
+A trip that starts at the current location sends the phone's coordinates to our backend in each verdict request, and TomTom receives them as part of the route request. The server does not log requests or coordinates and stores nothing about them; it logs only its own errors, without the request. Place search sends the typed text and can use a place you already selected to rank nearby results first. Nearby suggestions use the trip origin and send the search to TomTom and Photon (a search engine over OpenStreetMap data, run by komoot) through the backend. Set `PLACE_SEARCH_PHOTON=off` to keep search on TomTom only, or `PHOTON_URL` to use a Photon server you host. The app explains why it needs location before the first trip that requests it. You can decline and enter a starting address. Settings includes a link to device permissions. Trip logging is off, and trip planning data stays on the device.
 
 ### Tests and checks
 

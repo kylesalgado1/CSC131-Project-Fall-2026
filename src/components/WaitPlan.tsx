@@ -23,7 +23,6 @@ interface Props {
   verdict: Verdict;
   baseUrl: string;
   located?: LatLng;
-  locate?: () => Promise<LatLng>;
   fetchFn?: typeof fetch;
   /** For tests. */
   openUrl?: (url: string) => Promise<unknown>;
@@ -41,7 +40,6 @@ export function WaitPlan({
   verdict,
   baseUrl,
   located,
-  locate,
   fetchFn,
   openUrl = url => Linking.openURL(url),
 }: Props) {
@@ -54,11 +52,10 @@ export function WaitPlan({
     active: waiting,
     baseUrl,
     located,
-    locate,
     fetchFn,
   });
 
-  if (!waiting) {
+  if (!waiting || !located) {
     return null;
   }
 

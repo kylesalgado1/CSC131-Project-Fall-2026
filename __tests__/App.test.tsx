@@ -7,7 +7,6 @@ import { dateKey } from '../src/lib/calendarDays';
 import { nextOccurrence } from '../src/lib/clockTime';
 import { formatTime } from '../src/lib/format';
 import { LocationError } from '../src/location/errors';
-import { lastKnownLocation } from '../src/location/currentLocation';
 import * as leaveReminder from '../src/notifications/leaveReminder';
 import { sampleResponse } from '../src/samples';
 import {
@@ -30,11 +29,10 @@ jest.mock(
   'react-native-safe-area-context',
   () => require('react-native-safe-area-context/jest/mock').default,
 );
-// Location needs a phone. The screen is given its own `locate`; this only
-// covers the quiet look at where the phone last was.
+// Location needs a phone. Tests pass a `locate` function to the screen.
 jest.mock('../src/location/currentLocation', () => ({
   getCurrentLocation: jest.fn(),
-  lastKnownLocation: jest.fn(),
+  allowLocationExplanationAgain: jest.fn(),
 }));
 
 const START = new Date('2026-10-21T14:00:00Z');
@@ -128,7 +126,6 @@ beforeEach(async () => {
   jest.useFakeTimers();
   jest.setSystemTime(START);
   await AsyncStorage.clear();
-  (lastKnownLocation as jest.Mock).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(async () => {
@@ -258,7 +255,6 @@ describe('choosing places', () => {
   });
 
   it('starts destination search at three characters, shows up to five ranked suggestions, and uses the pick', async () => {
-    (lastKnownLocation as jest.Mock).mockResolvedValue(HERE);
     const api = backend([sampleResponse('leave_now', START)], q => [
       {
         id: 'csus',
@@ -290,7 +286,7 @@ describe('choosing places', () => {
       expect(allText(root)).toContain(`sac Plaza ${index}`);
     }
     expect(allText(root)).not.toContain('sac Plaza 5');
-    expect(api.searches[0].searchParams.get('lat')).toBe(String(HERE.lat));
+    expect(api.searches[0].searchParams.has('lat')).toBe(false);
     press(root, 'California State University, Sacramento');
     await flush(1);
     expect(hasText(root, 'Where to?')).toBe(false); // the sheet closed
@@ -785,12 +781,17 @@ describe('the answer', () => {
     expect(hasText(root, 'You may arrive about 35 minutes late.')).toBe(true);
   });
 
-  it('shows a sample even before a destination is chosen', async () => {
-    const root = await open(backend([sampleResponse('leave_now', START)]));
+  it('shows a sample without asking for GPS, even when it recommends waiting', async () => {
+    const locate = jest.fn();
+    const root = await open(
+      backend([sampleResponse('leave_now', START)]),
+      locate,
+    );
     showSample(root, 'Sample: Wait');
     await flush(600);
     expect(allText(root)).toContain('Wait 60 minutes');
     expect(hasText(root, 'Where are you going?')).toBe(true); // the trip card still asks
+    expect(locate).not.toHaveBeenCalled();
   });
 });
 
@@ -1011,20 +1012,25 @@ describe('welcome onboarding', () => {
     expect(hasText(reopened, 'YOUR BEST TIME TO LEAVE')).toBe(true);
   });
 
-  it('lets the user explore without choosing a trip', async () => {
+  it('lets a guest plan a trip and get a recommendation', async () => {
     const api = backend([sampleResponse('leave_now', START)]);
-    const locate = jest.fn();
+    const locate = jest.fn().mockResolvedValue(HERE);
     const root = await open(api, locate, true);
-    press(root, 'Explore first');
+    press(root, 'Continue as guest');
     await flush(1);
     expect(hasText(root, 'Where are you going?')).toBe(true);
     expect(await AsyncStorage.getItem('waitItOut.welcome.v1')).toBe('done');
     expect(locate).not.toHaveBeenCalled();
+
+    press(root, SAC_STATE.name);
+    await flush(1);
+    expect(api.verdicts[0].origin).toEqual(HERE);
+    expect(hasText(root, 'YOUR BEST TIME TO LEAVE')).toBe(true);
   });
   it('can be shown again from the demo options', async () => {
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api, jest.fn(), true);
-    press(root, 'Explore first');
+    press(root, 'Continue as guest');
     await flush(1);
     expect(hasText(root, 'Less traffic.')).toBe(false);
 

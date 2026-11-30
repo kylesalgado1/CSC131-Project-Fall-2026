@@ -4,7 +4,7 @@ import { Place } from '../api/types';
 import { AccountService } from '../auth/accounts';
 import { ClockTime, formatClockTime, suggestedTime } from '../lib/clockTime';
 import { QUICK_PICKS } from '../trip/quickPicks';
-import { AccountPanel } from './AccountPanel';
+import { AccountMode, AccountPanel } from './AccountPanel';
 import { Icon } from './Icon';
 import { TimePickerSheet } from './TimePickerSheet';
 import { useTheme } from './theme';
@@ -35,7 +35,7 @@ export function Welcome({
 }: Props) {
   const theme = useTheme();
   const [pickingTime, setPickingTime] = useState(false);
-  const [signingUp, setSigningUp] = useState(false);
+  const [accountMode, setAccountMode] = useState<AccountMode>();
   const picks = (recents.length ? recents : QUICK_PICKS).slice(0, 3);
   return (
     <View style={styles.container}>
@@ -138,6 +138,15 @@ export function Welcome({
           onPress={onFinish}
         />
       </View>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onFinish}
+        style={styles.skip}
+      >
+        <Text style={[styles.skipText, { color: theme.accent }]}>
+          Continue as guest
+        </Text>
+      </Pressable>
       {accounts ? (
         <View
           style={[
@@ -146,40 +155,29 @@ export function Welcome({
             { backgroundColor: theme.card, borderColor: theme.border },
           ]}
         >
-          {signingUp ? (
-            <AccountPanel accounts={accounts} initialMode="sign_up" />
+          {accountMode ? (
+            <AccountPanel accounts={accounts} initialMode={accountMode} />
           ) : (
             <>
               <Text style={[styles.label, { color: theme.text }]}>
-                Keep your places with you
+                Account (optional)
               </Text>
               <Text style={[styles.note, { color: theme.muted }]}>
-                Optional. Create an account to keep your saved places and
-                settings with your email.
+                You can plan trips and save places as a guest.
               </Text>
               <Button
                 kind="secondary"
                 label="+ Create an account"
-                onPress={() => setSigningUp(true)}
+                onPress={() => setAccountMode('sign_up')}
+              />
+              <TextButton
+                label="Sign in"
+                onPress={() => setAccountMode('sign_in')}
               />
             </>
           )}
         </View>
       ) : null}
-      <Text style={[styles.footnote, { color: theme.muted }]}>
-        {accounts
-          ? 'No questionnaire. Your trips stay handy for next time, with or without an account.'
-          : 'No account. No questionnaire. Your trips stay handy for next time.'}
-      </Text>
-      <Pressable
-        accessibilityRole="button"
-        onPress={onFinish}
-        style={styles.skip}
-      >
-        <Text style={[styles.skipText, { color: theme.accent }]}>
-          Explore first
-        </Text>
-      </Pressable>
       <TimePickerSheet
         visible={pickingTime}
         title="Arrive by"
@@ -244,12 +242,6 @@ const styles = StyleSheet.create({
   },
   optional: { fontSize: 13 },
   note: { fontSize: 13, lineHeight: 19, marginTop: 8 },
-  footnote: {
-    fontSize: 12,
-    lineHeight: 19,
-    marginTop: 22,
-    textAlign: 'center',
-  },
   skip: {
     minHeight: 48,
     alignItems: 'center',

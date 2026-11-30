@@ -1,4 +1,8 @@
-export type LocationProblem = 'denied' | 'services_off' | 'unavailable';
+export type LocationProblem =
+  | 'denied'
+  | 'not_shared'
+  | 'services_off'
+  | 'unavailable';
 
 /** A reason the phone's position could not be had, in words a person can act on. */
 export class LocationError extends Error {
@@ -11,6 +15,8 @@ export class LocationError extends Error {
 export const MESSAGES: Record<LocationProblem, string> = {
   denied:
     'Location is turned off for Wait It Out. Turn it on in Settings, or choose a starting address instead.',
+  not_shared:
+    'Location was not shared. Choose a starting address or try again.',
   services_off:
     'Location services are off on this phone. Turn them on, or choose a starting address instead.',
   unavailable:

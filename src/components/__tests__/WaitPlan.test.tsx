@@ -184,16 +184,12 @@ describe('WaitPlan', () => {
       expect(hasText(root, 'Could not look for places.')).toBe(false);
     });
 
-    it('asks the phone for its position when the app has none', async () => {
-      const locate = jest.fn(async () => here);
-      const { fetchFn } = await render('wait', {
+    it('skips suggestions when the trip has no origin to use', async () => {
+      const { renderer, fetchFn } = await render('wait', {
         located: undefined,
-        locate,
       });
-      expect(locate).toHaveBeenCalledTimes(1);
-      expect(new URL(fetchFn.mock.calls[0][0]).searchParams.get('lat')).toBe(
-        String(here.lat),
-      );
+      expect(renderer.toJSON()).toBeNull();
+      expect(fetchFn).not.toHaveBeenCalled();
     });
 
     it('does not look again when the advice refreshes', async () => {

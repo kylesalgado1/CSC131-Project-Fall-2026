@@ -54,7 +54,7 @@ import { resolveTime } from './src/lib/clockTime';
 import { formatTime } from './src/lib/format';
 import { DEFAULT_SETTINGS, VerdictSettings } from './src/lib/request';
 import { summarizeSettings } from './src/lib/settingsSummary';
-import { lastKnownLocation } from './src/location/currentLocation';
+import { allowLocationExplanationAgain } from './src/location/currentLocation';
 import { LocationError } from './src/location/errors';
 import {
   DEFAULT_ALERTS,
@@ -181,14 +181,6 @@ function Screen({
   // Where the phone last was, used to rank place search results.
   const [located, setLocated] = useState<LatLng | undefined>();
 
-  useEffect(() => {
-    lastKnownLocation().then(position => {
-      if (position) {
-        setLocated(current => current ?? position);
-      }
-    });
-  }, []);
-
   // What Home shows: a planned trip the user picked, the next planned trip,
   // or the quick drive.
   const chosenTrip = chosen
@@ -244,8 +236,9 @@ function Screen({
     onLocated: setLocated,
   });
   const { response, loading, error, updatedAt, change } = state;
-  const near =
-    located ?? (trip.from.kind === 'place' ? trip.from.place : trip.to);
+  const near = trip.from.kind === 'place' ? trip.from.place : trip.to;
+  const waitOrigin =
+    homeTrip.from.kind === 'place' ? homeTrip.from.place : located;
   const live = source === 'live';
   const locationError = error instanceof LocationError ? error : undefined;
 
@@ -371,7 +364,13 @@ function Screen({
               label: 'Choose a starting address',
               onPress: () => setPicking('from'),
             },
-            { label: 'Try again', onPress: state.refresh },
+            {
+              label: 'Try again',
+              onPress: () => {
+                allowLocationExplanationAgain();
+                state.refresh();
+              },
+            },
           ]}
         >
           {locationError.message}
@@ -635,8 +634,7 @@ function Screen({
             <WaitPlan
               verdict={response.verdict}
               baseUrl={baseUrl}
-              located={located}
-              locate={locate}
+              located={live ? waitOrigin : undefined}
               fetchFn={fetchFn}
             />
           ) : null
@@ -719,6 +717,7 @@ function Screen({
           setPicking(undefined);
         }}
         onPickCurrent={() => {
+          allowLocationExplanationAgain();
           setFrom({ kind: 'current' });
           setPicking(undefined);
         }}
