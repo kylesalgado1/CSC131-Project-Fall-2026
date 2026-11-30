@@ -77,6 +77,27 @@ describe('TomTomClient.search', () => {
 });
 
 describe('TomTomPlaces', () => {
+  it('tells a chain, by its brand or its name, from a local business', async () => {
+    const result = (
+      id: string,
+      lat: number,
+      poi: { name: string; brands?: Array<{ name: string }> },
+    ) => ({
+      id,
+      poi,
+      address: { freeformAddress: `${id} J Street` },
+      position: { lat, lon: -121.42 },
+    });
+    const { client } = fakeTomTom([
+      result('a', 38.51, { name: 'Corner Cup' }),
+      result('b', 38.52, { name: 'Big Beans', brands: [{ name: 'Big' }] }),
+      result('c', 38.53, { name: 'Starbucks' }),
+      result('d', 38.54, { name: 'Plain Cafe', brands: [] }),
+    ]);
+    const places = await new TomTomPlaces(client).search('cafe');
+    expect(places.map(p => p.local)).toEqual([true, false, false, true]);
+  });
+
   it('shows a business by its name and an address by its first line', async () => {
     const { client } = fakeTomTom([
       hit({
@@ -97,6 +118,7 @@ describe('TomTomPlaces', () => {
         address: '6000 J Street, Sacramento, CA 95819',
         lat: 38.56,
         lng: -121.42,
+        local: true,
       },
       {
         id: 'b',

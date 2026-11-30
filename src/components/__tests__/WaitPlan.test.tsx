@@ -373,6 +373,65 @@ describe('WaitPlan', () => {
     });
   });
 
+  describe('local businesses', () => {
+    const shop = (id: string, name: string, away: number, local: boolean) => ({
+      ...miles(id, name, away),
+      local,
+    });
+    const mixed = (q: string) =>
+      ({
+        cafe: [
+          shop('s', 'Chain Coffee', 0.1, false),
+          shop('c', 'Corner Cup', 0.3, true),
+          shop('d', 'Distant Roasters', 2, true),
+        ],
+        park: [shop('p', 'City Park', 0.2, true)],
+      }[q] ?? []);
+    const names = (root: ReactTestRenderer.ReactTestInstance) =>
+      allText(root).filter(t =>
+        [
+          'Chain Coffee',
+          'Corner Cup',
+          'Distant Roasters',
+          'City Park',
+        ].includes(t),
+      );
+
+    it('marks them, and lists one ahead of a slightly closer chain', async () => {
+      const { root } = await render('wait', { fetchFn: backend(mixed) });
+      press(root, 'Cafes');
+      expect(names(root)).toEqual([
+        'Corner Cup',
+        'Chain Coffee',
+        'Distant Roasters',
+      ]);
+      expect(hasText(root, 'Local · Cafe · 0.3 mi')).toBe(true);
+      expect(hasText(root, 'Local · Cafe · 0.1 mi')).toBe(false);
+    });
+
+    it('shows only them under Local, leaving out places that are not businesses', async () => {
+      const { root } = await render('wait', { fetchFn: backend(mixed) });
+      press(root, 'Local');
+      expect(names(root)).toEqual(['Corner Cup', 'Distant Roasters']);
+      expect(hasText(root, 'Local · Park')).toBe(false);
+    });
+
+    it('keeps to places there is time for', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(mixed),
+        confirmedAt: new Date(NOW.getTime() + 35 * 60_000).toISOString(),
+        now: NOW,
+      });
+      press(root, 'Local');
+      expect(names(root)).toEqual(['Corner Cup']);
+    });
+
+    it('has no Local choice when the server says nothing about it', async () => {
+      const { root } = await render('wait');
+      expect(allText(root)).not.toContain('Local');
+    });
+  });
+
   it('offers places when there is no need to leave yet', async () => {
     const base = sampleResponse('wait', NOW).verdict;
     const noRush: Verdict = {

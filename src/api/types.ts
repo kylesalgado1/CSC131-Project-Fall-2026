@@ -16,6 +16,8 @@ export interface Place extends LatLng {
   name: string;
   /** The full address, to show beneath the name. */
   address: string;
+  /** True for a business not known to be a chain, false for a known chain. */
+  local?: boolean;
 }
 
 export interface VerdictRequest {

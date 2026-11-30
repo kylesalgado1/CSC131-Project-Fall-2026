@@ -4,6 +4,7 @@ import {
   TomTomClient,
   TomTomPlace,
 } from '../prediction/providers/routing/tomtom';
+import { isChainName } from './chains';
 import { Place, PlaceSearch, SearchError } from './types';
 
 const MAX_RESULTS = 5;
@@ -44,6 +45,10 @@ export class TomTomPlaces implements PlaceSearch {
         name: displayName(result),
         address: result.address,
         ...result.position,
+        // An address with no business or campus name is neither.
+        ...(result.poiName
+          ? { local: !result.branded && !isChainName(result.poiName) }
+          : {}),
       });
       if (places.length === MAX_RESULTS) {
         break;

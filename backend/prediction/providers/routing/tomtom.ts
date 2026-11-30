@@ -48,7 +48,7 @@ export interface TomTomIncident {
 interface TomTomSearchResponse {
   results?: Array<{
     id?: string;
-    poi?: { name?: string };
+    poi?: { name?: string; brands?: Array<{ name?: string }> };
     address?: { freeformAddress?: string };
     position?: { lat: number; lon: number };
   }>;
@@ -59,6 +59,8 @@ export interface TomTomPlace {
   id?: string;
   /** The place's name, when it has one (a business, a campus). */
   poiName?: string;
+  /** True when TomTom lists a brand for the place, as it does for chains. */
+  branded?: boolean;
   /** The full address on one line. */
   address: string;
   position: LatLng;
@@ -243,6 +245,7 @@ function parseSearch(body: TomTomSearchResponse): TomTomPlace[] {
           {
             id: r.id,
             poiName: r.poi?.name,
+            ...(r.poi?.brands?.length ? { branded: true } : {}),
             address: r.address.freeformAddress,
             position: { lat: r.position.lat, lng: r.position.lon },
           },
