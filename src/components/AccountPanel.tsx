@@ -20,6 +20,9 @@ import { useTheme } from './theme';
 export type AccountMode = 'sign_in' | 'sign_up' | 'forgot' | 'reset';
 type Mode = AccountMode;
 
+/** Supabase sends one email a minute to an address. */
+export const RESEND_WAIT_SECONDS = 60;
+
 interface Props {
   /** Undefined when this build has no account server. */
   accounts?: AccountService;
@@ -76,13 +79,26 @@ export const accountSummary = (
 export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
   const theme = useTheme();
   const { account, ready } = useAccount(accounts);
-  const [mode, setMode] = useState<Mode>(initialMode);
-  const [email, setEmail] = useState('');
+  const [mode, setMode] = useState<Mode>(() =>
+    accounts?.pendingReset() ? 'reset' : initialMode,
+  );
+  const [email, setEmail] = useState(() => accounts?.pendingReset() ?? '');
+  /** An address that may still need its confirmation link. */
+  const [unconfirmed, setUnconfirmed] = useState<string>();
+  const [resendWait, setResendWait] = useState(0);
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [info, setInfo] = useState<string>();
+
+  useEffect(() => {
+    if (resendWait <= 0) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setResendWait(resendWait - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendWait]);
 
   if (!accounts) {
     return (
@@ -125,7 +141,9 @@ export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
     }
   };
 
-  if (account) {
+  // Accepting a reset code signs the user in. The form stays until the new
+  // password is saved.
+  if (account && mode !== 'reset') {
     return (
       <View>
         <Text style={[styles.text, { color: theme.text }]}>
@@ -143,10 +161,13 @@ export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
             })
           }
         />
+        {info ? <Notice kind="info">{info}</Notice> : null}
         {error ? <Notice kind="error">{error}</Notice> : null}
       </View>
     );
   }
+
+  const codeAccepted = accounts.pendingReset() !== undefined;
 
   const emailOk = /^\S+@\S+\.\S+$/.test(email.trim());
   const passwordOk = password.length >= MIN_PASSWORD_LENGTH;
@@ -184,8 +205,40 @@ export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
           <Button
             label={busy ? 'Signing in...' : 'Sign in'}
             disabled={busy || !emailOk || !password}
-            onPress={() => run(() => accounts.signIn(email, password))}
+            onPress={() =>
+              run(async () => {
+                try {
+                  await accounts.signIn(email, password);
+                } catch (failure) {
+                  if (
+                    failure instanceof AccountError &&
+                    failure.code === 'email_not_confirmed'
+                  ) {
+                    setUnconfirmed(email.trim());
+                  }
+                  throw failure;
+                }
+              })
+            }
           />
+          {unconfirmed && unconfirmed === email.trim() ? (
+            <Button
+              kind="secondary"
+              label={
+                resendWait > 0
+                  ? `Resend confirmation email (${resendWait}s)`
+                  : 'Resend confirmation email'
+              }
+              disabled={busy || resendWait > 0}
+              onPress={() =>
+                run(async () => {
+                  await accounts.resendConfirmation(unconfirmed);
+                  setResendWait(RESEND_WAIT_SECONDS);
+                  return `If ${unconfirmed} still needs confirming, a new email is on its way.`;
+                })
+              }
+            />
+          ) : null}
           <View style={styles.links}>
             <Link
               label="Create an account"
@@ -210,7 +263,11 @@ export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
                 const result = await accounts.signUp(email, password);
                 if (result === 'confirm_email') {
                   switchTo('sign_in');
-                  return `We sent a confirmation email to ${email.trim()}. Open the link in it, then sign in here.`;
+                  setUnconfirmed(email.trim());
+                  setResendWait(RESEND_WAIT_SECONDS);
+                  // The server answers the same way for an address that
+                  // already has an account, and sends it nothing.
+                  return `If ${email.trim()} is new here, check your inbox: open the link we sent, then sign in. If you already have an account, sign in or reset your password.`;
                 }
               })
             }
@@ -246,31 +303,61 @@ export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
       ) : (
         <>
           <Text style={[styles.text, { color: theme.muted }]}>
-            Enter the code from the email sent to {email.trim()}, and choose a
-            new password.
+            {codeAccepted
+              ? `Code accepted. Choose a new password for ${email.trim()} to finish.`
+              : `Enter the code from the email sent to ${email.trim()}, and choose a new password.`}
           </Text>
-          <Field
-            label="Code from the email"
-            value={code}
-            onChangeText={setCode}
-            keyboardType="number-pad"
-            autoComplete="one-time-code"
-            textContentType="oneTimeCode"
-          />
+          {codeAccepted ? null : (
+            <Field
+              label="Code from the email"
+              value={code}
+              onChangeText={setCode}
+              keyboardType="number-pad"
+              autoComplete="one-time-code"
+              textContentType="oneTimeCode"
+            />
+          )}
           {passwordField('New password', true)}
           <Button
             label={busy ? 'Saving...' : 'Set new password'}
-            disabled={busy || code.trim().length < 6 || !passwordOk}
+            disabled={
+              busy || (!codeAccepted && code.trim().length < 6) || !passwordOk
+            }
             onPress={() =>
-              run(() => accounts.resetPassword(email, code, password))
+              run(async () => {
+                // A code works once, so a retry only saves the password.
+                if (!accounts.pendingReset()) {
+                  await accounts.verifyResetCode(email, code);
+                }
+                await accounts.setNewPassword(password);
+                switchTo('sign_in');
+                return 'Your password was changed.';
+              })
             }
           />
           <View style={styles.links}>
-            <Link
-              label="Send another code"
-              onPress={() => switchTo('forgot')}
-            />
-            <Link label="Back to sign in" onPress={() => switchTo('sign_in')} />
+            {codeAccepted ? (
+              <Link
+                label="Cancel and sign out"
+                onPress={() =>
+                  run(async () => {
+                    await accounts.signOut();
+                    switchTo('sign_in');
+                  })
+                }
+              />
+            ) : (
+              <>
+                <Link
+                  label="Send another code"
+                  onPress={() => switchTo('forgot')}
+                />
+                <Link
+                  label="Back to sign in"
+                  onPress={() => switchTo('sign_in')}
+                />
+              </>
+            )}
           </View>
         </>
       )}

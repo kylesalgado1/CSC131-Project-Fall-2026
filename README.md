@@ -184,7 +184,7 @@ The shared database is a Supabase Postgres project.
 
 ### Accounts (Supabase Auth)
 
-Story 8-1: users can create an account with an email and password, sign in and out, and reset a forgotten password. The **Account** section on the main screen does all of it. Signing in is optional (story 8-2): every other part of the app works the same without an account. Supabase stores and hashes the passwords; neither the app nor our backend ever sees a stored password.
+Story 8-1: users can create an account with an email and password, sign in and out, and reset a forgotten password. The **Account** section on the main screen does all of it. A confirmation email can be resent (once a minute), and a password reset stays open until the new password saves, or until the user cancels, which signs them out. Signing in is optional (story 8-2): every other part of the app works the same without an account. Supabase stores and hashes the passwords; neither the app nor our backend ever sees a stored password.
 
 **App.** Add two lines to the project root `.env`, from the Supabase dashboard (Project Settings, API Keys):
 

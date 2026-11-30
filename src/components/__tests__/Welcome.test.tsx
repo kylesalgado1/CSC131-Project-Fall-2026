@@ -14,10 +14,20 @@ function fakeAccounts(): AccountService {
     signUp: jest.fn(async () => 'confirm_email' as const),
     signOut: jest.fn(async () => {}),
     sendResetCode: jest.fn(async () => {}),
-    resetPassword: jest.fn(async () => {}),
+    resendConfirmation: jest.fn(async () => {}),
+    verifyResetCode: jest.fn(async () => {}),
+    setNewPassword: jest.fn(async () => {}),
+    pendingReset: () => undefined,
     accessToken: jest.fn(async () => undefined),
   };
 }
+
+const shown: ReactTestRenderer.ReactTestRenderer[] = [];
+
+// Unmounted, so a resend countdown does not outlive its test.
+afterEach(() => {
+  act(() => shown.splice(0).forEach(renderer => renderer.unmount()));
+});
 
 async function show(accounts?: AccountService, onFinish = jest.fn()) {
   let renderer!: ReactTestRenderer.ReactTestRenderer;
@@ -33,6 +43,7 @@ async function show(accounts?: AccountService, onFinish = jest.fn()) {
       />,
     );
   });
+  shown.push(renderer);
   return renderer.root;
 }
 
@@ -53,7 +64,7 @@ describe('Welcome', () => {
     });
 
     expect(accounts.signUp).toHaveBeenCalledWith(SAM.email, 'abcdef');
-    expect(hasText(root, 'We sent a confirmation email')).toBe(true);
+    expect(hasText(root, 'check your inbox')).toBe(true);
     expect(onFinish).not.toHaveBeenCalled();
 
     press(root, 'Continue as guest');
