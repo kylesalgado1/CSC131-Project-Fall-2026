@@ -97,7 +97,7 @@ describe('WaitPlan', () => {
 
     it('searches every kind of place near the phone', async () => {
       const { fetchFn } = await render('wait', { fetchFn: backend(byKind) });
-      expect(fetchFn).toHaveBeenCalledTimes(7);
+      expect(fetchFn).toHaveBeenCalledTimes(10);
       const urls = fetchFn.mock.calls.map(call => new URL(call[0]));
       expect(urls.map(url => url.searchParams.get('q')).sort()).toEqual([
         'bookstore',
@@ -105,8 +105,11 @@ describe('WaitPlan', () => {
         'event venue',
         'gym',
         'library',
+        'mexican food',
         'park',
         'restaurant',
+        'sushi',
+        'thai',
       ]);
       for (const url of urls) {
         expect(url.pathname).toBe('/places');
@@ -244,7 +247,7 @@ describe('WaitPlan', () => {
           />,
         );
       });
-      expect(fetchFn).toHaveBeenCalledTimes(7);
+      expect(fetchFn).toHaveBeenCalledTimes(10);
     });
 
     it('explains a failed search', async () => {
@@ -361,7 +364,7 @@ describe('WaitPlan', () => {
         );
       });
       expect(allText(root)).not.toContain('Big Gym');
-      expect(fetchFn).toHaveBeenCalledTimes(7);
+      expect(fetchFn).toHaveBeenCalledTimes(10);
     });
 
     it('is gone once the time to leave has come', async () => {
@@ -429,6 +432,50 @@ describe('WaitPlan', () => {
     it('has no Local choice when the server says nothing about it', async () => {
       const { root } = await render('wait');
       expect(allText(root)).not.toContain('Local');
+    });
+  });
+
+  describe('more than one search for food', () => {
+    it('offers what any of them finds under Food', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(q =>
+          q === 'thai' ? [miles('t', 'Thai House', 0.4)] : [],
+        ),
+      });
+      press(root, 'Food');
+      expect(allText(root)).toContain('Thai House');
+      expect(hasText(root, 'Food · 0.4 mi')).toBe(true);
+    });
+  });
+
+  describe('the same place found twice', () => {
+    const found = (second: Place) =>
+      backend(q =>
+        q === 'cafe'
+          ? [{ ...miles('a', 'Round Table', 0.1), local: true }, second]
+          : [],
+      );
+
+    it('is listed once, even under a longer name', async () => {
+      const { root } = await render('wait', {
+        fetchFn: found(miles('b', 'Round Table J Street', 0.4)),
+      });
+      expect(allText(root)).toContain('Round Table');
+      expect(allText(root)).not.toContain('Round Table J Street');
+    });
+
+    it('is not local when either copy says so', async () => {
+      const { root } = await render('wait', {
+        fetchFn: found({ ...miles('b', 'Round Table', 0.3), local: false }),
+      });
+      expect(hasText(root, 'Local · Cafe')).toBe(false);
+    });
+
+    it('keeps two with one name that are far apart', async () => {
+      const { root } = await render('wait', {
+        fetchFn: found(miles('b', 'Round Table', 2)),
+      });
+      expect(allText(root).filter(t => t === 'Round Table')).toHaveLength(2);
     });
   });
 

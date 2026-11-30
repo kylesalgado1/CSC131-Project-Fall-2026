@@ -1,6 +1,6 @@
 import { FetchLike } from '../util/http';
 import { LatLng } from '../prediction/types';
-import { isChainName } from './chains';
+import { isLocalName } from './localBusiness';
 import { Place, PlaceSearch, SearchError } from './types';
 
 interface PhotonResponse {
@@ -113,7 +113,7 @@ export class PhotonPlaces implements PlaceSearch {
         lat,
         lng,
         ...(p.name && BUSINESS_KEYS.has(p.osm_key ?? '')
-          ? { local: !isChainName(p.name) }
+          ? { local: isLocalName(p.name, { lat, lng }) }
           : {}),
       });
       if (places.length === MAX_RESULTS) {
