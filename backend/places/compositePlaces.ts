@@ -81,7 +81,7 @@ export class CompositePlaceSearch implements PlaceSearch {
         }
       }
     }
-    // One source may know a place is a chain when another does not.
+    // One source may know a place is not local when another does not.
     const chains = lists.flat().filter(place => place.local === false);
     return merged.map(place =>
       place.local &&

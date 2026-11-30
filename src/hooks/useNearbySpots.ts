@@ -4,7 +4,7 @@ import { LatLng, Place } from '../api/types';
 import { distanceMiles } from '../lib/waitPlan';
 
 /**
- * The kinds of place offered for a wait, each found by one search.
+ * The kinds of place offered for a wait, and the searches that find each.
  * `minMinutes` is the least time there that makes the trip worth it.
  * Only kinds marked `business` can be pointed out as local.
  */
@@ -13,7 +13,7 @@ export const SPOT_CATEGORIES = [
     id: 'cafe',
     label: 'Cafes',
     noun: 'Cafe',
-    query: 'cafe',
+    queries: ['cafe'],
     minMinutes: 10,
     business: true,
   },
@@ -21,16 +21,23 @@ export const SPOT_CATEGORIES = [
     id: 'food',
     label: 'Food',
     noun: 'Food',
-    query: 'restaurant',
+    // Kinds of food too: "restaurant" alone finds mostly chains.
+    queries: ['restaurant', 'mexican food', 'thai', 'sushi'],
     minMinutes: 25,
     business: true,
   },
-  { id: 'park', label: 'Parks', noun: 'Park', query: 'park', minMinutes: 15 },
+  {
+    id: 'park',
+    label: 'Parks',
+    noun: 'Park',
+    queries: ['park'],
+    minMinutes: 15,
+  },
   {
     id: 'books',
     label: 'Bookstores',
     noun: 'Bookstore',
-    query: 'bookstore',
+    queries: ['bookstore'],
     minMinutes: 15,
     business: true,
   },
@@ -38,14 +45,14 @@ export const SPOT_CATEGORIES = [
     id: 'study',
     label: 'Study',
     noun: 'Library',
-    query: 'library',
+    queries: ['library'],
     minMinutes: 20,
   },
   {
     id: 'fitness',
     label: 'Fitness',
     noun: 'Gym',
-    query: 'gym',
+    queries: ['gym'],
     minMinutes: 40,
     business: true,
   },
@@ -53,7 +60,7 @@ export const SPOT_CATEGORIES = [
     id: 'events',
     label: 'Events',
     noun: 'Event venue',
-    query: 'event venue',
+    queries: ['event venue'],
     minMinutes: 30,
   },
 ] as const;
@@ -62,6 +69,9 @@ export type SpotCategory = (typeof SPOT_CATEGORIES)[number]['id'];
 
 /** Search results further away than this are not somewhere to wait. */
 export const MAX_SPOT_MILES = 5;
+
+/** Results this close with one name are listed once. */
+const SAME_PLACE_MILES = 0.5;
 
 /** A local business is listed ahead of others up to this much closer. */
 export const LOCAL_PREFERENCE_MILES = 0.25;
@@ -74,6 +84,43 @@ export const isLocalBusiness = (spot: Spot): boolean => {
 
 const rank = (spot: Spot): number =>
   spot.miles - (isLocalBusiness(spot) ? LOCAL_PREFERENCE_MILES : 0);
+
+const words = (name: string): string =>
+  ` ${name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()} `;
+
+/** One name, or one name with more after it, as a branch adds its street. */
+const sameName = (a: string, b: string): boolean =>
+  words(a).startsWith(words(b)) || words(b).startsWith(words(a));
+
+/**
+ * Gives copies of one place the same id, even under slightly different names
+ * or addresses, and lists it once in each category. It is not local if any
+ * copy says it is not.
+ */
+function withoutRepeats(spots: Spot[]): Spot[] {
+  const same = (a: Spot, b: Spot): boolean =>
+    a.id === b.id ||
+    (sameName(a.name, b.name) && distanceMiles(a, b) <= SAME_PLACE_MILES);
+  const matched = spots.map(spot => ({
+    ...spot,
+    id: spots.find(other => same(other, spot))!.id,
+  }));
+  const chains = new Set(
+    matched.filter(spot => spot.local === false).map(spot => spot.id),
+  );
+  const listed = new Set<string>();
+  return matched.flatMap(spot => {
+    const key = `${spot.category}|${spot.id}`;
+    if (listed.has(key)) {
+      return [];
+    }
+    listed.add(key);
+    return [chains.has(spot.id) ? { ...spot, local: false } : spot];
+  });
+}
 
 export interface Spot extends Place {
   miles: number;
@@ -102,7 +149,7 @@ type Found = PromiseSettledResult<{ id: SpotCategory; places: Place[] }>;
  * moved ahead of others that are only a little closer.
  */
 function nearest(here: LatLng, found: Found[]): Spot[] {
-  return found
+  const within = found
     .flatMap(result =>
       result.status === 'fulfilled'
         ? result.value.places.map(place => ({
@@ -114,6 +161,7 @@ function nearest(here: LatLng, found: Found[]): Spot[] {
     )
     .filter(spot => spot.miles <= MAX_SPOT_MILES)
     .sort((a, b) => rank(a) - rank(b));
+  return withoutRepeats(within);
 }
 
 /**
@@ -145,11 +193,13 @@ export function useNearbySpots({
       try {
         const here = { lat, lng };
         const found = await Promise.allSettled(
-          SPOT_CATEGORIES.map(({ id, query }) =>
-            searchPlaces(baseUrl, query, here, {
-              fetchFn,
-              signal: controller.signal,
-            }).then(places => ({ id, places })),
+          SPOT_CATEGORIES.flatMap(({ id, queries }) =>
+            queries.map(query =>
+              searchPlaces(baseUrl, query, here, {
+                fetchFn,
+                signal: controller.signal,
+              }).then(places => ({ id, places })),
+            ),
           ),
         );
         if (controller.signal.aborted) {

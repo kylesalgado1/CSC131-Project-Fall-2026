@@ -118,7 +118,7 @@ describe('TomTomPlaces', () => {
         address: '6000 J Street, Sacramento, CA 95819',
         lat: 38.56,
         lng: -121.42,
-        local: true,
+        local: false,
       },
       {
         id: 'b',
