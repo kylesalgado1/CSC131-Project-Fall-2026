@@ -289,6 +289,7 @@ describe('TomTomTraffic live adjustment', () => {
     const live = await new TomTomTraffic(client).getAdjustment(route);
     expect(live.available).toBe(true);
     expect(live.extraMinutes).toBeCloseTo(8);
+    expect(live.currentMinutes).toBeCloseTo(70);
   });
 
   it('is zero when traffic is lighter than typical', async () => {

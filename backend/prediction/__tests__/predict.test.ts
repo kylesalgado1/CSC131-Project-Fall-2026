@@ -73,6 +73,46 @@ describe('predictSlots', () => {
     expect(slots[12].driveMinutes).toBe(30);
   });
 
+  describe('with a measured drive time for right now', () => {
+    const live = new FakeLiveProvider({
+      available: true,
+      extraMinutes: 20,
+      currentMinutes: 44,
+      incidents: [],
+    });
+    const rain = {
+      getHourly: async () => [{ at: NOW, precipitationMm: 5 }],
+    };
+
+    it('uses it for leaving now, without adding rain delay again', async () => {
+      const slots = await predictSlots(request, {
+        baseline: flat(30),
+        live,
+        weather: rain,
+      });
+      expect(slots[0].driveMinutes).toBe(44);
+      expect(slots[0].arriveAt.getTime()).toBe(NOW.getTime() + 44 * 60_000);
+      // Later departures are still the baseline with rain and fading delay.
+      expect(slots[1].driveMinutes).toBe(
+        Math.round(30 * slots[1].weatherFactor! + 15),
+      );
+    });
+
+    it('does not use it when the user cannot leave until later', async () => {
+      const slots = await predictSlots(
+        {
+          ...request,
+          preferences: {
+            ...DEFAULT_PREFERENCES,
+            leaveAfter: new Date(NOW.getTime() + 30 * 60_000),
+          },
+        },
+        { baseline: flat(30), live },
+      );
+      expect(slots[0].driveMinutes).toBe(40);
+    });
+  });
+
   it('falls back to the baseline when the live feed is unavailable', async () => {
     const slots = await predictSlots(request, {
       baseline: flat(30),
