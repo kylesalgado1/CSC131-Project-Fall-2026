@@ -635,6 +635,8 @@ function Screen({
               verdict={response.verdict}
               baseUrl={baseUrl}
               located={live ? waitOrigin : undefined}
+              confirmedAt={departure?.departAt}
+              now={now}
               fetchFn={fetchFn}
             />
           ) : null

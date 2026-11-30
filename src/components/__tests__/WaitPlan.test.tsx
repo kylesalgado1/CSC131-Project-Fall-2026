@@ -275,6 +275,104 @@ describe('WaitPlan', () => {
     });
   });
 
+  describe('fitting the wait', () => {
+    // The sample's departure is 60 minutes after NOW.
+    const leaveIn = (minutes: number) =>
+      new Date(NOW.getTime() + minutes * 60_000).toISOString();
+    const around = (q: string) =>
+      ({
+        cafe: [miles('c', 'Corner Cafe', 0.2)],
+        restaurant: [miles('f', 'Slow Diner', 0.3)],
+        park: [miles('p', 'Far Park', 3)],
+        gym: [miles('g', 'Big Gym', 0.2)],
+      }[q] ?? []);
+
+    it('leaves out places there is not time to visit', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(around),
+        confirmedAt: leaveIn(30),
+        now: NOW,
+      });
+      expect(allText(root)).toContain('Corner Cafe');
+      // A gym and a meal need longer; the park is too far to get back from.
+      for (const name of ['Slow Diner', 'Big Gym', 'Far Park']) {
+        expect(allText(root)).not.toContain(name);
+      }
+      expect(hasText(root, 'You need to leave in 30 min.')).toBe(true);
+    });
+
+    it('says how to get there and how long that leaves', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(around),
+        now: NOW,
+      });
+      // 60 minutes, less 6 each way and 5 to spare.
+      expect(hasText(root, 'Cafe · 0.2 mi · 6 min walk')).toBe(true);
+      expect(hasText(root, 'about 43 min there')).toBe(true);
+      press(root, 'Parks');
+      expect(hasText(root, 'Park · 3.0 mi · 15 min drive')).toBe(true);
+    });
+
+    it('opens driving directions to a place to drive to', async () => {
+      const { root, openUrl } = await render('wait', {
+        fetchFn: backend(around),
+        now: NOW,
+      });
+      press(root, 'Parks');
+      await act(async () => {
+        press(root, 'Far Park');
+      });
+      expect(openUrl.mock.calls[0][0]).toContain('dirflg=d');
+    });
+
+    it('says when nothing of a kind leaves enough time', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(around),
+        confirmedAt: leaveIn(30),
+        now: NOW,
+      });
+      press(root, 'Fitness');
+      expect(hasText(root, 'No gyms nearby leave enough time')).toBe(true);
+    });
+
+    it('does not search when there is no time to go anywhere', async () => {
+      const { root, fetchFn } = await render('wait', {
+        confirmedAt: leaveIn(10),
+        now: NOW,
+      });
+      expect(hasText(root, 'not enough time to go anywhere')).toBe(true);
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it('drops places as the departure gets closer, without searching again', async () => {
+      const fetchFn = backend(around);
+      const { renderer, root } = await render('wait', { fetchFn, now: NOW });
+      press(root, 'Fitness');
+      expect(allText(root)).toContain('Big Gym');
+      await act(async () => {
+        renderer.update(
+          <WaitPlan
+            verdict={sampleResponse('wait', NOW).verdict}
+            baseUrl="http://h:3000"
+            located={here}
+            now={new Date(NOW.getTime() + 20 * 60_000)}
+            fetchFn={fetchFn}
+          />,
+        );
+      });
+      expect(allText(root)).not.toContain('Big Gym');
+      expect(fetchFn).toHaveBeenCalledTimes(7);
+    });
+
+    it('is gone once the time to leave has come', async () => {
+      const { renderer } = await render('wait', {
+        confirmedAt: leaveIn(0),
+        now: NOW,
+      });
+      expect(renderer.toJSON()).toBeNull();
+    });
+  });
+
   it('offers places when there is no need to leave yet', async () => {
     const base = sampleResponse('wait', NOW).verdict;
     const noRush: Verdict = {

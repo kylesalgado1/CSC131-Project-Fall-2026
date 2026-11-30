@@ -4,6 +4,9 @@ import {
   planKind,
   distanceMiles,
   formatDistance,
+  leaveTime,
+  timeThere,
+  travelTo,
   mapsUrl,
   minutesUntil,
   reminderTime,
@@ -104,6 +107,52 @@ describe('distance', () => {
   });
 });
 
+describe('travelTo', () => {
+  it('walks to a place close by', () => {
+    expect(travelTo(0.2)).toEqual({ mode: 'walk', minutes: 6 });
+  });
+
+  it('never takes no time at all', () => {
+    expect(travelTo(0)).toEqual({ mode: 'walk', minutes: 1 });
+  });
+
+  it('drives when the walk would be long, allowing for parking', () => {
+    expect(travelTo(2)).toEqual({ mode: 'drive', minutes: 11 });
+  });
+});
+
+describe('timeThere', () => {
+  it('takes off the trip both ways and a few minutes to spare', () => {
+    expect(timeThere(60, { mode: 'walk', minutes: 10 })).toBe(35);
+  });
+});
+
+describe('leaveTime', () => {
+  const verdict = sampleResponse('wait', NOW).verdict;
+  const noRush = { ...verdict, action: 'no_rush' as const };
+
+  it('is the recommended departure', () => {
+    expect(leaveTime(verdict)).toBe(verdict.recommended.departAt);
+  });
+
+  it('is the confirmed departure when there is one', () => {
+    expect(leaveTime(verdict, at(20).toISOString())).toBe(at(20).toISOString());
+  });
+
+  it('is the latest departure when there is no need to leave yet', () => {
+    const latest = { ...verdict.leaveNow, departAt: at(200).toISOString() };
+    const v = {
+      ...noRush,
+      deadline: { arriveBy: 'D', marginMinutes: 60, latestDeparture: latest },
+    };
+    expect(leaveTime(v)).toBe(latest.departAt);
+  });
+
+  it('is unknown when the deadline is too far off to plan', () => {
+    expect(leaveTime(noRush)).toBeUndefined();
+  });
+});
+
 describe('mapsUrl', () => {
   const place = { name: "Peet's & Co", lat: 38.5, lng: -121.4 };
 
@@ -111,6 +160,10 @@ describe('mapsUrl', () => {
     expect(mapsUrl(place, 'ios')).toBe(
       "http://maps.apple.com/?daddr=38.5,-121.4&dirflg=w&q=Peet's%20%26%20Co",
     );
+  });
+
+  it('opens driving directions for a place to drive to', () => {
+    expect(mapsUrl(place, 'ios', 'drive')).toContain('&dirflg=d&');
   });
 
   it('opens a geo link on Android', () => {
@@ -129,8 +182,13 @@ describe('closest', () => {
     { id: 5, category: 'cafe' },
   ];
 
-  it('keeps the first three of a list sorted nearest first', () => {
-    expect(closest(spots).map(s => s.id)).toEqual([1, 2, 3]);
+  it('mixes the kinds, taking the closest of each, nearest first', () => {
+    expect(closest(spots).map(s => s.id)).toEqual([1, 2, 4]);
+  });
+
+  it('fills up with more of a kind when there are too few kinds', () => {
+    const two = spots.filter(s => s.category !== 'park');
+    expect(closest(two).map(s => s.id)).toEqual([1, 2, 3]);
   });
 
   it('keeps the first three of one kind', () => {

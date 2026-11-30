@@ -16,30 +16,64 @@ import {
   SpotCategory,
   useNearbySpots,
 } from '../hooks/useNearbySpots';
-import { closest, formatDistance, mapsUrl, planKind } from '../lib/waitPlan';
+import { formatDuration } from '../lib/format';
+import {
+  closest,
+  formatDistance,
+  leaveTime,
+  mapsUrl,
+  minutesUntil,
+  planKind,
+  RETURN_BUFFER_MINUTES,
+  timeThere,
+  Travel,
+  travelTo,
+} from '../lib/waitPlan';
 import { useTheme } from './theme';
 
 interface Props {
   verdict: Verdict;
   baseUrl: string;
   located?: LatLng;
+  /** The departure the user confirmed, if any. */
+  confirmedAt?: string;
+  now?: Date;
   fetchFn?: typeof fetch;
   /** For tests. */
   openUrl?: (url: string) => Promise<unknown>;
 }
 
-const nounOf = (spot: Spot) =>
-  SPOT_CATEGORIES.find(c => c.id === spot.category)?.noun ?? 'Place';
+const kindOf = (spot: Spot) =>
+  SPOT_CATEGORIES.find(c => c.id === spot.category)!;
+
+/** The least time worth going anywhere for. */
+const SHORTEST_STAY = Math.min(...SPOT_CATEGORIES.map(c => c.minMinutes));
+/** The shortest time to departure that leaves room to go somewhere close. */
+const SHORTEST_OUTING =
+  SHORTEST_STAY + RETURN_BUFFER_MINUTES + 2 * travelTo(0).minutes;
+
+type Reachable = Spot & { travel: Travel; stay: number };
+
+/** The places with enough time there to be worth the trip there and back. */
+const fitting = (spots: Spot[], available: number): Reachable[] =>
+  spots.flatMap(spot => {
+    const travel = travelTo(spot.miles);
+    const stay = timeThere(available, travel);
+    return stay >= kindOf(spot).minMinutes ? [{ ...spot, travel, stay }] : [];
+  });
 
 /**
- * Places nearby to spend a wait at. Shown when the advice is to wait, or that
- * there is no need to leave yet, and not for "Leave now". The departure card
- * above it counts down and holds the reminder.
+ * Places nearby to spend a wait at, limited to those that can be visited and
+ * returned from before it is time to leave. Shown when the advice is to wait,
+ * or that there is no need to leave yet, and not for "Leave now". The
+ * departure card above it counts down and holds the reminder.
  */
 export function WaitPlan({
   verdict,
   baseUrl,
   located,
+  confirmedAt,
+  now = new Date(),
   fetchFn,
   openUrl = url => Linking.openURL(url),
 }: Props) {
@@ -48,19 +82,29 @@ export function WaitPlan({
   // Undefined shows every kind of place.
   const [category, setCategory] = useState<SpotCategory | undefined>();
   const waiting = planKind(verdict) !== undefined;
+  const leaveAt = leaveTime(verdict, confirmedAt);
+  // Unlimited when the time to leave is too far off to say.
+  const available = leaveAt ? minutesUntil(leaveAt, now) : Infinity;
+  const enoughTime = available >= SHORTEST_OUTING;
   const nearby = useNearbySpots({
-    active: waiting,
+    active: waiting && enoughTime,
     baseUrl,
     located,
     fetchFn,
   });
 
-  if (!waiting || !located) {
+  // Once the departure has come there is no wait left to fill.
+  if (!waiting || !located || available <= 0) {
     return null;
   }
 
   const chosen = SPOT_CATEGORIES.find(c => c.id === category);
-  const shown = closest(nearby.spots, category);
+  const reachable = fitting(nearby.spots, available);
+  const shown = closest(reachable, category);
+  // Something of this kind is close by, but there is no time to go.
+  const tooShort = nearby.spots.some(
+    spot => category === undefined || spot.category === category,
+  );
   const emptyCategory =
     category === 'study'
       ? 'study spots'
@@ -70,10 +114,10 @@ export function WaitPlan({
       ? 'event venues'
       : chosen?.label.toLowerCase();
 
-  const open = async (spot: Spot) => {
+  const open = async (spot: Reachable) => {
     setOpenError(false);
     try {
-      await openUrl(mapsUrl(spot, Platform.OS));
+      await openUrl(mapsUrl(spot, Platform.OS, spot.travel.mode));
     } catch {
       setOpenError(true);
     }
@@ -92,73 +136,107 @@ export function WaitPlan({
       >
         While you wait
       </Text>
-      <Text style={[styles.heading, { color: theme.text }]}>
-        Places near you
-      </Text>
-      <View style={styles.chips}>
-        {[{ id: undefined, label: 'All' }, ...SPOT_CATEGORIES].map(option => {
-          const on = option.id === category;
-          return (
-            <Pressable
-              key={option.label}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              onPress={() => setCategory(option.id)}
-              style={[
-                styles.chip,
-                on
-                  ? { backgroundColor: theme.accent, borderColor: theme.accent }
-                  : { borderColor: theme.border },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: on ? theme.onAccent : theme.text },
-                ]}
-              >
-                {option.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      {nearby.loading ? (
-        <ActivityIndicator color={theme.accent} style={styles.loading} />
-      ) : nearby.error ? (
+      {!enoughTime ? (
         <Text style={[styles.sub, { color: theme.muted }]}>
-          Could not look for places. {nearby.error.message}
-        </Text>
-      ) : shown.length === 0 ? (
-        <Text style={[styles.sub, { color: theme.muted }]}>
-          {category
-            ? `No ${emptyCategory} within ${MAX_SPOT_MILES} miles.`
-            : `Nothing found within ${MAX_SPOT_MILES} miles.`}
+          You need to leave in {formatDuration(available)}, which is not enough
+          time to go anywhere and get back.
         </Text>
       ) : (
-        shown.map(spot => (
-          <Pressable
-            key={spot.id}
-            accessibilityRole="button"
-            accessibilityLabel={`${spot.name}, ${formatDistance(
-              spot.miles,
-            )} away. Open directions`}
-            onPress={() => open(spot)}
-            style={[styles.spot, { borderTopColor: theme.border }]}
-          >
-            <View style={styles.spotText}>
-              <Text style={[styles.spotName, { color: theme.text }]}>
-                {spot.name}
-              </Text>
-              <Text style={[styles.sub, { color: theme.muted }]}>
-                {nounOf(spot)} · {formatDistance(spot.miles)} · {spot.address}
-              </Text>
-            </View>
-            <Text style={[styles.link, { color: theme.accent }]}>
-              Directions
+        <>
+          <Text style={[styles.heading, { color: theme.text }]}>
+            Places near you
+          </Text>
+          {Number.isFinite(available) ? (
+            <Text style={[styles.sub, { color: theme.muted }]}>
+              {`You need to leave in ${formatDuration(
+                available,
+              )}. Travel times are estimates.`}
             </Text>
-          </Pressable>
-        ))
+          ) : null}
+          <View style={styles.chips}>
+            {[{ id: undefined, label: 'All' }, ...SPOT_CATEGORIES].map(
+              option => {
+                const on = option.id === category;
+                return (
+                  <Pressable
+                    key={option.label}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    onPress={() => setCategory(option.id)}
+                    style={[
+                      styles.chip,
+                      on
+                        ? {
+                            backgroundColor: theme.accent,
+                            borderColor: theme.accent,
+                          }
+                        : { borderColor: theme.border },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { color: on ? theme.onAccent : theme.text },
+                      ]}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              },
+            )}
+          </View>
+          {nearby.loading ? (
+            <ActivityIndicator color={theme.accent} style={styles.loading} />
+          ) : nearby.error ? (
+            <Text style={[styles.sub, { color: theme.muted }]}>
+              Could not look for places. {nearby.error.message}
+            </Text>
+          ) : shown.length === 0 ? (
+            <Text style={[styles.sub, { color: theme.muted }]}>
+              {tooShort
+                ? `No ${
+                    category ? emptyCategory : 'places'
+                  } nearby leave enough time before you need to leave.`
+                : category
+                ? `No ${emptyCategory} within ${MAX_SPOT_MILES} miles.`
+                : `Nothing found within ${MAX_SPOT_MILES} miles.`}
+            </Text>
+          ) : (
+            shown.map(spot => (
+              <Pressable
+                key={spot.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${spot.name}, ${formatDistance(
+                  spot.miles,
+                )} away, about ${spot.travel.minutes} minute ${
+                  spot.travel.mode
+                }. Open directions`}
+                onPress={() => open(spot)}
+                style={[styles.spot, { borderTopColor: theme.border }]}
+              >
+                <View style={styles.spotText}>
+                  <Text style={[styles.spotName, { color: theme.text }]}>
+                    {spot.name}
+                  </Text>
+                  <Text style={[styles.sub, { color: theme.muted }]}>
+                    {kindOf(spot).noun} · {formatDistance(spot.miles)} ·{' '}
+                    {spot.travel.minutes} min {spot.travel.mode}
+                    {Number.isFinite(spot.stay)
+                      ? ` · about ${formatDuration(spot.stay)} there`
+                      : ''}
+                  </Text>
+                  <Text style={[styles.sub, { color: theme.muted }]}>
+                    {spot.address}
+                  </Text>
+                </View>
+                <Text style={[styles.link, { color: theme.accent }]}>
+                  Directions
+                </Text>
+              </Pressable>
+            ))
+          )}
+        </>
       )}
       {openError ? (
         <Text style={[styles.error, { color: theme.danger }]}>
