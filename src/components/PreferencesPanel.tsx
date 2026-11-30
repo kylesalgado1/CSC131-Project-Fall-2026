@@ -4,7 +4,7 @@ import { VerdictSettings } from '../lib/request';
 import { Chip } from './Chip';
 import { useTheme } from './theme';
 
-const MAX_WAITS = [30, 60, 90, 120, 180];
+const MAX_WAITS = [15, 30, 60, 90, 120, 180];
 const MIN_SAVINGS = [5, 10, 15];
 
 interface Props {

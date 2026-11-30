@@ -394,15 +394,23 @@ const deadlineTooFar: Step = d => {
 
 /**
  * A deadline beyond the usual forecast is a question of when to leave, not
- * whether to wait a little, so the answer is a departure time, however far
- * off. The wait limit does not apply; the leave-by time still does.
+ * whether to wait a little. Recommend a departure within the user's
+ * maximum wait and leave-by limits.
  *
  * The Arrive by goal is about arriving just in time, so it is answered the
  * same way when the deadline is inside the forecast: leave as late as still
  * arrives with a little room to spare, rather than as early as possible.
  */
 const plannedDeparture: Step = d => {
-  const { now, deadline, leaveNow, latest, leaveBy, minSavingsMinutes } = d;
+  const {
+    now,
+    deadline,
+    leaveNow,
+    latest,
+    leaveBy,
+    maxWaitMinutes,
+    minSavingsMinutes,
+  } = d;
   const goal = d.preferences.goal;
   const far = deadline && minutesBetween(d.start, deadline) > HORIZON_MINUTES;
   if (
@@ -416,7 +424,21 @@ const plannedDeparture: Step = d => {
   const early = d.slots
     .slice(1)
     .filter(s => minutesBetween(s.arriveAt, deadline) >= PLAN_BUFFER_MINUTES);
-  const options = early.filter(d.departsInTime);
+  const beforeLeaveBy = early.filter(d.departsInTime);
+  const options = beforeLeaveBy.filter(d.withinMaxWait);
+  const capApplies =
+    maxWaitMinutes !== undefined &&
+    goal === 'arrive_by' &&
+    options.length < beforeLeaveBy.length;
+  if (capApplies && options.length === 0) {
+    return d.verdict(
+      leaveNow,
+      `No later forecast fits your ${plural(
+        maxWaitMinutes,
+        'minute',
+      )} maximum wait, so leave ${d.when}.`,
+    );
+  }
   const planned = planFor(options, leaveNow, minSavingsMinutes, goal);
 
   if (planned) {
@@ -424,6 +446,7 @@ const plannedDeparture: Step = d => {
     const room = minutesBetween(planned.arriveAt, deadline);
     const held =
       leaveBy &&
+      !capApplies &&
       goal !== 'minimize_time' &&
       planned !== early[early.length - 1];
     const reason =
@@ -437,7 +460,11 @@ const plannedDeparture: Step = d => {
             d.delayed ? `at ${clock(planned.departAt)}` : `in ${duration(wait)}`
           } ` +
           `still gets you there with ${duration(room)} to spare.` +
-          (held ? ' That is as late as your leave-by time allows.' : '');
+          (capApplies
+            ? ' That is the latest forecast within your maximum wait.'
+            : held
+            ? ' That is as late as your leave-by time allows.'
+            : '');
     return d.verdict(planned, reason, { action: 'leave_later' });
   }
 

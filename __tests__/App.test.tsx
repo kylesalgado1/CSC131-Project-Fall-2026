@@ -597,7 +597,7 @@ describe('the answer', () => {
     goTo(root, 'Settings');
     press(root, 'Trip preferences');
     press(root, '1 hr');
-    press(root, '5 min');
+    pressExact(root, '5 min');
     await flush(600);
     expect(api.verdicts[api.verdicts.length - 1].preferences).toEqual({
       maxWaitMinutes: 60,
@@ -612,9 +612,12 @@ describe('the answer', () => {
     const last = () => api.verdicts[api.verdicts.length - 1].preferences;
     goTo(root, 'Settings');
     press(root, 'Trip preferences');
-    press(root, '1 hr');
+    pressExact(root, '15 min');
     await flush(600);
-    expect(last()).toMatchObject({ maxWaitMinutes: 60 });
+    expect(last()).toMatchObject({ maxWaitMinutes: 15 });
+    pressExact(root, '3 hr');
+    await flush(600);
+    expect(last()).toMatchObject({ maxWaitMinutes: 180 });
     press(root, 'No limit');
     await flush(600);
     expect(last()).not.toHaveProperty('maxWaitMinutes');
