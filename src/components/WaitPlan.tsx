@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { LatLng, Verdict } from '../api/types';
 import {
+  isLocalBusiness,
   Spot,
   MAX_SPOT_MILES,
   SPOT_CATEGORIES,
@@ -80,7 +81,7 @@ export function WaitPlan({
   const theme = useTheme();
   const [openError, setOpenError] = useState(false);
   // Undefined shows every kind of place.
-  const [category, setCategory] = useState<SpotCategory | undefined>();
+  const [filter, setFilter] = useState<SpotCategory | 'local' | undefined>();
   const waiting = planKind(verdict) !== undefined;
   const leaveAt = leaveTime(verdict, confirmedAt);
   // Unlimited when the time to leave is too far off to say.
@@ -98,21 +99,32 @@ export function WaitPlan({
     return null;
   }
 
+  // Offered only when there is a local business to show.
+  const anyLocal = nearby.spots.some(isLocalBusiness);
+  const localOnly = filter === 'local' && anyLocal;
+  const category = filter === 'local' ? undefined : filter;
+  const selected = localOnly ? 'local' : category;
+  const matches = (spot: Spot) =>
+    localOnly
+      ? isLocalBusiness(spot)
+      : category === undefined || spot.category === category;
+
   const chosen = SPOT_CATEGORIES.find(c => c.id === category);
-  const reachable = fitting(nearby.spots, available);
-  const shown = closest(reachable, category);
-  // Something of this kind is close by, but there is no time to go.
-  const tooShort = nearby.spots.some(
-    spot => category === undefined || spot.category === category,
+  const shown = closest(
+    fitting(nearby.spots.filter(matches), available),
+    category,
   );
-  const emptyCategory =
-    category === 'study'
-      ? 'study spots'
-      : category === 'fitness'
-      ? 'gyms'
-      : category === 'events'
-      ? 'event venues'
-      : chosen?.label.toLowerCase();
+  // Something of this kind is close by, but there is no time to go.
+  const tooShort = nearby.spots.some(matches);
+  const emptyCategory = localOnly
+    ? 'local businesses'
+    : category === 'study'
+    ? 'study spots'
+    : category === 'fitness'
+    ? 'gyms'
+    : category === 'events'
+    ? 'event venues'
+    : chosen?.label.toLowerCase();
 
   const open = async (spot: Reachable) => {
     setOpenError(false);
@@ -154,37 +166,39 @@ export function WaitPlan({
             </Text>
           ) : null}
           <View style={styles.chips}>
-            {[{ id: undefined, label: 'All' }, ...SPOT_CATEGORIES].map(
-              option => {
-                const on = option.id === category;
-                return (
-                  <Pressable
-                    key={option.label}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: on }}
-                    onPress={() => setCategory(option.id)}
+            {[
+              { id: undefined, label: 'All' },
+              ...(anyLocal ? [{ id: 'local' as const, label: 'Local' }] : []),
+              ...SPOT_CATEGORIES,
+            ].map(option => {
+              const on = option.id === selected;
+              return (
+                <Pressable
+                  key={option.label}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  onPress={() => setFilter(option.id)}
+                  style={[
+                    styles.chip,
+                    on
+                      ? {
+                          backgroundColor: theme.accent,
+                          borderColor: theme.accent,
+                        }
+                      : { borderColor: theme.border },
+                  ]}
+                >
+                  <Text
                     style={[
-                      styles.chip,
-                      on
-                        ? {
-                            backgroundColor: theme.accent,
-                            borderColor: theme.accent,
-                          }
-                        : { borderColor: theme.border },
+                      styles.chipText,
+                      { color: on ? theme.onAccent : theme.text },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        { color: on ? theme.onAccent : theme.text },
-                      ]}
-                    >
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              },
-            )}
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
           {nearby.loading ? (
             <ActivityIndicator color={theme.accent} style={styles.loading} />
@@ -196,9 +210,9 @@ export function WaitPlan({
             <Text style={[styles.sub, { color: theme.muted }]}>
               {tooShort
                 ? `No ${
-                    category ? emptyCategory : 'places'
+                    selected ? emptyCategory : 'places'
                   } nearby leave enough time before you need to leave.`
-                : category
+                : selected
                 ? `No ${emptyCategory} within ${MAX_SPOT_MILES} miles.`
                 : `Nothing found within ${MAX_SPOT_MILES} miles.`}
             </Text>
@@ -209,7 +223,9 @@ export function WaitPlan({
                 accessibilityRole="button"
                 accessibilityLabel={`${spot.name}, ${formatDistance(
                   spot.miles,
-                )} away, about ${spot.travel.minutes} minute ${
+                )} away${
+                  isLocalBusiness(spot) ? ', local business' : ''
+                }, about ${spot.travel.minutes} minute ${
                   spot.travel.mode
                 }. Open directions`}
                 onPress={() => open(spot)}
@@ -220,6 +236,7 @@ export function WaitPlan({
                     {spot.name}
                   </Text>
                   <Text style={[styles.sub, { color: theme.muted }]}>
+                    {isLocalBusiness(spot) ? 'Local · ' : ''}
                     {kindOf(spot).noun} · {formatDistance(spot.miles)} ·{' '}
                     {spot.travel.minutes} min {spot.travel.mode}
                     {Number.isFinite(spot.stay)

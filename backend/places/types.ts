@@ -7,6 +7,12 @@ export interface Place extends LatLng {
   name: string;
   /** The full address, to show beneath the name. */
   address: string;
+  /**
+   * True for a named business not known to be part of a chain, false for a
+   * known chain, and absent when it cannot be said. It says nothing about who
+   * owns the business.
+   */
+  local?: boolean;
 }
 
 export interface PlaceSearch {

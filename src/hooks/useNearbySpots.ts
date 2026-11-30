@@ -6,15 +6,24 @@ import { distanceMiles } from '../lib/waitPlan';
 /**
  * The kinds of place offered for a wait, each found by one search.
  * `minMinutes` is the least time there that makes the trip worth it.
+ * Only kinds marked `business` can be pointed out as local.
  */
 export const SPOT_CATEGORIES = [
-  { id: 'cafe', label: 'Cafes', noun: 'Cafe', query: 'cafe', minMinutes: 10 },
+  {
+    id: 'cafe',
+    label: 'Cafes',
+    noun: 'Cafe',
+    query: 'cafe',
+    minMinutes: 10,
+    business: true,
+  },
   {
     id: 'food',
     label: 'Food',
     noun: 'Food',
     query: 'restaurant',
     minMinutes: 25,
+    business: true,
   },
   { id: 'park', label: 'Parks', noun: 'Park', query: 'park', minMinutes: 15 },
   {
@@ -23,6 +32,7 @@ export const SPOT_CATEGORIES = [
     noun: 'Bookstore',
     query: 'bookstore',
     minMinutes: 15,
+    business: true,
   },
   {
     id: 'study',
@@ -37,6 +47,7 @@ export const SPOT_CATEGORIES = [
     noun: 'Gym',
     query: 'gym',
     minMinutes: 40,
+    business: true,
   },
   {
     id: 'events',
@@ -51,6 +62,18 @@ export type SpotCategory = (typeof SPOT_CATEGORIES)[number]['id'];
 
 /** Search results further away than this are not somewhere to wait. */
 export const MAX_SPOT_MILES = 5;
+
+/** A local business is listed ahead of others up to this much closer. */
+export const LOCAL_PREFERENCE_MILES = 0.25;
+
+/** A business not known to be part of a chain. */
+export const isLocalBusiness = (spot: Spot): boolean => {
+  const kind = SPOT_CATEGORIES.find(c => c.id === spot.category);
+  return spot.local === true && kind !== undefined && 'business' in kind;
+};
+
+const rank = (spot: Spot): number =>
+  spot.miles - (isLocalBusiness(spot) ? LOCAL_PREFERENCE_MILES : 0);
 
 export interface Spot extends Place {
   miles: number;
@@ -74,7 +97,10 @@ interface Options {
 
 type Found = PromiseSettledResult<{ id: SpotCategory; places: Place[] }>;
 
-/** Every category match within reach, closest first. */
+/**
+ * Every category match within reach, closest first, with local businesses
+ * moved ahead of others that are only a little closer.
+ */
 function nearest(here: LatLng, found: Found[]): Spot[] {
   return found
     .flatMap(result =>
@@ -87,12 +113,12 @@ function nearest(here: LatLng, found: Found[]): Spot[] {
         : [],
     )
     .filter(spot => spot.miles <= MAX_SPOT_MILES)
-    .sort((a, b) => a.miles - b.miles);
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 /**
- * Places close to where the phone is, to spend a wait at, nearest first, from
- * every category at once. Looks once each time `active` turns on, not on
+ * Places close to where the phone is, to spend a wait at, in the order to
+ * suggest them, from every category at once. Looks once each time `active` turns on, not on
  * every refresh of the advice.
  */
 export function useNearbySpots({
