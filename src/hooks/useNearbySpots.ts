@@ -3,15 +3,48 @@ import { isAbort, searchPlaces } from '../api/places';
 import { LatLng, Place } from '../api/types';
 import { distanceMiles } from '../lib/waitPlan';
 
-/** The kinds of place offered for a wait, each found by one search. */
+/**
+ * The kinds of place offered for a wait, each found by one search.
+ * `minMinutes` is the least time there that makes the trip worth it.
+ */
 export const SPOT_CATEGORIES = [
-  { id: 'cafe', label: 'Cafes', noun: 'Cafe', query: 'cafe' },
-  { id: 'food', label: 'Food', noun: 'Food', query: 'restaurant' },
-  { id: 'park', label: 'Parks', noun: 'Park', query: 'park' },
-  { id: 'books', label: 'Bookstores', noun: 'Bookstore', query: 'bookstore' },
-  { id: 'study', label: 'Study', noun: 'Library', query: 'library' },
-  { id: 'fitness', label: 'Fitness', noun: 'Gym', query: 'gym' },
-  { id: 'events', label: 'Events', noun: 'Event venue', query: 'event venue' },
+  { id: 'cafe', label: 'Cafes', noun: 'Cafe', query: 'cafe', minMinutes: 10 },
+  {
+    id: 'food',
+    label: 'Food',
+    noun: 'Food',
+    query: 'restaurant',
+    minMinutes: 25,
+  },
+  { id: 'park', label: 'Parks', noun: 'Park', query: 'park', minMinutes: 15 },
+  {
+    id: 'books',
+    label: 'Bookstores',
+    noun: 'Bookstore',
+    query: 'bookstore',
+    minMinutes: 15,
+  },
+  {
+    id: 'study',
+    label: 'Study',
+    noun: 'Library',
+    query: 'library',
+    minMinutes: 20,
+  },
+  {
+    id: 'fitness',
+    label: 'Fitness',
+    noun: 'Gym',
+    query: 'gym',
+    minMinutes: 40,
+  },
+  {
+    id: 'events',
+    label: 'Events',
+    noun: 'Event venue',
+    query: 'event venue',
+    minMinutes: 30,
+  },
 ] as const;
 
 export type SpotCategory = (typeof SPOT_CATEGORIES)[number]['id'];
