@@ -97,11 +97,14 @@ describe('WaitPlan', () => {
 
     it('searches every kind of place near the phone', async () => {
       const { fetchFn } = await render('wait', { fetchFn: backend(byKind) });
-      expect(fetchFn).toHaveBeenCalledTimes(4);
+      expect(fetchFn).toHaveBeenCalledTimes(7);
       const urls = fetchFn.mock.calls.map(call => new URL(call[0]));
       expect(urls.map(url => url.searchParams.get('q')).sort()).toEqual([
         'bookstore',
         'cafe',
+        'event venue',
+        'gym',
+        'library',
         'park',
         'restaurant',
       ]);
@@ -149,7 +152,16 @@ describe('WaitPlan', () => {
     it('narrows to one kind when a chip is tapped, and back to all', async () => {
       const { root } = await render('wait', { fetchFn: backend(byKind) });
       expect(allText(root)).toEqual(
-        expect.arrayContaining(['All', 'Cafes', 'Food', 'Parks', 'Bookstores']),
+        expect.arrayContaining([
+          'All',
+          'Cafes',
+          'Food',
+          'Parks',
+          'Bookstores',
+          'Study',
+          'Fitness',
+          'Events',
+        ]),
       );
 
       press(root, 'Parks');
@@ -164,6 +176,34 @@ describe('WaitPlan', () => {
 
       press(root, 'All');
       expect(allText(root)).toContain('Hornet Bookstore');
+    });
+
+    it('keeps multi-category results available without duplicates in All', async () => {
+      const common = miles('shared', 'Campus Learning Center', 0.1);
+      const options: Record<string, Place[]> = {
+        bookstore: [common],
+        library: [common],
+        gym: [miles('gym', 'Campus Fitness Center', 0.2)],
+        'event venue': [miles('event', 'University Event Center', 0.3)],
+      };
+      const { root } = await render('wait', {
+        fetchFn: backend(q => options[q] ?? []),
+      });
+      expect(allText(root).filter(text => text === common.name)).toHaveLength(
+        1,
+      );
+
+      press(root, 'Study');
+      expect(allText(root)).toContain(common.name);
+      expect(allText(root)).not.toContain('Campus Fitness Center');
+
+      press(root, 'Fitness');
+      expect(allText(root)).toContain('Campus Fitness Center');
+      expect(allText(root)).not.toContain(common.name);
+
+      press(root, 'Events');
+      expect(allText(root)).toContain('University Event Center');
+      expect(allText(root)).not.toContain('Campus Fitness Center');
     });
 
     it('says so when a kind has nothing nearby', async () => {
@@ -204,7 +244,7 @@ describe('WaitPlan', () => {
           />,
         );
       });
-      expect(fetchFn).toHaveBeenCalledTimes(4);
+      expect(fetchFn).toHaveBeenCalledTimes(7);
     });
 
     it('explains a failed search', async () => {

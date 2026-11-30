@@ -86,12 +86,22 @@ export function mapsUrl(
 export const SPOTS_SHOWN = 3;
 
 /** The closest few of a list sorted nearest first, optionally of one kind. */
-export function closest<T extends { category: string }>(
+export function closest<T extends { category: string; id: string | number }>(
   spots: T[],
   category?: string,
   count = SPOTS_SHOWN,
 ): T[] {
+  const seen = new Set<T['id']>();
   return spots
-    .filter(spot => category === undefined || spot.category === category)
+    .filter(spot => {
+      if (
+        (category !== undefined && spot.category !== category) ||
+        seen.has(spot.id)
+      ) {
+        return false;
+      }
+      seen.add(spot.id);
+      return true;
+    })
     .slice(0, count);
 }

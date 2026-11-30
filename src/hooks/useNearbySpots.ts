@@ -9,6 +9,9 @@ export const SPOT_CATEGORIES = [
   { id: 'food', label: 'Food', noun: 'Food', query: 'restaurant' },
   { id: 'park', label: 'Parks', noun: 'Park', query: 'park' },
   { id: 'books', label: 'Bookstores', noun: 'Bookstore', query: 'bookstore' },
+  { id: 'study', label: 'Study', noun: 'Library', query: 'library' },
+  { id: 'fitness', label: 'Fitness', noun: 'Gym', query: 'gym' },
+  { id: 'events', label: 'Events', noun: 'Event venue', query: 'event venue' },
 ] as const;
 
 export type SpotCategory = (typeof SPOT_CATEGORIES)[number]['id'];
@@ -38,9 +41,8 @@ interface Options {
 
 type Found = PromiseSettledResult<{ id: SpotCategory; places: Place[] }>;
 
-/** Every result within reach, once each, closest first. */
+/** Every category match within reach, closest first. */
 function nearest(here: LatLng, found: Found[]): Spot[] {
-  const seen = new Set<string>();
   return found
     .flatMap(result =>
       result.status === 'fulfilled'
@@ -51,13 +53,7 @@ function nearest(here: LatLng, found: Found[]): Spot[] {
           }))
         : [],
     )
-    .filter(spot => {
-      if (spot.miles > MAX_SPOT_MILES || seen.has(spot.id)) {
-        return false;
-      }
-      seen.add(spot.id);
-      return true;
-    })
+    .filter(spot => spot.miles <= MAX_SPOT_MILES)
     .sort((a, b) => a.miles - b.miles);
 }
 

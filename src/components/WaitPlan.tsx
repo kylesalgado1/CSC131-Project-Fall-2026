@@ -61,6 +61,14 @@ export function WaitPlan({
 
   const chosen = SPOT_CATEGORIES.find(c => c.id === category);
   const shown = closest(nearby.spots, category);
+  const emptyCategory =
+    category === 'study'
+      ? 'study spots'
+      : category === 'fitness'
+      ? 'gyms'
+      : category === 'events'
+      ? 'event venues'
+      : chosen?.label.toLowerCase();
 
   const open = async (spot: Spot) => {
     setOpenError(false);
@@ -124,7 +132,7 @@ export function WaitPlan({
       ) : shown.length === 0 ? (
         <Text style={[styles.sub, { color: theme.muted }]}>
           {category
-            ? `No ${chosen?.label.toLowerCase()} within ${MAX_SPOT_MILES} miles.`
+            ? `No ${emptyCategory} within ${MAX_SPOT_MILES} miles.`
             : `Nothing found within ${MAX_SPOT_MILES} miles.`}
         </Text>
       ) : (
