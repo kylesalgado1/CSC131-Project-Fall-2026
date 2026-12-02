@@ -1,0 +1,10 @@
+# Build output
+build/
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Local TomTom key for ./run.sh (never commit it)
+.env.local
