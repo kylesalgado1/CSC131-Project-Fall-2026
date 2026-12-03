@@ -34,6 +34,7 @@ export function DashboardPreview() {
     ReturnType<typeof getCurrentLocation> | undefined
   >(undefined);
   const [accountMode, setAccountMode] = useState<AccountMode>();
+  const [accountOnboarding, setAccountOnboarding] = useState(false);
 
   async function fetchDeviceVerdict(
     message: Extract<DashboardMessage, { type: 'device-verdict' }>,
@@ -114,6 +115,7 @@ export function DashboardPreview() {
       return;
     }
     if (message?.type === 'account') {
+      setAccountOnboarding(message.onboarding === true);
       setAccountMode(message.create ? 'sign_up' : 'sign_in');
     } else if (message?.type === 'device-verdict') {
       fetchDeviceVerdict(message).catch(() => {});
@@ -178,8 +180,18 @@ export function DashboardPreview() {
         <AccountScreen
           accounts={accountMode ? defaultAccounts() : undefined}
           mode={accountMode}
-          backLabel="Back to dashboard"
+          backLabel={
+            accountOnboarding ? 'Back to welcome' : 'Back to dashboard'
+          }
           onClose={() => setAccountMode(undefined)}
+          onAuthenticated={
+            accountOnboarding
+              ? () =>
+                  web.current?.injectJavaScript(
+                    "window.dispatchEvent(new Event('dashboard-onboarding-sign-in')); true;",
+                  )
+              : undefined
+          }
         />
       </SafeAreaView>
     </SafeAreaProvider>

@@ -18,9 +18,16 @@ interface Props {
   mode?: AccountMode;
   backLabel: string;
   onClose: () => void;
+  onAuthenticated?: () => void;
 }
 
-export function AccountScreen({ accounts, mode, backLabel, onClose }: Props) {
+export function AccountScreen({
+  accounts,
+  mode,
+  backLabel,
+  onClose,
+  onAuthenticated,
+}: Props) {
   const theme = useTheme();
   const close = () => {
     Keyboard.dismiss();
@@ -59,7 +66,19 @@ export function AccountScreen({ accounts, mode, backLabel, onClose }: Props) {
               >
                 Account
               </Text>
-              {mode && <AccountPanel accounts={accounts} initialMode={mode} />}
+              {mode && (
+                <AccountPanel
+                  accounts={accounts}
+                  initialMode={mode}
+                  onAuthenticated={
+                    onAuthenticated &&
+                    (() => {
+                      close();
+                      onAuthenticated();
+                    })
+                  }
+                />
+              )}
             </ScrollView>
           </KeyboardAvoidingView>
         </SafeAreaView>

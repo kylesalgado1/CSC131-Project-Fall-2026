@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { departuresAround } from '../src/lib/departureWindow';
 import type { VerdictResponse } from '../src/api/types';
@@ -636,9 +643,10 @@ export default function Prototype() {
   const [saved, setSaved] = useState<Saved>(read);
   const [tab, setTab] = useState<Tab>('home');
   const [page, setPage] = useState<Page>('main');
-  const [welcome, setWelcome] = useState(!saved.welcomed);
-  const [welcomeArrival, setWelcomeArrival] = useState(
-    Boolean(saved.quick.arrival),
+  const [welcome, setWelcome] = useState(
+    () =>
+      !saved.welcomed ||
+      new URLSearchParams(window.location.search).get('welcome') === '1',
   );
   const [now, setNow] = useState(Date.now());
   const [selectedDate, setSelectedDate] = useState(today());
@@ -1035,26 +1043,21 @@ export default function Prototype() {
   function openNewPlace() {
     setPlaceDraft({ id: `place-${Date.now()}`, name: '', address: '' });
   }
-  function finishWelcome(event: FormEvent) {
-    event.preventDefault();
-    setSaved(current => ({
-      ...current,
-      welcomed: true,
-      recentTrips: rememberTrip(current.recentTrips, current.quick),
-      quick: { ...current.quick, date: today(), to: current.quick.to.trim() },
-      recentDestinations: rememberDestination(
-        current.recentDestinations,
-        current.quick.to.trim(),
-      ),
-      departure: null,
-      notice: null,
-    }));
+  const finishWelcome = useCallback(() => {
+    setSaved(current => ({ ...current, welcomed: true }));
     setWelcome(false);
-    setShowQuick(true);
-    if (!livePreview) {
-      setToast('Your sample departure is ready.');
+    setTab('home');
+    setPage('main');
+    setPlaceDraft(null);
+  }, []);
+  useEffect(() => {
+    if (!expoDashboard || !welcome) {
+      return;
     }
-  }
+    window.addEventListener('dashboard-onboarding-sign-in', finishWelcome);
+    return () =>
+      window.removeEventListener('dashboard-onboarding-sign-in', finishWelcome);
+  }, [finishWelcome, welcome]);
   function selectDeparture(value: Departure) {
     if (value.at <= Date.now()) {
       setToast('That departure has passed. Choose a future time.');
@@ -1144,133 +1147,30 @@ export default function Prototype() {
   function renderWelcome() {
     return (
       <div className="welcome-page">
-        <div className="welcome-intro">
-          <h1>
-            Less traffic.
-            <br />
-            <span>Better timing.</span>
-          </h1>
-          <p>Find the right time to leave, with one clear recommendation.</p>
+        <div className="welcome-icon" aria-hidden="true">
+          <Icon name="clock" size={30} />
         </div>
-        <div className="welcome-illustration">
-          <RouteMap
-            trip={saved.quick}
-            onEdit={() => document.getElementById('welcome-to')?.focus()}
-          />
+        <div className="welcome-intro">
+          <h1>Wait It Out</h1>
+          <p>Find the best time to leave with live traffic.</p>
         </div>
         <div className="welcome-actions">
-          <form onSubmit={finishWelcome}>
-            <PlaceField
-              id="welcome-to"
-              label="Where are you headed?"
-              value={saved.quick.to}
-              savedPlaces={saved.places}
-              onChange={to =>
-                setSaved(current => ({
-                  ...current,
-                  quick: { ...current.quick, to },
-                }))
-              }
-            />
-            <div className="quick-picks">
-              {(saved.recentDestinations.length
-                ? saved.recentDestinations
-                : [
-                    ...saved.places.slice(0, 2).map(place => place.name),
-                    'Sacramento State',
-                  ]
-              ).map(place => (
-                <button
-                  key={place}
-                  type="button"
-                  onClick={() =>
-                    setSaved(current => ({
-                      ...current,
-                      quick: { ...current.quick, to: place },
-                    }))
-                  }
-                >
-                  {place}
-                </button>
-              ))}
-            </div>
-            {saved.quick.to.trim() &&
-              (welcomeArrival ? (
-                <label className="arrival-input">
-                  Arrive by{' '}
-                  <input
-                    type="time"
-                    value={saved.quick.arrival}
-                    onChange={event =>
-                      setSaved(current => ({
-                        ...current,
-                        quick: {
-                          ...current.quick,
-                          arrival: event.target.value,
-                        },
-                      }))
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => {
-                      setWelcomeArrival(false);
-                      setSaved(current => ({
-                        ...current,
-                        quick: { ...current.quick, arrival: '' },
-                      }));
-                    }}
-                  >
-                    Remove
-                  </button>
-                </label>
-              ) : (
-                <button
-                  className="text-button arrival-add"
-                  type="button"
-                  onClick={() => setWelcomeArrival(true)}
-                >
-                  + Add an arrival time <span>Optional</span>
-                </button>
-              ))}
-            <button
-              className="primary"
-              type="submit"
-              disabled={!saved.quick.to.trim()}
-            >
-              Find my best time <Icon name="arrow" size={18} />
-            </button>
-          </form>
+          <button className="primary" onClick={finishWelcome}>
+            Continue as guest <Icon name="arrow" size={18} />
+          </button>
           <button
-            className="welcome-skip text-button"
+            className="text-button welcome-sign-in"
             onClick={() => {
-              setWelcome(false);
-              setSaved(current => ({ ...current, welcomed: true }));
+              if (
+                !expoDashboard ||
+                !sendDashboardMessage({ type: 'account', onboarding: true })
+              ) {
+                setToast('Open Wait It Out in Expo Go to sign in.');
+              }
             }}
           >
-            Continue as guest
+            Sign in
           </button>
-          {expoDashboard && (
-            <div className="welcome-account-actions">
-              <button
-                type="button"
-                className="text-button"
-                onClick={() =>
-                  sendDashboardMessage({ type: 'account', create: true })
-                }
-              >
-                Create an account
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => sendDashboardMessage({ type: 'account' })}
-              >
-                Sign in
-              </button>
-            </div>
-          )}
         </div>
       </div>
     );
@@ -1883,7 +1783,6 @@ export default function Prototype() {
               className="text-button"
               onClick={() => {
                 setWelcome(true);
-                setWelcomeArrival(false);
                 setPage('main');
                 setTab('home');
               }}
@@ -2441,7 +2340,6 @@ export default function Prototype() {
           )}
           <button
             onClick={() => {
-              setWelcomeArrival(Boolean(saved.quick.arrival));
               setWelcome(true);
             }}
           >

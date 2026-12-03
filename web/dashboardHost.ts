@@ -1,7 +1,7 @@
 import type { LatLng, VerdictResponse } from '../src/api/types';
 
 export type DashboardMessage =
-  | { type: 'account'; create?: boolean }
+  | { type: 'account'; create?: boolean; onboarding?: boolean }
   | {
       type: 'reminder';
       departure?: { at: number; drive: number; lead: number };

@@ -28,6 +28,7 @@ interface Props {
   accounts?: AccountService;
   /** The form shown first. Onboarding opens on "create an account". */
   initialMode?: AccountMode;
+  onAuthenticated?: () => void;
 }
 
 /** Who is signed in, tracked from the session saved on the phone. */
@@ -76,7 +77,11 @@ export const accountSummary = (
  * Story 8-1: create an account, sign in and out, and reset a forgotten
  * password with a code sent by email. Signing in is optional (story 8-2).
  */
-export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
+export function AccountPanel({
+  accounts,
+  initialMode = 'sign_in',
+  onAuthenticated,
+}: Props) {
   const theme = useTheme();
   const { account, ready } = useAccount(accounts);
   const [mode, setMode] = useState<Mode>(() =>
@@ -218,6 +223,7 @@ export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
                   }
                   throw failure;
                 }
+                onAuthenticated?.();
               })
             }
           />
@@ -269,6 +275,7 @@ export function AccountPanel({ accounts, initialMode = 'sign_in' }: Props) {
                   // already has an account, and sends it nothing.
                   return `If ${email.trim()} is new here, check your inbox: open the link we sent, then sign in. If you already have an account, sign in or reset your password.`;
                 }
+                onAuthenticated?.();
               })
             }
           />

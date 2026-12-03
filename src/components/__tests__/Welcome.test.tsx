@@ -1,6 +1,7 @@
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Account, AccountService } from '../../auth/accounts';
 import { hasText, pressable, press, typeInto } from '../../testing';
+import { AccountPanel } from '../AccountPanel';
 import { Welcome } from '../Welcome';
 
 jest.mock(
@@ -38,14 +39,7 @@ async function show(accounts?: AccountService, onFinish = jest.fn()) {
   let renderer!: ReactTestRenderer.ReactTestRenderer;
   await act(async () => {
     renderer = ReactTestRenderer.create(
-      <Welcome
-        recents={[]}
-        onSearch={() => {}}
-        onPick={() => {}}
-        onTime={() => {}}
-        onFinish={onFinish}
-        accounts={accounts}
-      />,
+      <Welcome onFinish={onFinish} accounts={accounts} />,
     );
   });
   shown.push(renderer);
@@ -57,10 +51,11 @@ describe('Welcome', () => {
     const accounts = fakeAccounts();
     const onFinish = jest.fn();
     const root = await show(accounts, onFinish);
-    expect(hasText(root, 'Account (optional)')).toBe(true);
+    press(root, 'Sign in');
+    await act(async () => {});
 
     await act(async () => {
-      pressable(root, '+ Create an account').props.onPress();
+      pressable(root, 'Create an account').props.onPress();
     });
     typeInto(root, 'Email', SAM.email!);
     typeInto(root, 'Password', 'abcdef');
@@ -88,9 +83,27 @@ describe('Welcome', () => {
     expect(hasText(root, 'Forgot password?')).toBe(false);
   });
 
-  it('leaves accounts out when the build has no account server', async () => {
+  it('finishes onboarding after signing in', async () => {
+    const accounts = fakeAccounts();
+    const onFinish = jest.fn();
+    const root = await show(accounts, onFinish);
+    press(root, 'Sign in');
+    await act(async () => {});
+    const panel = root.findByType(AccountPanel);
+    typeInto(panel, 'Email', SAM.email!);
+    typeInto(panel, 'Password', 'abcdef');
+    await act(async () => {
+      pressable(panel, 'Sign in').props.onPress();
+    });
+    expect(accounts.signIn).toHaveBeenCalledWith(SAM.email, 'abcdef');
+    expect(onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps sign-in and guest access visible without an account server', async () => {
     const root = await show(undefined);
-    expect(hasText(root, 'Create an account')).toBe(false);
+    press(root, 'Sign in');
+    expect(hasText(root, 'Accounts are not set up')).toBe(true);
+    press(root, 'Back to welcome');
     expect(hasText(root, 'Continue as guest')).toBe(true);
   });
 });
