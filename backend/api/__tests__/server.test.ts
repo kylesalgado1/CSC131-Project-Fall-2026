@@ -138,12 +138,15 @@ describe('POST /verdict', () => {
     });
   });
 
-  it('no longer accepts the removed balance goal', async () => {
-    const response = await post(serverWith(), {
+  it('accepts Balance with the chosen minimum savings', async () => {
+    const flat = new FakeBaselineProvider(() => 35);
+    const response = await post(serverWith(flat), {
       ...trip,
-      preferences: { goal: 'balance' },
+      arriveBy: new Date(NOW.getTime() + 2 * 60 * 60_000).toISOString(),
+      preferences: { goal: 'balance', minSavingsMinutes: 15 },
     });
-    assert.equal(response.statusCode, 400);
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().verdict.action, 'leave_now');
   });
 
   it('ignores a client-supplied clock', async () => {

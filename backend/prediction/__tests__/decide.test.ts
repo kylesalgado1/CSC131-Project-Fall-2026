@@ -92,6 +92,25 @@ describe('decide', () => {
     expect(v.minutesSaved).toBe(7);
   });
 
+  it('balances driving time against arriving later', () => {
+    const slots = slotsOf([60, 45, 41, 41, 41, 33, 33]);
+    const wait = (goal: Preferences['goal']) =>
+      decide(slots, requestWith({ goal })).waitMinutes;
+    expect(wait('minimize_time')).toBe(75);
+    expect(wait('balance')).toBe(30);
+    expect(wait('arrive_by')).toBe(15);
+  });
+
+  it('recommends leaving now when Balance finds no wait above the minimum', () => {
+    const slots = slotsOf([42, 34, 34, 34, 34, 34, 34]);
+    const prefs = { goal: 'balance' as const, arriveBy: addMinutes(NOW, 100) };
+    expect(decide(slots, requestWith(prefs)).action).toBe('leave_now');
+    expect(
+      decide(slots, requestWith({ ...prefs, minSavingsMinutes: 5 }))
+        .waitMinutes,
+    ).toBe(15);
+  });
+
   it('never recommends a wait longer than the maximum', () => {
     const v = decide(
       slotsOf(CLEARING),

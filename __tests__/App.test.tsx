@@ -559,7 +559,7 @@ describe('the answer', () => {
     expect(api.verdicts[0]).toMatchObject({
       origin: { lat: HOME.lat, lng: HOME.lng },
       destination: { lat: SAC_STATE.lat, lng: SAC_STATE.lng },
-      preferences: { minSavingsMinutes: 10 },
+      preferences: { goal: 'balance', minSavingsMinutes: 10 },
     });
     expect(api.verdicts[0].preferences).not.toHaveProperty('maxWaitMinutes');
     expect(allText(root)).toContain('Leave now');
@@ -585,9 +585,10 @@ describe('the answer', () => {
     expect(hasText(root, 'no wait limit · only if it saves 10 min')).toBe(true);
     press(root, 'Trip preferences');
     expect(hasText(root, 'LONGEST I WILL WAIT')).toBe(true);
-    // There is one aim, which follows from whether an Arrive by time is set.
-    expect(hasText(root, 'WHAT MATTERS TO ME')).toBe(false);
-    expect(hasText(root, 'Least driving')).toBe(false);
+    expect(hasText(root, 'COMMUTE GOAL')).toBe(true);
+    expect(hasText(root, 'Balance')).toBe(true);
+    expect(hasText(root, 'Less driving')).toBe(true);
+    expect(hasText(root, 'Arrive by')).toBe(true);
   });
 
   it('sends the preferences the user picks', async () => {
@@ -597,10 +598,21 @@ describe('the answer', () => {
     goTo(root, 'Settings');
     press(root, 'Trip preferences');
     press(root, '1 hr');
+    pressExact(root, 'Less driving');
     pressExact(root, '5 min');
     await flush(600);
     expect(api.verdicts[api.verdicts.length - 1].preferences).toEqual({
+      goal: 'minimize_time',
       maxWaitMinutes: 60,
+      minSavingsMinutes: 5,
+    });
+    await act(async () => {
+      renderer?.unmount();
+    });
+    const reopenedApi = backend([sampleResponse('leave_now', START)]);
+    await open(reopenedApi);
+    expect(reopenedApi.verdicts[0].preferences).toEqual({
+      goal: 'minimize_time',
       minSavingsMinutes: 5,
     });
   });
@@ -990,29 +1002,27 @@ describe('weather credit', () => {
 });
 
 describe('welcome onboarding', () => {
-  it('waits for confirmation and remembers completion on the next launch', async () => {
+  it('remembers completed onboarding on the next launch', async () => {
     const api = backend([sampleResponse('leave_now', START)]);
     const locate = jest.fn().mockResolvedValue(HERE);
     const root = await open(api, locate, true);
-    expect(hasText(root, 'Less traffic.')).toBe(true);
-    expect(locate).not.toHaveBeenCalled();
-    press(root, 'Search for a place or address');
-    await flush(1);
-    press(root, SAC_STATE.name);
-    await flush(1);
-    expect(hasText(root, 'Have an arrival time? Optional.')).toBe(true);
+    expect(
+      hasText(root, 'Find the best time to leave with live traffic.'),
+    ).toBe(true);
     expect(locate).not.toHaveBeenCalled();
     expect(api.fetchFn).not.toHaveBeenCalled();
-    press(root, 'Find my best time');
+    press(root, 'Continue as guest');
     await flush(1);
-    expect(hasText(root, 'YOUR BEST TIME TO LEAVE')).toBe(true);
+    expect(hasText(root, 'Where are you going?')).toBe(true);
     expect(await AsyncStorage.getItem('waitItOut.welcome.v1')).toBe('done');
     await act(async () => {
       renderer?.unmount();
     });
     const reopened = await open(api, locate, true);
-    expect(hasText(reopened, 'Less traffic.')).toBe(false);
-    expect(hasText(reopened, 'YOUR BEST TIME TO LEAVE')).toBe(true);
+    expect(
+      hasText(reopened, 'Find the best time to leave with live traffic.'),
+    ).toBe(false);
+    expect(hasText(reopened, 'Where are you going?')).toBe(true);
   });
 
   it('lets a guest plan a trip and get a recommendation', async () => {
@@ -1035,12 +1045,16 @@ describe('welcome onboarding', () => {
     const root = await open(api, jest.fn(), true);
     press(root, 'Continue as guest');
     await flush(1);
-    expect(hasText(root, 'Less traffic.')).toBe(false);
+    expect(
+      hasText(root, 'Find the best time to leave with live traffic.'),
+    ).toBe(false);
 
     goTo(root, 'Settings');
     press(root, 'Show welcome again');
     await flush(1);
-    expect(hasText(root, 'Less traffic.')).toBe(true);
+    expect(
+      hasText(root, 'Find the best time to leave with live traffic.'),
+    ).toBe(true);
   });
 });
 

@@ -54,6 +54,10 @@ import { resolveTime } from './src/lib/clockTime';
 import { formatTime } from './src/lib/format';
 import { DEFAULT_SETTINGS, VerdictSettings } from './src/lib/request';
 import { summarizeSettings } from './src/lib/settingsSummary';
+import {
+  loadVerdictSettings,
+  saveVerdictSettings,
+} from './src/lib/verdictSettingsStorage';
 import { allowLocationExplanationAgain } from './src/location/currentLocation';
 import { LocationError } from './src/location/errors';
 import {
@@ -136,7 +140,11 @@ function Screen({
   } = useTrip();
   const [source, setSource] = useState<VerdictSource>(initialSource);
   const { account } = useAccount(accounts);
-  const [settings, setSettings] = useState<VerdictSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings, settingsReady] = useStored<VerdictSettings>(
+    loadVerdictSettings,
+    saveVerdictSettings,
+    DEFAULT_SETTINGS,
+  );
   const [alertSettings, setAlerts] = useStored(
     loadAlertSettings,
     saveAlertSettings,
@@ -226,7 +234,7 @@ function Screen({
   const state = useVerdict({
     source,
     trip:
-      source === 'live' && welcome !== false
+      source === 'live' && (welcome !== false || !settingsReady)
         ? { ...homeTrip, to: undefined }
         : homeTrip,
     settings: homeSettings,
@@ -463,19 +471,15 @@ function Screen({
     ? resolveTime(homeSettings.arriveBy, now)
     : undefined;
 
+  const showWelcome = ready && welcome === true && (previewOnboarding || live);
   let body: ReactElement;
-  if (ready && welcome === true && (previewOnboarding || live)) {
+  if (showWelcome) {
     body = (
       <Welcome
-        destination={trip.to}
-        recents={recents}
-        arriveBy={settings.arriveBy}
-        onSearch={() => setPicking('to')}
-        onPick={setTo}
-        onTime={time =>
-          setSettings(current => ({ ...current, arriveBy: time }))
-        }
-        onFinish={finishWelcome}
+        onFinish={() => {
+          finishWelcome();
+          openTab('home');
+        }}
         accounts={accounts}
       />
     );
@@ -672,6 +676,7 @@ function Screen({
         style={styles.fill}
         contentContainerStyle={[
           styles.content,
+          showWelcome && styles.welcomeContent,
           {
             paddingTop: insets.top + 12,
             paddingBottom: insets.bottom + (showTabs ? TAB_BAR_SPACE : 0) + 32,
@@ -679,7 +684,7 @@ function Screen({
         ]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
-          tab === 'home' && page === 'main' ? (
+          !showWelcome && tab === 'home' && page === 'main' ? (
             <RefreshControl
               refreshing={state.refreshing && !loading}
               onRefresh={state.refresh}
@@ -769,4 +774,5 @@ export default function App(props: Props) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   content: { paddingHorizontal: 20 },
+  welcomeContent: { flexGrow: 1 },
 });

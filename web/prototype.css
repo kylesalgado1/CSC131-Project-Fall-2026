@@ -1410,83 +1410,51 @@ legend {
   margin-top: 20px;
 }
 .welcome-scroll {
-  padding-bottom: 25px;
+  display: grid;
+  align-items: center;
   background: var(--card);
 }
 .welcome-page {
-  padding: 23px;
+  width: min(100%, 440px);
+  margin: 0 auto;
+  padding: 40px 24px;
+  text-align: center;
 }
-.welcome-page > .eyebrow {
-  font-size: 9px;
-  color: var(--muted);
+.welcome-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 24px;
+  border-radius: 20px;
+  color: var(--blue);
+  background: var(--bg);
+  border: 1px solid var(--border);
 }
 .welcome-intro h1 {
-  font-size: 36px;
-  line-height: 1.12;
-  letter-spacing: -1.4px;
-  margin-top: 13px;
+  font-size: clamp(38px, 6vw, 58px);
+  line-height: 1.05;
+  letter-spacing: -0.055em;
   font-weight: 750;
 }
 .welcome-intro p {
-  font-size: 13px;
-  line-height: 21px;
+  font-size: 16px;
+  line-height: 1.55;
   color: var(--muted);
   margin-top: 14px;
 }
-.welcome-illustration {
-  margin: 23px -23px 24px;
+.welcome-actions {
+  display: grid;
+  gap: 8px;
+  margin: 32px auto 0;
+  max-width: 320px;
 }
-.welcome-illustration .route-map {
-  height: 142px;
+.welcome-actions .primary,
+.welcome-sign-in {
+  min-height: 48px;
 }
-.welcome-illustration .route-fields {
-  display: none;
-}
-.welcome-illustration .map-edit {
-  display: none;
-}
-.welcome-illustration .map-demo {
-  font-size: 7px;
-}
-.welcome-actions .place-field > label {
-  font-size: 15px;
-  font-weight: 650;
-}
-.quick-picks {
-  display: flex;
-  gap: 7px;
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-.quick-picks button {
-  font-size: 10px;
-  color: var(--muted);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  padding: 7px 9px;
-  border-radius: 7px;
-}
-.arrival-add {
-  font-size: 11px;
-  margin: 15px 0 19px;
-}
-.arrival-add span {
-  font-size: 9px;
-  color: var(--muted);
-  margin-left: 5px;
-}
-.arrival-input {
-  margin: 18px 0;
-}
-.arrival-input > button {
-  font-size: 10px;
-  margin-top: 6px;
-}
-.welcome-page .welcome-skip {
-  display: flex;
-  margin: 15px auto 0;
-  font-size: 11px;
-  padding: 8px;
+.welcome-sign-in {
+  justify-content: center;
 }
 .empty-home {
   padding: 30px 20px 20px;
@@ -1660,23 +1628,6 @@ legend {
 .floating-nav button {
   font-size: 12px;
 }
-.welcome-intro h1 {
-  margin-top: 0;
-}
-.welcome-intro h1 span {
-  color: var(--blue);
-}
-.welcome-actions form {
-  display: grid;
-  gap: 12px;
-}
-.welcome-actions .quick-picks,
-.welcome-actions .arrival-add {
-  margin: 0;
-}
-.welcome-actions .quick-picks button {
-  min-height: 38px;
-}
 .phone-shell.responsive {
   width: min(1120px, calc(100% - 40px));
   max-width: none;
@@ -1762,48 +1713,6 @@ legend {
   }
   .responsive .departure-card {
     padding: 24px;
-  }
-  .responsive .welcome-page {
-    min-height: 590px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-    grid-template-areas: 'intro map' 'actions map';
-    align-content: center;
-    align-items: start;
-    gap: 28px 36px;
-    padding: clamp(30px, 5vw, 64px);
-  }
-  .responsive .welcome-intro {
-    grid-area: intro;
-  }
-  .responsive .welcome-intro h1 {
-    font-size: clamp(42px, 6vw, 76px);
-    letter-spacing: -0.065em;
-    line-height: 1.01;
-  }
-  .responsive .welcome-intro p {
-    font-size: 16px;
-    line-height: 1.55;
-  }
-  .responsive .welcome-actions {
-    grid-area: actions;
-    padding: 20px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 20px;
-  }
-  .responsive .welcome-illustration {
-    grid-area: map;
-    align-self: stretch;
-    margin: 0;
-    display: flex;
-  }
-  .responsive .welcome-illustration .route-map {
-    height: auto;
-    min-height: 370px;
-    flex: 1;
-    border-radius: 22px;
-    border: 1px solid var(--border);
   }
 }
 @media (max-width: 620px) {

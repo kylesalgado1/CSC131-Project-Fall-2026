@@ -8,7 +8,7 @@ export interface Route {
   destination: LatLng;
 }
 
-export type Goal = 'minimize_time' | 'arrive_by';
+export type Goal = 'balance' | 'minimize_time' | 'arrive_by';
 
 export interface Preferences {
   goal: Goal;

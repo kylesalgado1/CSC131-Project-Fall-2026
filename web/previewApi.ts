@@ -1,8 +1,13 @@
-import type { Place, VerdictResponse } from '../src/api/types';
+import type { Place, VerdictRequest, VerdictResponse } from '../src/api/types';
+import { requestDeviceVerdict } from './dashboardHost';
 
 export const livePreview =
   typeof window !== 'undefined' &&
   new URLSearchParams(window.location.search).get('live') === '1';
+
+export const expoDashboard =
+  livePreview &&
+  new URLSearchParams(window.location.search).get('expo') === '1';
 
 export const demoOrigin = 'Suisun City';
 const demoCoordinates = { lat: 38.2383, lng: -122.0402 };
@@ -32,12 +37,29 @@ export async function previewPlaces(query: string, signal: AbortSignal) {
 export async function previewVerdict(
   from: string,
   to: string,
-  useDemoOrigin: boolean,
+  useCurrentLocation: boolean,
   arriveBy: number | undefined,
+  preferences: VerdictRequest['preferences'],
   signal: AbortSignal,
+  retryLocation = false,
 ) {
+  const deadline = arriveBy ? new Date(arriveBy).toISOString() : undefined;
+  if (expoDashboard && useCurrentLocation) {
+    const [destination] = await previewPlaces(to, signal);
+    if (!destination) {
+      throw new Error('Try a more specific destination.');
+    }
+    return requestDeviceVerdict(
+      { lat: destination.lat, lng: destination.lng },
+      deadline,
+      preferences,
+      signal,
+      retryLocation,
+    );
+  }
+
   const [origins, destinations] = await Promise.all([
-    useDemoOrigin
+    useCurrentLocation
       ? Promise.resolve([demoCoordinates])
       : previewPlaces(from, signal),
     previewPlaces(to, signal),
@@ -56,7 +78,8 @@ export async function previewVerdict(
     body: JSON.stringify({
       origin: { lat: fromLat, lng: fromLng },
       destination: { lat: toLat, lng: toLng },
-      arriveBy: arriveBy ? new Date(arriveBy).toISOString() : undefined,
+      arriveBy: deadline,
+      preferences,
     }),
   });
 }

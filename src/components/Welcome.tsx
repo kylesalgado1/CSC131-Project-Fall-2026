@@ -1,252 +1,93 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Place } from '../api/types';
+import { StyleSheet, Text, View } from 'react-native';
 import { AccountService } from '../auth/accounts';
-import { ClockTime, formatClockTime, suggestedTime } from '../lib/clockTime';
-import { QUICK_PICKS } from '../trip/quickPicks';
-import { AccountMode, AccountPanel } from './AccountPanel';
+import { AccountScreen } from './AccountScreen';
 import { Icon } from './Icon';
-import { TimePickerSheet } from './TimePickerSheet';
 import { useTheme } from './theme';
 import { Button, TextButton } from './ui';
 
 interface Props {
-  destination?: Place;
-  recents: Place[];
-  arriveBy?: ClockTime;
-  onSearch: () => void;
-  onPick: (place: Place) => void;
-  onTime: (time: ClockTime | undefined) => void;
   onFinish: () => void;
-  /** Undefined when this build has no account server. */
   accounts?: AccountService;
 }
 
-/** The first launch: where to, optionally when, and optionally an account. */
-export function Welcome({
-  destination,
-  recents,
-  arriveBy,
-  onSearch,
-  onPick,
-  onTime,
-  onFinish,
-  accounts,
-}: Props) {
+export function Welcome({ onFinish, accounts }: Props) {
   const theme = useTheme();
-  const [pickingTime, setPickingTime] = useState(false);
-  const [accountMode, setAccountMode] = useState<AccountMode>();
-  const picks = (recents.length ? recents : QUICK_PICKS).slice(0, 3);
+  const [showAccount, setShowAccount] = useState(false);
+
   return (
     <View style={styles.container}>
+      <View
+        style={[
+          styles.clock,
+          { backgroundColor: theme.accentSoft, borderColor: theme.border },
+        ]}
+      >
+        <Icon name="clock" size={30} color={theme.accent} />
+      </View>
       <Text
         accessibilityRole="header"
         style={[styles.title, { color: theme.text }]}
       >
-        Less traffic.
-      </Text>
-      <Text style={[styles.title, { color: theme.accent }]}>
-        Better timing.
+        Wait It Out
       </Text>
       <Text style={[styles.description, { color: theme.muted }]}>
-        Find the right time to leave, with one clear recommendation.
+        Find the best time to leave with live traffic.
       </Text>
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.card, borderColor: theme.border },
-        ]}
-      >
-        <Text style={[styles.label, { color: theme.text }]}>
-          Where are you headed?
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onSearch}
-          style={[
-            styles.field,
-            { backgroundColor: theme.background, borderColor: theme.border },
-          ]}
-        >
-          <Icon name="pin" size={18} color={theme.muted} />
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.fieldText,
-              { color: destination ? theme.text : theme.muted },
-            ]}
-          >
-            {destination?.name ?? 'Search for a place or address'}
-          </Text>
-        </Pressable>
-        {!destination ? (
-          <View style={styles.picks}>
-            {recents.length ? (
-              <Text style={[styles.picksLabel, { color: theme.muted }]}>
-                Recent destinations
-              </Text>
-            ) : null}
-            <View style={styles.pickRow}>
-              {picks.map(place => (
-                <Pressable
-                  key={place.id}
-                  accessibilityRole="button"
-                  onPress={() => onPick(place)}
-                  style={[
-                    styles.pick,
-                    { borderColor: theme.border, backgroundColor: theme.chip },
-                  ]}
-                >
-                  <Text style={[styles.pickText, { color: theme.text }]}>
-                    {place.name}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        ) : (
-          <>
-            {arriveBy ? (
-              <View style={styles.arrival}>
-                <TextButton
-                  label={`Arrive by ${formatClockTime(arriveBy)}`}
-                  onPress={() => setPickingTime(true)}
-                />
-                <TextButton
-                  label="Remove"
-                  color={theme.muted}
-                  onPress={() => onTime(undefined)}
-                />
-              </View>
-            ) : (
-              <View style={styles.arrival}>
-                <TextButton
-                  label="+ Add an arrival time"
-                  onPress={() => setPickingTime(true)}
-                />
-                <Text style={[styles.optional, { color: theme.muted }]}>
-                  Have an arrival time? Optional.
-                </Text>
-              </View>
-            )}
-          </>
-        )}
+      <View style={styles.actions}>
         <Button
-          label="Find my best time"
+          label="Continue as guest"
           icon="arrow"
-          disabled={!destination}
           onPress={onFinish}
+          style={styles.continue}
         />
+        <TextButton label="Sign in" onPress={() => setShowAccount(true)} />
       </View>
-      <Pressable
-        accessibilityRole="button"
-        onPress={onFinish}
-        style={styles.skip}
-      >
-        <Text style={[styles.skipText, { color: theme.accent }]}>
-          Continue as guest
-        </Text>
-      </Pressable>
-      {accounts ? (
-        <View
-          style={[
-            styles.card,
-            styles.account,
-            { backgroundColor: theme.card, borderColor: theme.border },
-          ]}
-        >
-          {accountMode ? (
-            <AccountPanel accounts={accounts} initialMode={accountMode} />
-          ) : (
-            <>
-              <Text style={[styles.label, { color: theme.text }]}>
-                Account (optional)
-              </Text>
-              <Text style={[styles.note, { color: theme.muted }]}>
-                You can plan trips and save places as a guest.
-              </Text>
-              <Button
-                kind="secondary"
-                label="+ Create an account"
-                onPress={() => setAccountMode('sign_up')}
-              />
-              <TextButton
-                label="Sign in"
-                onPress={() => setAccountMode('sign_in')}
-              />
-            </>
-          )}
-        </View>
-      ) : null}
-      <TimePickerSheet
-        visible={pickingTime}
-        title="Arrive by"
-        explanation="When do you need to be there? You can change this anytime."
-        current={arriveBy}
-        fallback={suggestedTime(new Date(), 90)}
-        onSet={time => {
-          onTime(time);
-          setPickingTime(false);
-        }}
-        onClear={() => {
-          onTime(undefined);
-          setPickingTime(false);
-        }}
-        onClose={() => setPickingTime(false)}
+      <AccountScreen
+        accounts={accounts}
+        mode={showAccount ? 'sign_in' : undefined}
+        backLabel="Back to welcome"
+        onClose={() => setShowAccount(false)}
+        onAuthenticated={onFinish}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { paddingTop: 36, paddingBottom: 24 },
+  container: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 32,
+  },
+  clock: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 24,
+  },
   title: {
     fontSize: 46,
-    lineHeight: 50,
+    lineHeight: 52,
     fontWeight: '800',
     letterSpacing: -2,
+    textAlign: 'center',
   },
-  description: { fontSize: 16, lineHeight: 24, marginTop: 16 },
-  card: { padding: 20, borderRadius: 26, borderWidth: 1, marginTop: 28 },
-  account: { marginTop: 14 },
-  label: { fontSize: 18, fontWeight: '700' },
-  field: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minHeight: 54,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 14,
+  description: {
+    fontSize: 16,
+    lineHeight: 24,
     marginTop: 14,
+    textAlign: 'center',
   },
-  fieldText: { flex: 1, fontSize: 16 },
-  picks: { marginTop: 14 },
-  picksLabel: { fontSize: 13, marginBottom: 8 },
-  pickRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pick: {
-    borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    minHeight: 40,
-    justifyContent: 'center',
-  },
-  pickText: { fontSize: 14, fontWeight: '600' },
-  arrival: {
-    flexDirection: 'row',
+  actions: {
+    width: '100%',
+    maxWidth: 320,
+    marginTop: 28,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 16,
   },
-  optional: { fontSize: 13 },
-  note: { fontSize: 13, lineHeight: 19, marginTop: 8 },
-  skip: {
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  skipText: { fontSize: 15, fontWeight: '700' },
+  continue: { alignSelf: 'stretch' },
 });
