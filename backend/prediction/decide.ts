@@ -303,19 +303,24 @@ function decisionFor(
 type Step = (d: Decision) => Verdict | undefined;
 
 /**
- * The best slot among a pool worth waiting for. An Arrive by goal with no
- * deadline to check against trades time saved against arriving later. With a
- * deadline, or for least driving, the goal is just the most time saved,
- * among departures that still arrive in time.
+ * The best slot among a pool worth waiting for. Balance weighs arriving
+ * later against driving less. Arrive by weighs delay more heavily when the
+ * user has not entered a deadline.
  */
 function bestOf(
   d: Decision,
   pool: SlotPrediction[],
 ): SlotPrediction | undefined {
-  const weighsDelay = d.preferences.goal === 'arrive_by' && !d.deadline;
+  const goal = d.preferences.goal;
+  const delayWeight =
+    goal === 'balance'
+      ? ARRIVAL_DELAY_WEIGHT / 2
+      : goal === 'arrive_by' && !d.deadline
+      ? ARRIVAL_DELAY_WEIGHT
+      : 0;
   const score = (slot: SlotPrediction) => {
     const { saved, delay } = d.timing(slot);
-    return weighsDelay ? saved - ARRIVAL_DELAY_WEIGHT * delay : saved;
+    return saved - delayWeight * delay;
   };
   const worthWaiting = (slot: SlotPrediction) => {
     const { saved } = d.timing(slot);
@@ -417,6 +422,7 @@ const plannedDeparture: Step = d => {
     !deadline ||
     !latest ||
     !d.arrivesInTime(leaveNow) ||
+    goal === 'balance' ||
     (!far && goal !== 'arrive_by')
   ) {
     return undefined;
@@ -553,6 +559,9 @@ const steadyTraffic: Step = d => {
   const window = leaveWindow(d);
   if (
     !window ||
+    (d.preferences.goal === 'balance' &&
+      d.deadline &&
+      minutesBetween(d.start, d.deadline) <= HORIZON_MINUTES) ||
     window.slack < NO_RUSH_SLACK_MINUTES ||
     window.heavierLater >= d.minSavingsMinutes
   ) {

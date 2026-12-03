@@ -8,7 +8,12 @@ import {
 } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { departuresAround } from '../src/lib/departureWindow';
-import type { VerdictResponse } from '../src/api/types';
+import type { CommuteGoal, VerdictResponse } from '../src/api/types';
+import {
+  COMMUTE_GOALS,
+  DEFAULT_SETTINGS,
+  MIN_SAVINGS,
+} from '../src/lib/request';
 import {
   demoOrigin,
   expoDashboard,
@@ -55,6 +60,8 @@ type Departure = {
 };
 type Update = { before: Departure; after: Departure };
 type Preferences = {
+  goal: CommuteGoal;
+  minSavingsMinutes: number;
   theme: 'system' | 'light' | 'dark';
   home: 'next' | 'quick';
   departure: boolean;
@@ -124,6 +131,8 @@ const initial = (): Saved => ({
     { id: 'work', name: 'Work', address: 'Sacramento' },
   ],
   preferences: {
+    goal: 'balance',
+    minSavingsMinutes: DEFAULT_SETTINGS.minSavingsMinutes,
     theme: 'dark',
     home: 'next',
     departure: true,
@@ -768,6 +777,7 @@ export default function Prototype() {
   const fromQuery = resolvePlace(startingPlace);
   const toQuery = resolvePlace(trip.to.trim());
   const deadline = trip.arrival ? arrivalAt(trip) : undefined;
+  const { goal, minSavingsMinutes } = saved.preferences;
   const liveKey = JSON.stringify([tripKey, fromQuery, toQuery]);
   useEffect(() => {
     if (!livePreview || welcome || !toQuery) {
@@ -781,6 +791,7 @@ export default function Prototype() {
       toQuery,
       useCurrentLocation,
       deadline,
+      { goal, minSavingsMinutes },
       controller.signal,
       retryPermission,
     )
@@ -803,7 +814,9 @@ export default function Prototype() {
   }, [
     deadline,
     fromQuery,
+    goal,
     liveKey,
+    minSavingsMinutes,
     retry,
     toQuery,
     useCurrentLocation,
@@ -1706,6 +1719,40 @@ export default function Prototype() {
             onClick={() => setPage('alerts')}
           />
         </Section>
+        {livePreview && (
+          <>
+            <Section label="COMMUTE GOAL">
+              <div className="segmented">
+                {COMMUTE_GOALS.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    aria-pressed={goal === value}
+                    className={goal === value ? 'selected' : ''}
+                    onClick={() => changePreferences({ goal: value })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </Section>
+            <Section label="ONLY WAIT IF IT SAVES AT LEAST">
+              <div className="segmented">
+                {MIN_SAVINGS.map(minimum => (
+                  <button
+                    key={minimum}
+                    aria-pressed={minSavingsMinutes === minimum}
+                    className={minSavingsMinutes === minimum ? 'selected' : ''}
+                    onClick={() =>
+                      changePreferences({ minSavingsMinutes: minimum })
+                    }
+                  >
+                    {minimum} min
+                  </button>
+                ))}
+              </div>
+            </Section>
+          </>
+        )}
         <Section label="APPEARANCE">
           <div className="segmented">
             {(['system', 'light', 'dark'] as const).map(value => (

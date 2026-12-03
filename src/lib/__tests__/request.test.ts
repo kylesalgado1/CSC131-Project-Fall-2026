@@ -18,6 +18,7 @@ describe('buildRequest', () => {
       origin,
       destination,
       preferences: {
+        goal: 'balance',
         maxWaitMinutes: 60,
         minSavingsMinutes: 10,
       },
@@ -97,18 +98,22 @@ describe('buildRequest', () => {
     expect(request).not.toHaveProperty('leaveBy');
   });
 
-  it('has sensible defaults: a 10 minute minimum, no wait limit', () => {
-    expect(DEFAULT_SETTINGS).toEqual({ minSavingsMinutes: 10 });
+  it('defaults to Balance with a 10 minute minimum and no wait limit', () => {
+    expect(DEFAULT_SETTINGS).toEqual({
+      goal: 'balance',
+      minSavingsMinutes: 10,
+    });
   });
 
-  it('never sends a goal: the server works it out from the deadline', () => {
+  it('sends the chosen goal independently of the deadline', () => {
     const settings = {
       ...DEFAULT_SETTINGS,
+      goal: 'minimize_time' as const,
       arriveBy: { hour: 17, minute: 0 },
     };
     expect(
       buildRequest(origin, destination, settings, now).preferences,
-    ).not.toHaveProperty('goal');
+    ).toHaveProperty('goal', 'minimize_time');
   });
 
   describe('leave after', () => {

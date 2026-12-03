@@ -1,4 +1,4 @@
-import type { LatLng, VerdictResponse } from '../src/api/types';
+import type { LatLng, VerdictRequest, VerdictResponse } from '../src/api/types';
 
 export type DashboardMessage =
   | { type: 'account'; create?: boolean; onboarding?: boolean }
@@ -12,6 +12,7 @@ export type DashboardMessage =
       id: string;
       destination: LatLng;
       arriveBy?: string;
+      preferences?: VerdictRequest['preferences'];
       retryLocation?: boolean;
     };
 
@@ -27,6 +28,7 @@ const locationUnavailable =
 export function requestDeviceVerdict(
   destination: LatLng,
   arriveBy: string | undefined,
+  preferences: VerdictRequest['preferences'],
   signal: AbortSignal,
   retryLocation = false,
 ): Promise<VerdictResponse> {
@@ -72,6 +74,7 @@ export function requestDeviceVerdict(
         id,
         destination,
         arriveBy,
+        preferences,
         retryLocation,
       })
     ) {

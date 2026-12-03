@@ -1,4 +1,4 @@
-import type { Place, VerdictResponse } from '../src/api/types';
+import type { Place, VerdictRequest, VerdictResponse } from '../src/api/types';
 import { requestDeviceVerdict } from './dashboardHost';
 
 export const livePreview =
@@ -39,6 +39,7 @@ export async function previewVerdict(
   to: string,
   useCurrentLocation: boolean,
   arriveBy: number | undefined,
+  preferences: VerdictRequest['preferences'],
   signal: AbortSignal,
   retryLocation = false,
 ) {
@@ -51,6 +52,7 @@ export async function previewVerdict(
     return requestDeviceVerdict(
       { lat: destination.lat, lng: destination.lng },
       deadline,
+      preferences,
       signal,
       retryLocation,
     );
@@ -77,6 +79,7 @@ export async function previewVerdict(
       origin: { lat: fromLat, lng: fromLng },
       destination: { lat: toLat, lng: toLng },
       arriveBy: deadline,
+      preferences,
     }),
   });
 }

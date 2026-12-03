@@ -17,6 +17,7 @@ import {
 import { LocationError, MESSAGES } from '../location/errors';
 import { defaultAccounts } from '../auth/supabase';
 import { formatDuration, formatTime } from '../lib/format';
+import { COMMUTE_GOALS } from '../lib/request';
 import { reminderTime } from '../lib/waitPlan';
 import {
   notifyDepartureChange,
@@ -39,7 +40,7 @@ export function DashboardPreview() {
   async function fetchDeviceVerdict(
     message: Extract<DashboardMessage, { type: 'device-verdict' }>,
   ) {
-    const { destination, arriveBy, id } = message;
+    const { destination, arriveBy, id, preferences } = message;
     if (
       typeof id !== 'string' ||
       !/^\d{1,16}$/.test(id) ||
@@ -55,6 +56,8 @@ export function DashboardPreview() {
       return;
     }
 
+    const goal = COMMUTE_GOALS.find(({ value }) => value === preferences?.goal);
+    const minimum = preferences?.minSavingsMinutes;
     if (message.retryLocation === true) {
       allowLocationExplanationAgain();
     }
@@ -85,6 +88,16 @@ export function DashboardPreview() {
         origin: position,
         destination,
         arriveBy,
+        preferences: {
+          goal: goal?.value,
+          minSavingsMinutes:
+            typeof minimum === 'number' &&
+            Number.isInteger(minimum) &&
+            minimum >= 0 &&
+            minimum <= 180
+              ? minimum
+              : undefined,
+        },
       });
       sendDeviceReply({ id, verdict });
     } catch (error) {

@@ -559,7 +559,7 @@ describe('the answer', () => {
     expect(api.verdicts[0]).toMatchObject({
       origin: { lat: HOME.lat, lng: HOME.lng },
       destination: { lat: SAC_STATE.lat, lng: SAC_STATE.lng },
-      preferences: { minSavingsMinutes: 10 },
+      preferences: { goal: 'balance', minSavingsMinutes: 10 },
     });
     expect(api.verdicts[0].preferences).not.toHaveProperty('maxWaitMinutes');
     expect(allText(root)).toContain('Leave now');
@@ -585,9 +585,10 @@ describe('the answer', () => {
     expect(hasText(root, 'no wait limit · only if it saves 10 min')).toBe(true);
     press(root, 'Trip preferences');
     expect(hasText(root, 'LONGEST I WILL WAIT')).toBe(true);
-    // There is one aim, which follows from whether an Arrive by time is set.
-    expect(hasText(root, 'WHAT MATTERS TO ME')).toBe(false);
-    expect(hasText(root, 'Least driving')).toBe(false);
+    expect(hasText(root, 'COMMUTE GOAL')).toBe(true);
+    expect(hasText(root, 'Balance')).toBe(true);
+    expect(hasText(root, 'Less driving')).toBe(true);
+    expect(hasText(root, 'Arrive by')).toBe(true);
   });
 
   it('sends the preferences the user picks', async () => {
@@ -597,10 +598,21 @@ describe('the answer', () => {
     goTo(root, 'Settings');
     press(root, 'Trip preferences');
     press(root, '1 hr');
+    pressExact(root, 'Less driving');
     pressExact(root, '5 min');
     await flush(600);
     expect(api.verdicts[api.verdicts.length - 1].preferences).toEqual({
+      goal: 'minimize_time',
       maxWaitMinutes: 60,
+      minSavingsMinutes: 5,
+    });
+    await act(async () => {
+      renderer?.unmount();
+    });
+    const reopenedApi = backend([sampleResponse('leave_now', START)]);
+    await open(reopenedApi);
+    expect(reopenedApi.verdicts[0].preferences).toEqual({
+      goal: 'minimize_time',
       minSavingsMinutes: 5,
     });
   });

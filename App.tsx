@@ -54,6 +54,10 @@ import { resolveTime } from './src/lib/clockTime';
 import { formatTime } from './src/lib/format';
 import { DEFAULT_SETTINGS, VerdictSettings } from './src/lib/request';
 import { summarizeSettings } from './src/lib/settingsSummary';
+import {
+  loadVerdictSettings,
+  saveVerdictSettings,
+} from './src/lib/verdictSettingsStorage';
 import { allowLocationExplanationAgain } from './src/location/currentLocation';
 import { LocationError } from './src/location/errors';
 import {
@@ -136,7 +140,11 @@ function Screen({
   } = useTrip();
   const [source, setSource] = useState<VerdictSource>(initialSource);
   const { account } = useAccount(accounts);
-  const [settings, setSettings] = useState<VerdictSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings, settingsReady] = useStored<VerdictSettings>(
+    loadVerdictSettings,
+    saveVerdictSettings,
+    DEFAULT_SETTINGS,
+  );
   const [alertSettings, setAlerts] = useStored(
     loadAlertSettings,
     saveAlertSettings,
@@ -226,7 +234,7 @@ function Screen({
   const state = useVerdict({
     source,
     trip:
-      source === 'live' && welcome !== false
+      source === 'live' && (welcome !== false || !settingsReady)
         ? { ...homeTrip, to: undefined }
         : homeTrip,
     settings: homeSettings,
