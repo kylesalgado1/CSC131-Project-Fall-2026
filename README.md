@@ -44,7 +44,7 @@ WAIT_IT_OUT_LIVE_PREVIEW=1 npm run web
 EXPO_PUBLIC_DASHBOARD_PREVIEW=1 npm start -- --lan --go
 ```
 
-Scan the Expo Go QR code while your phone is on the same Wi-Fi as the computer. The app opens the existing dashboard from port 8082. You can also open `http://localhost:8082/?live=1` in a desktop browser. Search and departure recommendations use the backend. The default start is Suisun City, and you can enter a different origin in trip setup. The route drawing and reminder controls are previews.
+Scan the Expo Go QR code while your phone is on the same Wi-Fi as the computer. The app opens the existing dashboard from port 8082. You can also open `http://localhost:8082/?live=1` in a desktop browser. Search and departure recommendations use the backend. Expo Go can use your device location with permission or a starting address you enter. The desktop preview uses Suisun City by default. The route drawing is schematic. In Expo Go, confirmed departures can schedule device reminders and receive change alerts while the dashboard refreshes. The Account entry opens the native account screen when the Supabase client variables below are configured. The browser-only preview simulates reminders.
 
 ### Try the verdict screen
 

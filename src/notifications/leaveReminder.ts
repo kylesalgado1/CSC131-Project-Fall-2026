@@ -117,3 +117,31 @@ export async function notifyDepartureChange(body: string): Promise<void> {
     sendingChange = false;
   }
 }
+
+const DASHBOARD_REMINDER_KEY = 'waitItOut.dashboardReminderId.v1';
+let dashboardReminderQueue = Promise.resolve();
+let dashboardReminderId: string | undefined;
+
+/** Replace the one reminder managed by the Expo dashboard. */
+export function setDashboardReminder(at?: Date, body?: string): Promise<void> {
+  const update = async () => {
+    const previous =
+      dashboardReminderId ??
+      (await AsyncStorage.getItem(DASHBOARD_REMINDER_KEY).catch(() => null));
+    if (previous) {
+      await cancelLeaveReminder(previous);
+      dashboardReminderId = undefined;
+      await AsyncStorage.removeItem(DASHBOARD_REMINDER_KEY).catch(() => {});
+    }
+    if (at && body && at.getTime() > Date.now()) {
+      dashboardReminderId = await scheduleLeaveReminder(at, body);
+      await AsyncStorage.setItem(
+        DASHBOARD_REMINDER_KEY,
+        dashboardReminderId,
+      ).catch(() => {});
+    }
+  };
+  const result = dashboardReminderQueue.then(update);
+  dashboardReminderQueue = result.catch(() => {});
+  return result;
+}

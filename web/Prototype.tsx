@@ -1,14 +1,18 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { departuresAround } from '../src/lib/departureWindow';
 import type { VerdictResponse } from '../src/api/types';
 import {
   demoOrigin,
+  expoDashboard,
   livePreview,
   previewPlaces,
   previewVerdict,
 } from './previewApi';
+import { DashboardLocationError, sendDashboardMessage } from './dashboardHost';
 import './prototype.css';
+
+const REMINDER_LEADS = [5, 10, 15];
 
 type Tab = 'home' | 'trips' | 'settings';
 type Page = 'main' | 'predictions' | 'edit' | 'places' | 'alerts';
@@ -47,6 +51,7 @@ type Preferences = {
   theme: 'system' | 'light' | 'dark';
   home: 'next' | 'quick';
   departure: boolean;
+  reminderLead: number;
   traffic: boolean;
   delay: boolean;
 };
@@ -65,7 +70,8 @@ type Saved = {
 const KEY = livePreview
   ? 'waitItOut.livePrototype.v1'
   : 'waitItOut.localPrototype.v2';
-const CURRENT_LOCATION = livePreview ? demoOrigin : 'Current location';
+const CURRENT_LOCATION =
+  livePreview && !expoDashboard ? demoOrigin : 'Current location';
 const samplePlaces = [
   { name: 'Sacramento State', address: '6000 J St, Sacramento' },
   {
@@ -114,6 +120,7 @@ const initial = (): Saved => ({
     theme: 'dark',
     home: 'next',
     departure: true,
+    reminderLead: 10,
     traffic: true,
     delay: true,
   },
@@ -137,6 +144,7 @@ function read(): Saved {
       return {
         ...initial(),
         ...saved,
+        preferences: { ...initial().preferences, ...saved.preferences },
         recentTrips: Array.isArray(saved.recentTrips)
           ? saved.recentTrips
               .filter(
@@ -231,7 +239,7 @@ function recommend(date: string, arrival: string, now: number): Departure {
     at: Math.max(now + 5 * 60000, preferred),
     drive: 35,
     confirmed: false,
-    reminder: 5,
+    reminder: 10,
   };
 }
 
@@ -266,6 +274,12 @@ function Icon({ name, size = 22 }: { name: string; size?: number }) {
     car: (
       <>
         <path d="m4 10 2-6h12l2 6M3 10h18v8H3zM5 18v3m14-3v3M7 14h1m8 0h1" />
+      </>
+    ),
+    person: (
+      <>
+        <circle cx="12" cy="8" r="3" />
+        <path d="M5 21v-2a7 7 0 0 1 14 0v2" />
       </>
     ),
     bell: (
@@ -632,7 +646,7 @@ export default function Prototype() {
   const [draft, setDraft] = useState<Trip>(defaultTrip);
   const [editMode, setEditMode] = useState<'quick' | 'schedule'>('quick');
   const [reminderOpen, setReminderOpen] = useState(false);
-  const [reminderDraft, setReminderDraft] = useState(5);
+  const [reminderDraft, setReminderDraft] = useState(10);
   const [chart, setChart] = useState(false);
   const [toast, setToast] = useState('');
   const [viewport, setViewport] = useState<
@@ -731,41 +745,85 @@ export default function Prototype() {
     key: string;
     response?: VerdictResponse;
     error?: string;
+    locationError?: boolean;
   }>();
   const [retry, setRetry] = useState(0);
+  const retryLocation = useRef(false);
   const startingPlace = trip.from.trim();
-  const useDemoOrigin =
-    startingPlace === demoOrigin || startingPlace === 'Current location';
+  const useCurrentLocation =
+    startingPlace === 'Current location' ||
+    (!expoDashboard && startingPlace === demoOrigin);
+  const useDemoOrigin = useCurrentLocation && !expoDashboard;
   const resolvePlace = (name: string) =>
     saved.places.find(place => place.name.toLowerCase() === name.toLowerCase())
       ?.address ?? name;
   const fromQuery = resolvePlace(startingPlace);
   const toQuery = resolvePlace(trip.to.trim());
   const deadline = trip.arrival ? arrivalAt(trip) : undefined;
-  const liveKey = JSON.stringify([tripKey, fromQuery, toQuery, retry]);
+  const liveKey = JSON.stringify([tripKey, fromQuery, toQuery]);
   useEffect(() => {
     if (!livePreview || welcome || !toQuery) {
       return;
     }
     const controller = new AbortController();
+    const retryPermission = retryLocation.current;
+    retryLocation.current = false;
     previewVerdict(
       fromQuery,
       toQuery,
-      useDemoOrigin,
+      useCurrentLocation,
       deadline,
       controller.signal,
+      retryPermission,
     )
-      .then(response => setLiveResult({ key: liveKey, response }))
+      .then(response => {
+        if (!controller.signal.aborted) {
+          setLiveResult({ key: liveKey, response });
+        }
+      })
       .catch(error => {
         if (!controller.signal.aborted) {
-          setLiveResult({ key: liveKey, error: error.message });
+          setLiveResult(current => ({
+            key: liveKey,
+            response: current?.key === liveKey ? current.response : undefined,
+            error: error.message,
+            locationError: error instanceof DashboardLocationError,
+          }));
         }
       });
     return () => controller.abort();
-  }, [deadline, fromQuery, liveKey, toQuery, useDemoOrigin, welcome]);
+  }, [
+    deadline,
+    fromQuery,
+    liveKey,
+    retry,
+    toQuery,
+    useCurrentLocation,
+    welcome,
+  ]);
+  useEffect(() => {
+    if (!livePreview || welcome || !toQuery) {
+      return;
+    }
+    const refresh = () => {
+      if (document.visibilityState === 'visible') {
+        setRetry(value => value + 1);
+      }
+    };
+    const interval = window.setInterval(refresh, 5 * 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [toQuery, welcome]);
   const liveTrip = liveResult?.key === liveKey ? liveResult : undefined;
   const liveVerdict = liveTrip?.response?.verdict;
-  const trafficNotice = saved.departureTrip === tripKey ? saved.notice : null;
+  const savedTripMatches =
+    saved.departureTrip === (livePreview ? liveKey : tripKey) ||
+    (livePreview &&
+      saved.departureTrip?.startsWith(liveKey.slice(0, -1) + ','));
+  const trafficNotice = savedTripMatches ? saved.notice : null;
   const [estimateAnchor, setEstimateAnchor] = useState(Date.now);
   const sampleEstimate = useMemo(
     () =>
@@ -784,18 +842,97 @@ export default function Prototype() {
         drive: liveVerdict.recommended.driveMinutes,
       }
     : sampleEstimate;
-  const matchingDeparture =
-    saved.departureTrip === (livePreview ? liveKey : tripKey)
-      ? saved.departure
-      : null;
+  const matchingDeparture = savedTripMatches ? saved.departure : null;
   const departure =
     matchingDeparture?.confirmed ||
     (matchingDeparture && matchingDeparture.at > now)
       ? matchingDeparture
       : {
           ...estimate,
-          reminder: matchingDeparture?.reminder ?? estimate.reminder,
+          reminder:
+            matchingDeparture?.reminder ?? saved.preferences.reminderLead,
         };
+  const reminderAt =
+    !welcome &&
+    departure.confirmed &&
+    saved.preferences.departure &&
+    REMINDER_LEADS.includes(departure.reminder)
+      ? departure.at
+      : undefined;
+  const reminderDrive = reminderAt ? departure.drive : undefined;
+  const reminderLead = reminderAt ? departure.reminder : undefined;
+  useEffect(() => {
+    if (expoDashboard) {
+      sendDashboardMessage({
+        type: 'reminder',
+        departure:
+          reminderAt &&
+          reminderDrive !== undefined &&
+          reminderLead !== undefined
+            ? { at: reminderAt, drive: reminderDrive, lead: reminderLead }
+            : undefined,
+      });
+    }
+  }, [reminderAt, reminderDrive, reminderLead]);
+  useEffect(() => {
+    const showError = (event: Event) =>
+      setToast((event as CustomEvent<string>).detail);
+    window.addEventListener('dashboard-reminder-error', showError);
+    return () =>
+      window.removeEventListener('dashboard-reminder-error', showError);
+  }, []);
+  const previousRecommendation = useRef<{ key: string; at: number }>(undefined);
+  useEffect(() => {
+    if (!liveVerdict || liveVerdict.action === 'no_rush') {
+      previousRecommendation.current = undefined;
+      return;
+    }
+    const after = Date.parse(liveVerdict.recommended.departAt);
+    const previous = previousRecommendation.current;
+    previousRecommendation.current = { key: liveKey, at: after };
+    if (
+      !previous ||
+      previous.key !== liveKey ||
+      Math.abs(after - previous.at) < 600_000 ||
+      !saved.preferences.traffic ||
+      !matchingDeparture?.confirmed ||
+      matchingDeparture.at !== previous.at
+    ) {
+      return;
+    }
+    const updated = {
+      ...matchingDeparture,
+      at: after,
+      drive: liveVerdict.recommended.driveMinutes,
+    };
+    setSaved(current =>
+      current.departure === matchingDeparture
+        ? {
+            ...current,
+            departure: updated,
+            notice: { before: matchingDeparture, after: updated },
+          }
+        : current,
+    );
+    if (
+      expoDashboard &&
+      saved.preferences.departure &&
+      REMINDER_LEADS.includes(matchingDeparture.reminder)
+    ) {
+      sendDashboardMessage({
+        type: 'departure-change',
+        before: previous.at,
+        after,
+      });
+    }
+  }, [
+    liveKey,
+    liveVerdict,
+    matchingDeparture,
+    saved.preferences.departure,
+    saved.preferences.traffic,
+  ]);
+
   const validDeparture = departure.at > now;
   const minutes = Math.max(0, Math.ceil((departure.at - now) / 60000));
   const countdown =
@@ -931,7 +1068,11 @@ export default function Prototype() {
     }));
     setPage('main');
     setTab('home');
-    setToast('Departure confirmed. Reminder is simulated.');
+    setToast(
+      expoDashboard
+        ? 'Departure confirmed.'
+        : 'Departure confirmed. Reminder is simulated.',
+    );
   }
   function simulateTraffic() {
     if (livePreview || !trip.to || !departure.confirmed || !validDeparture) {
@@ -965,7 +1106,7 @@ export default function Prototype() {
     setReminderOpen(true);
   }
   const reminderLabel =
-    departure.reminder < 0
+    !saved.preferences.departure || departure.reminder < 0
       ? 'Off'
       : departure.reminder === 0
       ? 'At departure'
@@ -1108,8 +1249,28 @@ export default function Prototype() {
               setSaved(current => ({ ...current, welcomed: true }));
             }}
           >
-            Explore first
+            Continue as guest
           </button>
+          {expoDashboard && (
+            <div className="welcome-account-actions">
+              <button
+                type="button"
+                className="text-button"
+                onClick={() =>
+                  sendDashboardMessage({ type: 'account', create: true })
+                }
+              >
+                Create an account
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => sendDashboardMessage({ type: 'account' })}
+              >
+                Sign in
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -1167,7 +1328,10 @@ export default function Prototype() {
                 <>
                   <button
                     className="primary"
-                    onClick={() => setRetry(value => value + 1)}
+                    onClick={() => {
+                      retryLocation.current = Boolean(liveTrip.locationError);
+                      setRetry(value => value + 1);
+                    }}
                   >
                     Try again
                   </button>
@@ -1177,7 +1341,9 @@ export default function Prototype() {
                       editTrip(trip.id === 'quick' ? 'quick' : 'schedule', trip)
                     }
                   >
-                    Edit trip
+                    {liveTrip.locationError
+                      ? 'Choose a starting address'
+                      : 'Edit trip'}
                   </button>
                 </>
               )}
@@ -1190,11 +1356,8 @@ export default function Prototype() {
                     <Icon name="car" size={20} />
                   </span>
                   <div>
-                    <strong>Traffic has picked up</strong>
-                    <p>
-                      Departure moved to {time(trafficNotice.after.at)}. Your
-                      reminder moved too.
-                    </p>
+                    <strong>Departure time changed</strong>
+                    <p>Departure moved to {time(trafficNotice.after.at)}.</p>
                   </div>
                   <button onClick={undoUpdate}>Undo</button>
                 </aside>
@@ -1296,7 +1459,7 @@ export default function Prototype() {
                   {livePreview
                     ? `Backend estimate${
                         useDemoOrigin ? ' · Suisun City demo start' : ''
-                      } · Reminder preview only`
+                      }${expoDashboard ? '' : ' · Reminder preview only'}`
                     : 'Sample estimate · Reminder preview only'}
                 </small>
               </section>
@@ -1332,6 +1495,19 @@ export default function Prototype() {
                 >
                   See traffic predictions <Icon name="arrow" size={16} />
                 </button>
+                {livePreview && (
+                  <button
+                    className="text-button"
+                    onClick={() => setRetry(value => value + 1)}
+                  >
+                    Refresh traffic
+                  </button>
+                )}
+                {liveTrip?.error && (
+                  <p className="subtle-note" role="status">
+                    {liveTrip.error}
+                  </p>
+                )}
               </section>
               {trip.id === 'quick' && (
                 <button
@@ -1608,6 +1784,15 @@ export default function Prototype() {
           <p>A few preferences. A smoother routine.</p>
         </header>
         <Section>
+          {expoDashboard && (
+            <Row
+              title="Account"
+              detail="Create an account or sign in"
+              icon="person"
+              onClick={() => sendDashboardMessage({ type: 'account' })}
+            />
+          )}
+
           <Row
             title="Saved places"
             detail={`${saved.places.length} saved places`}
@@ -1688,8 +1873,11 @@ export default function Prototype() {
           <div className="about-preview">
             <span className="demo-tag">LOCAL PROTOTYPE</span>
             <p>
-              Sample maps, drive times, and reminders. No live traffic, location
-              tracking, account, or real notifications.
+              {expoDashboard
+                ? 'Live traffic estimates and device reminders. Routes are schematic.'
+                : livePreview
+                ? 'Live traffic estimates. Routes are schematic and reminders are simulated.'
+                : 'Sample maps, drive times, and reminders.'}
             </p>
             <button
               className="text-button"
@@ -1770,7 +1958,7 @@ export default function Prototype() {
                   setDraft(current => ({ ...current, from: CURRENT_LOCATION }))
                 }
               >
-                {livePreview
+                {livePreview && !expoDashboard
                   ? 'Use Suisun City demo start'
                   : 'Use current location'}
               </button>
@@ -2136,7 +2324,17 @@ export default function Prototype() {
               description="A nudge before it’s time to go."
               value={saved.preferences.departure}
               onChange={() =>
-                changePreferences({ departure: !saved.preferences.departure })
+                setSaved(current => ({
+                  ...current,
+                  preferences: {
+                    ...current.preferences,
+                    departure: !current.preferences.departure,
+                  },
+                  departure:
+                    current.preferences.departure && current.departure
+                      ? { ...current.departure, reminder: -1 }
+                      : current.departure,
+                }))
               }
             />
             <Toggle
@@ -2149,13 +2347,43 @@ export default function Prototype() {
             />
             <Toggle
               title="Delay alerts"
-              description="A heads-up if you may arrive late."
+              description="Save your preference for future delay notifications."
               value={saved.preferences.delay}
               onChange={() =>
                 changePreferences({ delay: !saved.preferences.delay })
               }
             />
           </Section>
+          {saved.preferences.departure && (
+            <Section label="REMIND ME BEFORE DEPARTURE">
+              <div className="segmented">
+                {REMINDER_LEADS.map(lead => (
+                  <button
+                    key={lead}
+                    aria-pressed={saved.preferences.reminderLead === lead}
+                    className={
+                      saved.preferences.reminderLead === lead ? 'selected' : ''
+                    }
+                    onClick={() =>
+                      setSaved(current => ({
+                        ...current,
+                        preferences: {
+                          ...current.preferences,
+                          reminderLead: lead,
+                        },
+                        departure:
+                          current.departure && current.departure.reminder >= 0
+                            ? { ...current.departure, reminder: lead }
+                            : current.departure,
+                      }))
+                    }
+                  >
+                    {lead} min
+                  </button>
+                ))}
+              </div>
+            </Section>
+          )}
           {!livePreview && (
             <Section label="AUTOMATIC DEPARTURE UPDATES">
               <div className="about-preview">
@@ -2175,8 +2403,9 @@ export default function Prototype() {
             </Section>
           )}
           <p className="subtle-note">
-            These controls save your preferences only. This local prototype does
-            not send notifications.
+            {expoDashboard
+              ? 'Departure reminders and traffic updates use device notifications.'
+              : 'This browser preview simulates notifications.'}
           </p>
         </div>
       </div>
@@ -2185,7 +2414,12 @@ export default function Prototype() {
   return (
     <div className={`prototype-workspace ${dark ? 'dark-preview' : ''}`}>
       <header className="preview-toolbar" inert={modalOpen}>
-        <a href={livePreview ? '/?live=1' : '/'} className="preview-wordmark">
+        <a
+          href={
+            expoDashboard ? '/?live=1&expo=1' : livePreview ? '/?live=1' : '/'
+          }
+          className="preview-wordmark"
+        >
           <Icon name="car" size={18} /> Wait It Out{' '}
           <span>{livePreview ? 'Live preview' : 'Web demo'}</span>
         </a>
@@ -2316,7 +2550,7 @@ export default function Prototype() {
                 </button>
               </div>
               <p>A little nudge before you hit the road.</p>
-              {[0, 5, 10, 15, -1].map(value => (
+              {[...REMINDER_LEADS, -1].map(value => (
                 <label key={value} className="reminder-choice">
                   <span>
                     {value < 0
@@ -2350,7 +2584,9 @@ export default function Prototype() {
                 Save reminder <Icon name="check" size={17} />
               </button>
               <small className="demo-footnote">
-                Local preview · No real notification
+                {expoDashboard
+                  ? 'Uses device notifications'
+                  : 'Browser preview · Simulated notification'}
               </small>
             </section>
           </div>
@@ -2452,7 +2688,9 @@ export default function Prototype() {
       </main>
       <footer className="studio-footer">
         {livePreview
-          ? 'Backend traffic estimates · Schematic routes · Simulated reminders'
+          ? expoDashboard
+            ? 'Backend traffic estimates · Schematic routes · Device reminders'
+            : 'Backend traffic estimates · Schematic routes · Simulated reminders'
           : 'Sample locations, routes and traffic · Simulated reminders · Saved in this browser'}
       </footer>
     </div>

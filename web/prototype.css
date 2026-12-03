@@ -1482,6 +1482,12 @@ legend {
   font-size: 10px;
   margin-top: 6px;
 }
+.welcome-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
+}
 .welcome-page .welcome-skip {
   display: flex;
   margin: 15px auto 0;
