@@ -3,6 +3,11 @@ import { Account, AccountService } from '../../auth/accounts';
 import { hasText, pressable, press, typeInto } from '../../testing';
 import { Welcome } from '../Welcome';
 
+jest.mock(
+  'react-native-safe-area-context',
+  () => require('react-native-safe-area-context/jest/mock').default,
+);
+
 const SAM: Account = { id: 'u1', email: 'sam@example.com' };
 
 /** An account server in memory that confirms sign-ups by email. */
@@ -67,6 +72,8 @@ describe('Welcome', () => {
     expect(hasText(root, 'check your inbox')).toBe(true);
     expect(onFinish).not.toHaveBeenCalled();
 
+    press(root, 'Back to welcome');
+    expect(hasText(root, 'check your inbox')).toBe(false);
     press(root, 'Continue as guest');
     expect(onFinish).toHaveBeenCalled();
   });
@@ -76,6 +83,9 @@ describe('Welcome', () => {
     press(root, 'Sign in');
     await act(async () => {});
     expect(hasText(root, 'Forgot password?')).toBe(true);
+    typeInto(root, 'Email', SAM.email!);
+    press(root, 'Back to welcome');
+    expect(hasText(root, 'Forgot password?')).toBe(false);
   });
 
   it('leaves accounts out when the build has no account server', async () => {

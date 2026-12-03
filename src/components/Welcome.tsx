@@ -4,7 +4,8 @@ import { Place } from '../api/types';
 import { AccountService } from '../auth/accounts';
 import { ClockTime, formatClockTime, suggestedTime } from '../lib/clockTime';
 import { QUICK_PICKS } from '../trip/quickPicks';
-import { AccountMode, AccountPanel } from './AccountPanel';
+import { AccountMode } from './AccountPanel';
+import { AccountScreen } from './AccountScreen';
 import { Icon } from './Icon';
 import { TimePickerSheet } from './TimePickerSheet';
 import { useTheme } from './theme';
@@ -155,29 +156,29 @@ export function Welcome({
             { backgroundColor: theme.card, borderColor: theme.border },
           ]}
         >
-          {accountMode ? (
-            <AccountPanel accounts={accounts} initialMode={accountMode} />
-          ) : (
-            <>
-              <Text style={[styles.label, { color: theme.text }]}>
-                Account (optional)
-              </Text>
-              <Text style={[styles.note, { color: theme.muted }]}>
-                You can plan trips and save places as a guest.
-              </Text>
-              <Button
-                kind="secondary"
-                label="+ Create an account"
-                onPress={() => setAccountMode('sign_up')}
-              />
-              <TextButton
-                label="Sign in"
-                onPress={() => setAccountMode('sign_in')}
-              />
-            </>
-          )}
+          <Text style={[styles.label, { color: theme.text }]}>
+            Account (optional)
+          </Text>
+          <Text style={[styles.note, { color: theme.muted }]}>
+            You can plan trips and save places as a guest.
+          </Text>
+          <Button
+            kind="secondary"
+            label="+ Create an account"
+            onPress={() => setAccountMode('sign_up')}
+          />
+          <TextButton
+            label="Sign in"
+            onPress={() => setAccountMode('sign_in')}
+          />
         </View>
       ) : null}
+      <AccountScreen
+        accounts={accounts}
+        mode={accountMode}
+        backLabel="Back to welcome"
+        onClose={() => setAccountMode(undefined)}
+      />
       <TimePickerSheet
         visible={pickingTime}
         title="Arrive by"

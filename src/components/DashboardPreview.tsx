@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
@@ -22,14 +22,13 @@ import {
   notifyDepartureChange,
   setDashboardReminder,
 } from '../notifications/leaveReminder';
-import { AccountMode, AccountPanel } from './AccountPanel';
-import { useTheme } from './theme';
+import { AccountMode } from './AccountPanel';
+import { AccountScreen } from './AccountScreen';
 
 export function DashboardPreview() {
   const host = Constants.expoConfig?.hostUri?.split(':')[0] ?? 'localhost';
   const origin = `http://${host}:8082`;
   const url = `${origin}/?live=1&expo=1`;
-  const theme = useTheme();
   const web = useRef<WebView<object>>(null);
   const pendingLocation = useRef<
     ReturnType<typeof getCurrentLocation> | undefined
@@ -176,39 +175,12 @@ export function DashboardPreview() {
           }
           onMessage={onMessage}
         />
-        <Modal
-          visible={accountMode !== undefined}
-          animationType="slide"
-          onRequestClose={() => setAccountMode(undefined)}
-        >
-          <SafeAreaView
-            style={[styles.container, { backgroundColor: theme.background }]}
-          >
-            <ScrollView
-              contentContainerStyle={styles.account}
-              keyboardShouldPersistTaps="handled"
-            >
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setAccountMode(undefined)}
-              >
-                <Text style={{ color: theme.accent }}>Back to dashboard</Text>
-              </Pressable>
-              <Text
-                accessibilityRole="header"
-                style={[styles.heading, { color: theme.text }]}
-              >
-                Account
-              </Text>
-              {accountMode && (
-                <AccountPanel
-                  accounts={defaultAccounts()}
-                  initialMode={accountMode}
-                />
-              )}
-            </ScrollView>
-          </SafeAreaView>
-        </Modal>
+        <AccountScreen
+          accounts={accountMode ? defaultAccounts() : undefined}
+          mode={accountMode}
+          backLabel="Back to dashboard"
+          onClose={() => setAccountMode(undefined)}
+        />
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -216,6 +188,4 @@ export function DashboardPreview() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#10151f' },
-  account: { padding: 24, gap: 16 },
-  heading: { fontSize: 26, fontWeight: '700' },
 });
