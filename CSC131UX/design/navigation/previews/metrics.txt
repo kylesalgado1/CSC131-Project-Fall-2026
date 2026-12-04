@@ -1,0 +1,5 @@
+icon            ink w   ink h   center x  center y  coverage
+TabMap           22.08   19.08    +0.00     +0.00   0.409
+TabCalendar      21.25   19.54    +0.21     -0.06   0.363
+TabSettings      22.08   19.25    +0.00     +0.00   0.272
+bar at 390 pt: 292.5 x 58 pt, radius 20, indicator 94.2 x 48 pt, radius 15

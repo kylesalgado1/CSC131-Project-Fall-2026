@@ -135,7 +135,7 @@ final class LiveModeUITests: XCTestCase {
     // MARK: - Navigation
 
     private func openTab(_ name: String) {
-        let tab = app.tabBars.firstMatch.buttons[name]
+        let tab = app.floatingTabBar.buttons[name]
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "The \(name) tab is shown")
         tab.tap()
     }
@@ -435,7 +435,7 @@ final class FixtureBackendEndToEndUITests: XCTestCase {
         if done.waitForExistence(timeout: 3) {
             done.tap()
         }
-        let settings = app.tabBars.firstMatch.buttons["Settings"]
+        let settings = app.floatingTabBar.buttons["Settings"]
         guard settings.waitForExistence(timeout: 10) else { return }
         settings.tap()
         guard app.navigationBars["Settings"].waitForExistence(timeout: 10) else { return }
@@ -496,7 +496,7 @@ final class FixtureBackendEndToEndUITests: XCTestCase {
     // MARK: - Navigation
 
     private func openTab(_ name: String) {
-        let tab = app.tabBars.firstMatch.buttons[name]
+        let tab = app.floatingTabBar.buttons[name]
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "The \(name) tab is shown")
         tab.tap()
     }

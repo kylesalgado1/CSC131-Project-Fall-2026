@@ -48,12 +48,12 @@ final class MapScenarioUITests: XCTestCase {
         let message = element("map.nextTripDeparture.message")
         let retry = app.buttons["map.nextTripDeparture.retry"]
 
-        app.tabBars.firstMatch.buttons["Map"].tap()
+        app.floatingTabBar.buttons["Map"].tap()
         let normal = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "7:15", "10:15")
         wait(for: [expectation(for: normal, evaluatedWith: leaveHome)], timeout: 10)
 
         chooseScenario("error")
-        app.tabBars.firstMatch.buttons["Map"].tap()
+        app.floatingTabBar.buttons["Map"].tap()
         XCTAssertTrue(retry.waitForExistence(timeout: 10), "A failed estimate offers Try Again")
         XCTAssertTrue(message.label.contains("could not be loaded"), message.label)
         XCTAssertFalse(leaveHome.exists, "No time is shown for a failed estimate")
@@ -62,22 +62,22 @@ final class MapScenarioUITests: XCTestCase {
         XCTAssertTrue(retry.waitForExistence(timeout: 10), "The Error scenario keeps failing until another scenario is chosen")
 
         chooseScenario("unavailable")
-        app.tabBars.firstMatch.buttons["Map"].tap()
+        app.floatingTabBar.buttons["Map"].tap()
         let unavailable = NSPredicate(format: "label CONTAINS %@", "no estimate")
         wait(for: [expectation(for: unavailable, evaluatedWith: message)], timeout: 10)
         XCTAssertFalse(retry.exists, "No Try Again when the provider simply has no estimate")
 
         chooseScenario("slow")
-        app.tabBars.firstMatch.buttons["Map"].tap()
+        app.floatingTabBar.buttons["Map"].tap()
         let slow = NSPredicate(format: "(label CONTAINS %@ OR label CONTAINS %@) AND NOT (label CONTAINS %@)", "6:45", "9:45", "out of date")
         wait(for: [expectation(for: slow, evaluatedWith: leaveHome)], timeout: 15)
         XCTAssertTrue(element("map.nextTripSimulation").label.contains("Slow"))
 
-        app.tabBars.firstMatch.buttons["Settings"].tap()
+        app.floatingTabBar.buttons["Settings"].tap()
         let reset = revealSettingsElement(app.buttons["settings.resetTesting"])
         XCTAssertTrue(reset.isEnabled)
         reset.tap()
-        app.tabBars.firstMatch.buttons["Map"].tap()
+        app.floatingTabBar.buttons["Map"].tap()
         wait(for: [expectation(for: normal, evaluatedWith: leaveHome)], timeout: 15)
     }
 
@@ -126,7 +126,7 @@ final class MapScenarioUITests: XCTestCase {
     }
 
     private func loadSampleSchedule() {
-        app.tabBars.firstMatch.buttons["Settings"].tap()
+        app.floatingTabBar.buttons["Settings"].tap()
         let load = app.buttons["settings.loadSamplesButton"]
         XCTAssertTrue(load.waitForExistence(timeout: 10))
         load.tap()
@@ -135,7 +135,7 @@ final class MapScenarioUITests: XCTestCase {
     }
 
     private func chooseScenario(_ rawValue: String) {
-        app.tabBars.firstMatch.buttons["Settings"].tap()
+        app.floatingTabBar.buttons["Settings"].tap()
         let row = revealSettingsElement(app.buttons["settings.testScenario." + rawValue])
         row.tap()
         let selected = NSPredicate(format: "isSelected == true")

@@ -299,6 +299,44 @@ in `docs/BACKEND_INTEGRATION.md`.
   `LiveModeUITests.swift`) repeat every `placeSearch` identifier; no UI test reads
   `map.tripBar` or `map.stylePicker` yet.
 
+## Floating tab bar rules (2026-12-03)
+- `WaitItOutRootView` keeps its `TabView` (per-tab state and navigation stacks, bound to
+  `model.selectedTab`) with the system bar hidden, and draws `FloatingTabBar` over it. Change
+  tabs only through `model.selectedTab`; do not add a second selection state or a custom
+  container that replaces the `TabView`.
+- The bar's geometry lives only in `FloatingTabBarLayout` (tested in
+  `FloatingTabBarLayoutTests`): 75% of the width within 264 to 400 points, height 58, corner
+  radius 20, indicator inset 5 with the concentric radius 15, three equal segments that are
+  also the touch targets, and the bottom placement above the home indicator. Views only place
+  what it returns. `scripts/blender/build_navigation_assets.py` reads these constants from the
+  Swift file by name, so rename or remove one only together with the script.
+- The screens keep the bar's space through `TabBarSafeArea`, which sets the tab bar controller's
+  `additionalSafeAreaInsets`. SwiftUI's `safeAreaInset` and `safeAreaPadding` on the tab content
+  or the `TabView` do not reach the screens' navigation stacks. Do not add bottom padding for
+  the bar inside a screen.
+- Keep the material: Liquid Glass (`glassEffect(.regular)`) on iOS 26 and later, the bar
+  material (`Material.bar`) before, with no shadow, gradient, or glow. Keep the glass call
+  inside `#if compiler(>=6.2)`: `#available` alone does not let Xcode 16 build it. The
+  indicator is `secondarySystemFill`; the selected tab takes the tint, the others the primary
+  color on iOS 26 and later and system gray before, as the system bar did. Its movement is
+  dropped under Reduce Motion. Icons and labels keep a fixed size, as the system bar's did.
+- Accessibility goes through `TabBarAccessibility`: one UIKit container with the tab bar trait
+  and the identifier `AccessibilityID.tabBar` ("tabBar"), holding exactly three elements
+  labeled Map, Calendar, and Settings, the selected one marked selected. The drawn buttons are
+  hidden from accessibility. UI tests find the bar through `app.floatingTabBar`
+  (`WaitItOutUXPrototypeUITests/TabBarQuery.swift`), never `app.tabBars`: XCTest lists the bar
+  as type Other.
+- The three tab elements' frames (`TabBarAccessibility.elementFrames`) must cover the whole
+  bar, ends included. A gap lets accessibility hit tests (VoiceOver, XCTest) reach the content
+  scrolled behind the bar while real taps there land on the bar.
+- Choosing the selected tab again scrolls it to the top through `TabBarLink`, as the system
+  bar did. Keep that path for taps and for VoiceOver's activate.
+- Tab icons are the `TabMap`, `TabCalendar`, and `TabSettings` template imagesets in
+  `Resources/Navigation.xcassets`, exported by the Blender script from
+  `design/navigation/WaitItOutNavigation.blend` (26 x 26 points, 1x/2x/3x, alpha only). Change
+  an icon in the script and run it again (see `design/navigation/README.md`); do not edit the
+  PNGs by hand or replace them with system symbols.
+
 ## Handoff rules (from step 0008)
 - `docs/TEAM_INTEGRATION.md` is the team handoff. Keep it in step with the real public API:
   `WaitItOutRootView(model:)`, the public `MapScreen`, `CalendarScreen`, and `SettingsScreen`

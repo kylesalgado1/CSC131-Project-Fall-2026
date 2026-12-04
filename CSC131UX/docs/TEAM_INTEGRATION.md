@@ -64,8 +64,10 @@ WaitItOutRootView(model: model)   // model: WaitItOutModel, created once (sectio
 ```
 
 `WaitItOutRootView` is a `TabView` with exactly three tabs in the product order, Map,
-Calendar, Settings (`PrototypeTab.displayOrder`), bound to `model.selectedTab`. It also does the
-lifecycle work for the feature:
+Calendar, Settings (`PrototypeTab.displayOrder`), bound to `model.selectedTab`. Since
+2026-12-03 it hides the system tab bar and draws its own floating bar over the tabs
+(`FloatingTabBar`, internal to the package); the screens keep that bar's space through their
+bottom safe area. It also does the lifecycle work for the feature:
 
 - `.task`: `await model.loadStoredState()`, which loads the stored settings and then the
   stored schedule exactly once even when a notification response asks for the same load at
@@ -80,7 +82,8 @@ Use it when the feature can own a whole scene or a full-screen destination of th
 
 `MapScreen(model:)`, `CalendarScreen(model:)`, and `SettingsScreen(model:)` are public since
 step 0008. Each brings its own `NavigationStack`, so give each one a tab of the team's existing
-`TabView` rather than pushing it onto another navigation stack. When the screens are used
+`TabView` rather than pushing it onto another navigation stack. Used this way the screens sit
+in the team's own tab bar; the floating bar belongs to `WaitItOutRootView` only. When the screens are used
 without `WaitItOutRootView`, the team's root view takes over the root view's three duties:
 
 ```swift

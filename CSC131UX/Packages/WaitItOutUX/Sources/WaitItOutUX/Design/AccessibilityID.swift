@@ -4,6 +4,10 @@ import Foundation
 /// stable machine names. The UI test target repeats these strings because it does not
 /// link the package.
 public enum AccessibilityID {
+    /// The floating tab bar's container. UI tests find the three tabs inside it by their labels
+    /// (Map, Calendar, Settings).
+    public static let tabBar = "tabBar"
+
     public static let mapView = "map.mapView"
     public static let mapDemoStatus = "map.demoStatus"
     public static let mapRecenterButton = "map.recenterButton"

@@ -19,6 +19,7 @@
 		5A1701000000000000000029 /* DemoAccessibilityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A170100000000000000001C /* DemoAccessibilityUITests.swift */; };
 		5A170100000000000000002A /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A170100000000000000001D /* AppDelegate.swift */; };
 		5A170100000000000000002B /* SystemPushRegistrar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A170100000000000000001E /* SystemPushRegistrar.swift */; };
+		5A17010000000000000000A1 /* TabBarQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A17010000000000000000A0 /* TabBarQuery.swift */; };
 		5A170100000000000000002C /* LiveModeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A170100000000000000001F /* LiveModeUITests.swift */; };
 /* End PBXBuildFile section */
 
@@ -49,6 +50,7 @@
 		5A170100000000000000001D /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		5A170100000000000000001E /* SystemPushRegistrar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemPushRegistrar.swift; sourceTree = "<group>"; };
 		5A170100000000000000001F /* LiveModeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveModeUITests.swift; sourceTree = "<group>"; };
+		5A17010000000000000000A0 /* TabBarQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabBarQuery.swift; sourceTree = "<group>"; };
 		5A1701000000000000000090 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		5A1701000000000000000091 /* WaitItOutUXPrototype.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WaitItOutUXPrototype.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -116,6 +118,7 @@
 				5A170100000000000000001B /* PersistenceReminderUITests.swift */,
 				5A170100000000000000001C /* DemoAccessibilityUITests.swift */,
 				5A170100000000000000001F /* LiveModeUITests.swift */,
+				5A17010000000000000000A0 /* TabBarQuery.swift */,
 			);
 			path = WaitItOutUXPrototypeUITests;
 			sourceTree = "<group>";
@@ -251,6 +254,7 @@
 				5A1701000000000000000028 /* PersistenceReminderUITests.swift in Sources */,
 				5A1701000000000000000029 /* DemoAccessibilityUITests.swift in Sources */,
 				5A170100000000000000002C /* LiveModeUITests.swift in Sources */,
+				5A17010000000000000000A1 /* TabBarQuery.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
