@@ -13,8 +13,9 @@ public struct BackendRouteProvider: RouteProviding {
         return try Self.geometry(from: response)
     }
 
-    /// The route with the traffic reading and the congestion the backend sent with it, if any.
-    /// Only the geometry can fail the answer; an unusable reading or congestion is `nil`.
+    /// The route with the traffic reading, the congestion and the turn-by-turn guidance the
+    /// backend sent with it, if any. Only the geometry can fail the answer; an unusable
+    /// reading, congestion or guidance is `nil`.
     public func routeAnswer(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteAnswer {
         let response = try await client.route(origin: origin, destination: destination)
         return try Self.answer(from: response)
@@ -23,13 +24,16 @@ public struct BackendRouteProvider: RouteProviding {
     /// Maps one whole wire answer. The congestion is read only when the answer itself says
     /// the route is not a fallback route (`fallback: false`). A missing `fallback` leaves that
     /// unsaid, as an older server does, and traffic is then not reported; the Map's own
-    /// reading of the geometry (`isFallback`) is not changed by this.
+    /// reading of the geometry (`isFallback`) is not changed by this. The guidance is read
+    /// whatever `fallback` says: directions are not traffic, and a fallback route still has
+    /// the directions of the router that drew it.
     static func answer(from response: WireRouteResponse) throws -> RouteAnswer {
         let geometry = try geometry(from: response)
         return RouteAnswer(
             geometry: geometry,
             traffic: traffic(from: response.traffic),
-            congestion: response.fallback == false ? congestion(from: response.congestion, geometry: geometry) : nil
+            congestion: response.fallback == false ? congestion(from: response.congestion, geometry: geometry) : nil,
+            guidance: guidance(from: response.guidance, geometry: geometry)
         )
     }
 
@@ -149,6 +153,80 @@ public struct BackendRouteProvider: RouteProviding {
             checkedAt: checkedAt,
             origin: origin
         )
+    }
+
+    // MARK: Guidance (Traffic Radar contract, section 2.1)
+
+    /// Maps the optional turn-by-turn directions into route miles of the same answer's
+    /// geometry. `nil` means the router gave no directions, and the driving map then never
+    /// shows a turn; it is never an error, so malformed guidance cannot cost the route. Read
+    /// independently of `fallback`.
+    ///
+    /// `nil` for: no `guidance` (missing, `null`, or not an object), a source other than
+    /// "tomtom", "osrm" and "fixture", a length that is not a finite number above zero,
+    /// geometry that cannot be measured, `steps` that is missing or not a list, or **any step
+    /// in it that cannot be read**: one that is not an object, whose `atMeters` is not a finite
+    /// number, or whose maneuver is not one of the contract's exact spellings. A step is never
+    /// dropped on its own, because a missing turn must never be silent. An empty `steps` list
+    /// is kept as guidance with no steps.
+    ///
+    /// `atMeters` is kept inside the route. A blank road is no road, and a road that is not
+    /// text is no road.
+    static func guidance(from wire: WireGuidance?, geometry: RouteGeometry) -> RouteGuidance? {
+        guard let wire,
+              let origin = guidanceOrigin(for: wire.source),
+              let length = wire.lengthMeters, length.isFinite, length > 0,
+              let wireSteps = wire.steps,
+              let route = RadarRoute(geometry: geometry) else {
+            return nil
+        }
+        var steps: [RouteStep] = []
+        steps.reserveCapacity(wireSteps.count)
+        for step in wireSteps {
+            guard let atMeters = step.atMeters, atMeters.isFinite,
+                  let maneuver = routeManeuver(for: step.maneuver),
+                  let atMiles = route.routeMiles(ofMeters: min(max(atMeters, 0), length), lengthMeters: length) else {
+                return nil
+            }
+            steps.append(RouteStep(atMiles: atMiles, maneuver: maneuver, road: displayName(step.road)))
+        }
+        let guidance = RouteGuidance(steps: steps, origin: origin)
+        // `RouteGuidance` drops a step it cannot place; none may be lost without a trace.
+        return guidance.steps.count == steps.count ? guidance : nil
+    }
+
+    /// The wire's guidance source, by its exact spelling. Anything else is no source, and
+    /// directions without a named source are never shown.
+    static func guidanceOrigin(for source: String?) -> RouteGuidance.Origin? {
+        switch source {
+        case "tomtom", "osrm": return .service
+        case "fixture": return .fixture
+        default: return nil
+        }
+    }
+
+    /// The wire's maneuver, by its exact spelling. Anything else is no maneuver; the app never
+    /// guesses a turn.
+    static func routeManeuver(for spelling: String?) -> RouteManeuver? {
+        switch spelling {
+        case "depart": return .depart
+        case "straight": return .straight
+        case "slight_left": return .slightLeft
+        case "slight_right": return .slightRight
+        case "turn_left": return .turnLeft
+        case "turn_right": return .turnRight
+        case "sharp_left": return .sharpLeft
+        case "sharp_right": return .sharpRight
+        case "keep_left": return .keepLeft
+        case "keep_right": return .keepRight
+        case "u_turn": return .uTurn
+        case "roundabout": return .roundabout
+        case "merge": return .merge
+        case "ramp_left": return .rampLeft
+        case "ramp_right": return .rampRight
+        case "arrive": return .arrive
+        default: return nil
+        }
     }
 
     /// A stretch's offsets kept inside the route, in metres and in route miles.

@@ -49,16 +49,20 @@ public struct TrafficReading: Equatable, Sendable {
 /// levels. `congestion` is `nil` when traffic along the route is not reported, which the
 /// Traffic Radar states in words and never shows as clear; a value with no zones means the
 /// traffic service was asked and reported none. The congestion is measured along this answer's
-/// own `geometry` and is never paired with another answer's.
+/// own `geometry` and is never paired with another answer's. `guidance` is the router's
+/// turn-by-turn directions on the same geometry, independent of traffic (a fallback route may
+/// carry it), and `nil` when the router gave none: the app never invents a turn.
 public struct RouteAnswer: Equatable, Sendable {
     public let geometry: RouteGeometry
     public let traffic: TrafficReading?
     public let congestion: RouteCongestion?
+    public let guidance: RouteGuidance?
 
-    public init(geometry: RouteGeometry, traffic: TrafficReading?, congestion: RouteCongestion? = nil) {
+    public init(geometry: RouteGeometry, traffic: TrafficReading?, congestion: RouteCongestion? = nil, guidance: RouteGuidance? = nil) {
         self.geometry = geometry
         self.traffic = traffic
         self.congestion = congestion
+        self.guidance = guidance
     }
 }
 

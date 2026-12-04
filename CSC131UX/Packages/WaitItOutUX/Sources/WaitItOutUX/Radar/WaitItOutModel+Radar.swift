@@ -14,11 +14,18 @@ struct RadarSnapshot: Equatable, Sendable {
     /// When the device received the answer. Expiry is judged on the device clock from this
     /// or from the congestion's own check time, whichever is earlier (`isExpired(at:)`).
     let receivedAt: Date
+    /// The answer's turn-by-turn directions, or `nil` when the routing service gave none.
+    /// Directions are not traffic, so a fallback route keeps its own.
+    let guidance: RouteGuidance?
+    /// The answer's drive time with traffic, for the driving map's arrival estimate.
+    let traffic: TrafficReading?
 
     init(answer: RouteAnswer, receivedAt: Date) {
         geometry = answer.geometry
         route = RadarRoute(geometry: answer.geometry)
         congestion = answer.geometry.isFallback ? nil : answer.congestion
+        guidance = answer.guidance
+        traffic = answer.traffic
         self.receivedAt = receivedAt
     }
 
@@ -275,6 +282,9 @@ extension WaitItOutModel {
         radarTracking.lastTickAt = nil
         if radarPresentation != nil {
             radarPresentation = nil
+        }
+        if drivingPresentation != nil {
+            drivingPresentation = nil
         }
     }
 
@@ -709,6 +719,38 @@ extension WaitItOutModel {
         }
         if radarPresentation != presentation {
             radarPresentation = presentation
+        }
+        let driving = drivingPresentation(for: presentation, session: session, at: now)
+        if drivingPresentation != driving {
+            drivingPresentation = driving
+        }
+    }
+
+    /// The driving map's presentation for a radar presentation: the directions and the drive
+    /// time of the snapshot the radar's route came from, or the simulated drive's own.
+    private func drivingPresentation(for presentation: RadarPresentation, session: RadarTracking.Session, at now: Date) -> DrivingPresentation {
+        switch session {
+        case .simulation:
+            let simulation = radarTracking.simulation
+            return DrivingPresentation.make(
+                radar: presentation,
+                guidance: simulation?.guidance,
+                arrivalBasis: simulation.map { .simulation(speedMph: $0.speedMph) },
+                receivedAt: nil,
+                destinationName: nil,
+                now: now
+            )
+        case .live:
+            // The radar's route is the snapshot's; its directions and drive time came with it.
+            let snapshot = radarTracking.snapshot.flatMap { $0.route == presentation.route ? $0 : nil }
+            return DrivingPresentation.make(
+                radar: presentation,
+                guidance: snapshot?.guidance,
+                arrivalBasis: snapshot?.traffic.map { .liveTraffic($0) },
+                receivedAt: snapshot?.receivedAt,
+                destinationName: places.campus.name,
+                now: now
+            )
         }
     }
 }

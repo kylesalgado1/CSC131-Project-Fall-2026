@@ -1,7 +1,8 @@
 # Traffic Awareness Radar: Blender assets
 
 This folder holds the design sources for the radar's art: the horizontal traffic light's
-housing, its lens, the lens's gloss and glow, the vehicle arrow and the congestion diamond.
+housing, its lens, the lens's gloss and glow, the vehicle arrow, the congestion diamond, and
+the compact vertical light's housing for the right edge of the driving map.
 They are modeled and rendered in Blender, and only the PNG exports ship in the apps. Blender is
 the art tool only: no text, distance, route, arc or state is in any asset. The lamp colour, the
 lit lamp, the words, the route and the markers' positions are drawn in code. The contract is
@@ -9,11 +10,12 @@ lit lamp, the words, the route and the markers' positions are drawn in code. The
 
 | File | What it is |
 | --- | --- |
-| `WaitItOutRadar.blend` | Editable Blender 5.3 source: one collection per asset (`RadarLight`, `RadarLens`, `RadarLensGloss`, `RadarLensGlow`, `RadarArrow`, `RadarDiamond`) under `WaitItOutRadar`, five materials, and the `OrthoTop` camera |
+| `WaitItOutRadar.blend` | Editable Blender 5.3 source: one collection per asset (`RadarLight`, `RadarLens`, `RadarLensGloss`, `RadarLensGlow`, `RadarArrow`, `RadarDiamond`, `RadarLightCompact`) under `WaitItOutRadar`, five materials, and the `OrthoTop` camera |
 | `export/react-native/` | The same PNGs as the Swift asset catalog, byte for byte, named in snake case with `@2x` and `@3x` suffixes for React Native |
 | `previews/light-red.png`, `light-yellow.png`, `light-green.png`, `light-unknown.png` | The assembled light at 3x on the dark navy background in each state, composed from the exported PNGs with the layering recipe below |
+| `previews/light-compact-red.png`, `light-compact-yellow.png`, `light-compact-green.png`, `light-compact-unknown.png` | The assembled compact vertical light at 3x in each state, with the lens and gloss drawn at 28 points and the glow at 34 points, as the driving map draws them |
 | `previews/assets-sheet.png` | Every asset at 3x on the background: the housing; then the lens, gloss, glow, arrow and diamond as exported (templates in white); then the three lit lamps and the diamond in yellow and red |
-| `previews/metrics.txt` | Pixel sizes, and what the script measured in the exported files: well centres, lens and glow radii, gloss peak, the arrow's and diamond's ink bounds |
+| `previews/metrics.txt` | Pixel sizes, and what the script measured in the exported files: well centres of both housings, lens and glow radii, gloss peak, the arrow's and diamond's ink bounds |
 
 The build script is `scripts/blender/build_radar_assets.py`. The Swift exports are in
 `Packages/WaitItOutUX/Sources/WaitItOutUX/Resources/Radar.xcassets`.
@@ -52,10 +54,17 @@ and its pixel size is exactly points x scale.
 | `RadarLensGlow` | `radar_lens_glow` | 72 x 72 | template | A soft ring of light for the lit lamp: strongest at the lens edge, faded out about 32.5 points from the centre and exactly zero from 33.5 |
 | `RadarArrow` | `radar_arrow` | 36 x 36 | full colour | The vehicle arrow, pointing up: a white arrowhead with a notch at its tail, folded along its centre so the right half takes a faint cool shade (`#E1E7EF`) |
 | `RadarDiamond` | `radar_diamond` | 20 x 20 | template | The congestion marker: a solid diamond, 16 points corner to corner before its corners are slightly rounded |
+| `RadarLightHousingCompact` | `radar_light_housing_compact` | 40 x 112 | full colour | The compact vertical light on the driving map: the same body, rim and well colours and the same top-left light as `RadarLightHousing`, in an upright capsule 36 points wide with three empty wells, red, yellow and green from the top |
 
 The lens wells are centred at x = 48, 120 and 192 and y = 36 from the housing's top-left
 corner (`RadarLightLayout.lensCenters`). A well's floor is 46.5 points across, and the slope
 around it ends at 47.7 points, so a lens sits in its well with a dark gap around it.
+
+The compact housing's wells are centred at x = 20 and y = 22, 56 and 90
+(`RadarLightLayout.compactLensCenters`). They are the horizontal wells scaled by 28/44 for a
+28-point lens: a floor 29.6 points across (radius 14.795), with the same 0.6-point slope, which
+leaves 1.1 points of flat body to the rim's inner edge and 3.2 points between neighbouring
+wells. The bevel, rim and well depth are not scaled, so the two housings read as one family.
 
 A template asset is black with the art in its alpha channel. In the asset catalog it is marked
 `"template-rendering-intent": "template"`, so SwiftUI tints it; in React Native, set the
@@ -78,6 +87,11 @@ The glow's canvas is 72 points and the lens centres are 72 points apart, so a li
 ends before the next lens begins. An app is to fade the glow and the lens opacity, and never
 swap images between states.
 
+The compact light uses the same recipe on `RadarLightHousingCompact`, top to bottom red, yellow,
+green, centred on `compactLensCenters`, with `RadarLens` and `RadarLensGloss` drawn at
+`compactLensSize` (28 points) and `RadarLensGlow` at `compactLensSpacing` (34 points), so a lit
+lamp's glow ends before the next lens. There is no separate compact lens art.
+
 The arrow's centre of mass is the centre of its canvas, so it can be placed and turned about
 its frame's centre. The diamond is centred on its canvas and takes the severity colour as its
 tint.
@@ -91,6 +105,10 @@ with +y up.
   the 0.6-point bevel is the slope from its face down into each well. `Housing_Rim` is a
   1.5-point ring that stands 0.8 points above the body's face. `Housing_Well1` to
   `Housing_Well3` are the well floors, 1.6 points below the face.
+- **Compact housing (`RadarLightCompact`).** `Compact_Body`, `Compact_Rim` and
+  `Compact_Well1` to `Compact_Well3`, built exactly like the horizontal housing with the same
+  materials. The capsule outline is drawn upright; nothing is rotated after shading, so the
+  light still comes from the top-left.
 - **Surface materials.** `Radar_HousingBody`, `Radar_HousingRim` and `Radar_Arrow` are
   emission materials that shade themselves: a face that looks straight up shows the base
   colour, a face turned toward a fixed top-left light moves to a lighter colour and one turned
@@ -140,6 +158,14 @@ every violation, unless all of this holds at 1x, 2x and 3x:
   within half a pixel at 3x (0.167 points) of the centre `RadarLightLayout` gives, and the
   expected radius. The floor is `#04070B` and the body between the wells is `#0A0F18`, within
   one step per channel, which also proves the colour handling.
+- **Compact housing.** The same well checks at `compactLensCenters`, with radius 14.795 and
+  the body sampled between the red and yellow wells. Before rendering, the script also stops
+  if the compact housing is not taller than wide, or a well and its slope leave less than 1
+  point to the rim or to the next well.
+- **Both housings.** The rim's outer bevel is brighter in its left half than its right half,
+  and in its top half than its bottom half; its inner bevel is the other way round on both.
+  Left against right and top against bottom are checked separately, so a render turned a
+  quarter or flipped fails.
 - **Lens.** Alpha is 0 at every pixel whose centre is more than 22 points from the canvas
   centre, the centre is opaque, and the lens is centred.
 - **Gloss.** Its peak alpha is between 0.25 and 0.35, it stays inside the lens face, and its
@@ -158,6 +184,11 @@ symmetrical housing could not show.
 
 ## Limitations
 
+- In the compact light the glow is drawn at 34 points, so its strongest ring (about 9.9 points
+  from the centre) lies under the 13.4-point lens face and only a faint halo, about 2 points
+  wide, shows past the lens edge (`previews/light-compact-yellow.png`). The lit lamp reads by
+  its full-opacity lens. A larger glow frame, up to 44 points, would still end before the
+  next lens.
 - The well centres in `metrics.txt` read slightly up and left of the exact values (48 is
   measured as 47.98 at 3x and 47.94 at 1x). The model is exact; the measurement counts only
   pixels of the pure floor colour, and the slope around a well is lit on one side and shaded

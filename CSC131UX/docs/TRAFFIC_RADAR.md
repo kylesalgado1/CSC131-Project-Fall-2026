@@ -5,6 +5,11 @@ answers "what is ahead of me on this route". It shows a horizontal three-light t
 the road with the nearest congestion, how far ahead it is and how long it adds, and a
 forward-facing radar that draws the route ahead with its congested stretches.
 
+In the SwiftUI app the radar runs on the Map itself. Start on the Map turns it into the driving
+map (section 4.8): a turn banner, the route with the traffic ahead highlighted along it, a
+small vertical traffic light and an arrival bar. The horizontal light, the words and the
+forward-facing radar are on the trip's scan sheet, which the driving map's Scan button opens.
+
 This document is the contract every part follows: the backend that reports congestion, the
 SwiftUI app, the React Native app and the Blender assets. Sections 1 to 7 are rules; section 8
 lists what is and is not connected.
@@ -27,7 +32,8 @@ in their own test suites, so they cannot drift apart silently.
 
 ## 2. Wire contract: `POST /route`
 
-The existing answer gains one member, `congestion`. Everything else is unchanged.
+The existing answer gains two members: `congestion`, below, and `guidance`, the turn-by-turn
+directions (section 2.1). Everything else is unchanged.
 
 ```
 congestion: null | {
@@ -119,6 +125,78 @@ How a client reads the answer (both platforms):
   90, longitude within 180): the route could not be loaded (`failed`). A `distanceMiles` of
   zero: no driving route (`noRoute`).
 
+### 2.1 Turn-by-turn directions: `guidance`
+
+The answer's second new member. It feeds the driving map's turn banner (section 4.8).
+
+```
+guidance: null | {
+  source: 'tomtom' | 'osrm' | 'fixture', // who wrote the directions; 'fixture' is made-up test data
+  lengthMeters: number,                  // length of `points` as the server measured it, > 0
+  steps: [{                              // sorted by atMeters; steps at one place keep their order
+    atMeters: number,                    // where the maneuver happens, 0..lengthMeters along `points`
+    maneuver: string,                    // one of the 16 spellings below
+    road: string | null                  // display name of the road taken from there; null when unknown
+  }]
+}
+```
+
+The 16 maneuver spellings: `depart`, `straight`, `slight_left`, `slight_right`, `turn_left`,
+`turn_right`, `sharp_left`, `sharp_right`, `keep_left`, `keep_right`, `u_turn`, `roundabout`,
+`merge`, `ramp_left`, `ramp_right`, `arrive`.
+
+Rules (backend, `backend/prediction/guidance.ts` and the routing providers):
+
+- Directions come only from the router that drew the path. TomTom is asked for maneuver codes
+  (`instructionsType=coded`) only on the route for right now, the same call that asks for the
+  traffic sections; a route asked for a departure time has no directions. OSRM is asked with
+  `steps=true`. The fixture makes its own (below). Nothing invents a turn from the shape of
+  the line. `null` or a missing member means the router gave none.
+- `guidance` is independent of `fallback` and of `congestion`. Directions are not traffic: a
+  fallback route keeps the directions of the router that drew it (the fallback sets only its
+  `congestion` to `null`), and a route with unknown traffic can still have directions.
+- Step offsets are measured along the `points` actually sent, on the same measure as zone
+  offsets: the server measures the router's steps along the full path and carries them
+  through the same kept points as the congestion (`remeasureGuidance`). A step at a kept point
+  lands exactly on it.
+- The road: for TomTom the first non-blank road number, else the street; for OSRM the step's
+  `ref`, else its `name`. Trimmed; blank is `null`.
+- An entrance ramp or exit from TomTom takes its side from the turn angle, else from the side
+  traffic keeps to, else the right.
+- An OSRM ramp or fork takes its side only from a modifier that names one (left or right,
+  slight or sharp too). Straight ahead is `straight`, not `merge`: an off ramp that runs
+  straight on joins no traffic. Any other modifier, or none, is not known here.
+- The backend fails closed. `guidance` is `null`, never a list with a turn left out, when
+  - a TomTom instruction is not an object, has no maneuver code, has a code not known here, or
+    has neither a usable `pointIndex` nor a `routeOffsetInMeters`;
+  - an OSRM step is not an object, has no maneuver type, a modifier that is not text, a
+    distance that is not a finite number of 0 or more, or a type and modifier not known here
+    (a turn, ramp, or fork without a direction, for one);
+  - the path has fewer than two points or no length, or a step's offset is not a number.
+
+  TomTom's waypoint instructions are not maneuvers and are left out; the rest stand.
+- `POST /fixture/guidance { steps: [{ atFraction, maneuver, road }] }` sets the made-up steps
+  of every fixture route, at shares of its length from 0 to 1. At most 50 steps; `maneuver`
+  must be one of the 16 spellings; `road` is text of up to 80 characters or `null`. They
+  replace the steps before and are sorted by `atFraction`; an empty list restores the default,
+  a `depart` at the start and an `arrive` at the end. Every fixture route carries guidance
+  with `source: 'fixture'`, whatever the live conditions.
+
+How a client reads it (iOS, `BackendRouteProvider.guidance(from:geometry:)`; the React Native
+app does not read `guidance`):
+
+- Read whatever `fallback` says, and never an error: unusable guidance never costs the route
+  or its congestion.
+- No guidance (the driving map then shows no turn) for: a missing, `null` or non-object
+  `guidance`; a `source` other than the three above; a `lengthMeters` that is not a finite
+  number above zero; geometry that cannot be measured; `steps` missing or not a list; or
+  **any step in it that cannot be read**: one that is `null` or not an object, whose
+  `atMeters` is not a finite number, or whose `maneuver` is not one of the 16 exact
+  spellings. A step is never dropped on its own, because a missing turn must never be silent.
+- An empty `steps` list is guidance with no steps.
+- `atMeters` is clamped into `0..lengthMeters` and turned into route miles like a zone offset
+  (section 3). A blank road, or a road that is not text, is no road.
+
 ## 3. Units and the route measure
 
 The engine works in **route miles**: 0 at the route's first point, `distanceMiles` at its last.
@@ -130,6 +208,13 @@ The engine works in **route miles**: 0 at the route's first point, `distanceMile
   `zone.startMiles - progressMiles`.
 
 ## 4. Presentation rules (identical on both platforms)
+
+Sections 4.1 to 4.7 hold on both platforms. Section 4.8, the driving map, is iOS only; it is
+built from the same reading and adds nothing to the rules before it.
+
+On iOS the radar is open while a trip is under way on the driving map, from Start to End. Where
+this contract says "when the radar opens" or "while it is open", that is the trip. Opening or
+closing the scan sheet changes nothing.
 
 ### 4.1 Traffic knowledge
 
@@ -350,6 +435,156 @@ A change of range is animated; with Reduce Motion it is applied at once.
 - Alerts are spoken on iOS only. On React Native the same rules run in the engine and its
   tests, and no screen speaks.
 
+### 4.8 The driving map (iOS only)
+
+The Map tab's trip mode. Everything on it comes from one pure value, `DrivingPresentation`
+(`Radar/DrivingPresentation.swift`), which `Radar/WaitItOutModel+Radar.swift` builds together
+with the radar's presentation on every radar update and stores in
+`WaitItOutModel.drivingPresentation`. The lamp, the highlights and the words therefore come
+from the same reading, and the directions and the drive time from the same route answer as
+the route drawn. The map places it and decides nothing.
+
+**Starting and ending.**
+
+- The Map's From and To bar shows Start (`map.startTrip`, spoken "Start trip") while the radar
+  can run (`radarAvailability.canOpen`): always in the Demo data mode, and in Live mode when
+  the host supplied both a route provider and a location source.
+- Start opens the radar's session (`openRadar()`) and calls `startRadarSimulation()`. In the
+  Demo data mode that starts the simulated drive moving, in every build; in Live mode it does
+  nothing. The same map becomes the driving map; there is no other screen.
+- End (`driving.endTrip`, spoken "End trip") closes the session, and the Map frames home and
+  campus again. A trip that ends under the map, for example because the data source changed,
+  does the same.
+- The radar's one clock is `RadarClock` (`Screens/Map/Driving/RadarClock.swift`), a task that
+  the app's root view (`WaitItOutRootView`) runs above the tabs while a trip is under way and
+  the app is active. It calls `radarTick(at:)` ten times a second for the simulated drive and
+  once a second for a real one. It starts again when the kind of session or the app's
+  activity changes, keeps running while the Calendar or Settings tab is shown during a trip,
+  and ends when the trip ends or the app is no longer active. The root view also tells the
+  model when the app's activity changes.
+
+**The route and its highlights** (`DrivingHighlights.make`).
+
+- The route drawn is the radar's own: the geometry that came with its traffic and its
+  directions. Behind the vehicle it is gray. Ahead of it, each stretch is drawn once, either
+  as a highlight or in the route's usual accent colour, so no line covers another.
+- Only known traffic is highlighted. With unknown traffic no highlight is drawn: the whole
+  route ahead keeps its usual colour, and nothing reads as clear.
+- Only ahead of the vehicle. A zone the vehicle is in is coloured from the vehicle on; a
+  passed zone is gone.
+- The scan distance is the radar's range (section 4.6, 1 to 25 miles). A zone is shown when
+  the vehicle is in it or it starts within the scan distance, the same rule that lights a lamp
+  (section 4.2). A shown zone is coloured over its whole length, even where it runs past the
+  end of the scan: yellow for moderate, red for heavy, the heavier drawn on top.
+- The rest of the scan, from the vehicle to the scan distance or the end of the route, is
+  confirmed clear and green.
+- Beyond the scan the route keeps its usual colour. A zone that starts out there is not shown,
+  so the road there is never called clear.
+- Stretches shorter than 0.001 mile are left out. A highlight is drawn on the route's own
+  points, so it follows the road's curves.
+- Example, the scenario of section 7 at progress 0: at range 25, clear 0 to 8.4, moderate 8.4
+  to 10.6, clear 10.6 to 18.2, heavy 18.2 to 21.0 and clear 21.0 to 25.0, with the yellow lamp
+  lit. At range 5, clear 0 to 5 only, with the green lamp lit.
+- A recalculated route replaces the highlights: they are built again on the new route with its
+  own zones, and nothing of the old route's is left.
+- Until the vehicle is placed on the route there is no radar route: the Map's own route stays
+  in its usual colour, with no highlight and no vehicle, since nothing may suggest where the
+  vehicle is.
+
+**The vehicle.** The app's `Vehicle` art on a white disc, at the place on the route the
+tracker gave it (section 4.1). The device's own location is never drawn.
+
+**The traffic light** (`driving.light`, `DrivingLight.make`). A small vertical light at the
+right edge under the banner: red on top, yellow in the middle, green at the bottom. The lamp is
+the one section 4.3 lights; the lamps change as in section 5. Beside it, on a small dark card,
+two lines:
+
+| Reading | Title | Status |
+| --- | --- | --- |
+| Upcoming | zone road name, or `Current route` | `Moderate · 8.4 mi ahead` or `Heavy · 8.4 mi ahead` |
+| Current | zone road name, or `Current route` | `Moderate · 1.2 mi remaining` (miles to the zone's end) |
+| Clear | the road the vehicle is on, or `Current route` | `Clear · next 5 mi` over min(range, miles left on the route) |
+| Unknown | the road the vehicle is on, or `Current route` | `Traffic unavailable`, every lamp dim, and under it the reason's detail line (section 4.1) |
+
+The road the vehicle is on comes from the congestion's `roads` first, then from the road of
+the last direction step at or before the vehicle, the `arrive` step aside. A step without a
+road means the road is not known: the title is `Current route`, and an earlier step's road
+is never carried onto it. Unlike the Unknown row of section 4.4, the
+title of unknown traffic names that road when one is known. Distances use the marker format
+(`8.4 mi`, `250 ft`). The card is one accessibility element: the lamp sentence of section 4.4
+(`Traffic light: yellow.`), then the lines.
+
+**The turn banner** (`driving.banner`, `DrivingInstruction.make`).
+
+- With directions: the next step that is not `depart` and not yet passed (a step up to 0.01
+  mile behind the vehicle is still shown), its arrow, how far along the route it is (`0.4 mi`,
+  `250 ft`), and what to do there.
+- Without directions (`guidance` missing or unreadable), or with no step left to show (an
+  empty `steps` list, or every step passed): `Follow the route`, the miles left,
+  and `On <road> to <destination>` or `To <destination>`. Never a turn.
+- Within 0.02 mile of the end of the route: `You have arrived`.
+- Before the vehicle is placed: the reason's detail line, such as `Waiting for your position`.
+- `<destination>` is the campus's name on a real drive and `your destination` in the
+  simulation.
+
+| Maneuver | With a road | Without |
+| --- | --- | --- |
+| `depart` | `Head out on <road>` | `Head out` |
+| `straight` | `Continue onto <road>` | `Continue straight` |
+| `slight_left`, `slight_right` | `Bear left onto <road>`, `Bear right onto <road>` | `Bear left`, `Bear right` |
+| `turn_left`, `turn_right` | `Turn left onto <road>`, `Turn right onto <road>` | `Turn left`, `Turn right` |
+| `sharp_left`, `sharp_right` | `Make a sharp left onto <road>`, `Make a sharp right onto <road>` | `Make a sharp left`, `Make a sharp right` |
+| `keep_left`, `keep_right` | `Keep left onto <road>`, `Keep right onto <road>` | `Keep left`, `Keep right` |
+| `u_turn` | `Make a U-turn onto <road>` | `Make a U-turn` |
+| `roundabout` | `At the roundabout, exit onto <road>` | `Go through the roundabout` |
+| `merge` | `Merge onto <road>` | `Merge` |
+| `ramp_left`, `ramp_right` | `Take the ramp on the left to <road>`, `Take the ramp on the right to <road>` | `Take the ramp on the left`, `Take the ramp on the right` |
+| `arrive` | `Arrive at <destination>` | `Arrive at <destination>` |
+
+**The bottom bar** (`driving.bar`, `DrivingArrival.make`).
+
+- `Arrive <time>` when there are minutes to scale, then `<minutes> · <miles> left` (`18 min`,
+  `1 h 5 min`). Without minutes: `Arrival time not available` and the miles left alone; with
+  no route yet, `Arrival not known yet`.
+- A real drive scales the backend's drive time with traffic (`traffic.liveMinutes` from the
+  same answer) by the share of the route still ahead, and only while that reading is current:
+  less than 10 minutes since the device received it (`TrafficReading.lifetime`), and a device
+  clock not earlier than the receipt. Otherwise only the miles are shown.
+- The simulated drive uses its set speed plus the delays of the zones still ahead: the whole
+  delay of a zone ahead, and the share still ahead of the zone the vehicle is in. At a speed
+  of 0, or while its traffic is unknown (the delays ahead are then not known), only the
+  miles.
+- Within 0.02 mile of the end of the route, where the banner says `You have arrived`, only
+  the miles, on either drive.
+- A small label for traffic that is not live (`driving.dataLabel`): `Simulated traffic` for the
+  simulated drive, `Test traffic data` for the backend's fixture. Live traffic has none.
+- Scan (`driving.scan`, spoken "Traffic scan details") opens the scan sheet; End ends the trip.
+
+**The camera** (`DrivingCamera`). Heading-up along the route's direction, read 0.05 mile ahead
+of the vehicle, at a fixed driving zoom: 1,600 m from its centre, tilted 40 degrees. The centre
+is 110 m ahead of the vehicle and 70 m to the right of the route, so the road ahead runs a
+little left of the middle, clear of the light. The zoom never changes for traffic: a slowdown
+beyond the visible map is told by the light's words. On a real drive the camera glides
+linearly over each one-second update; the simulated drive, updated ten times a second, moves
+it at once without animation, and so does Reduce Motion. Moving the map stops the camera from
+following until Re-center (`driving.recenter`). The compass is hidden while driving.
+
+**Other parts.**
+
+- In the simulated drive a `Simulated destination` marker sits at the end of the route and the
+  home and campus pins are not drawn; on a real drive the pins stay.
+- The scan sheet (`radar.screen`, `TrafficRadarScreen`) is the radar of sections 4.3 to 4.7:
+  the horizontal light, the four lines, the scope with its source note, the range and voice
+  options, and in development builds the simulation panel. It neither opens nor closes the
+  radar and has no clock: the trip and its clock run on under it, Close (`Close traffic scan`)
+  returns to the same drive, and the sheet closes itself when the trip ends under it.
+- The banner, the light's card and the bottom bar grow with Dynamic Type up to
+  `.accessibility1` (`DrivingLayout.largestTextSize`) and no further: past it, on an iPhone
+  held upright, they would cover the road and the vehicle. VoiceOver reads every word at any
+  size.
+- On an iPhone in landscape the Map's side column is not shown while driving: the banner stays
+  on top and the bar at the bottom.
+
 ## 5. Motion and safety
 
 - Lamp changes fade over 0.35 s; marker and route movement between updates is interpolated
@@ -360,12 +595,15 @@ A change of range is animated; with Reduce Motion it is applied at once.
 - The display is kept awake while the radar is open and the app is active (the simulated
   drive included), where the platform adapter exists, so a drive never needs a touch to keep
   the radar on screen. It is released when the radar closes, the data source changes or the
-  app is no longer active. iOS has the adapter; React Native does not (section 8).
-- iOS asks for location access when the radar opens, and again when access given once has
-  run out: whenever the status goes back to "not determined" during a session, and when the
-  app becomes active with the radar open and the status not determined.
-- At accessibility text sizes the title may shrink to half size to stay on one line beside
-  Close; it is never drawn under it.
+  app is no longer active. iOS has the adapter; React Native does not (section 8). On iOS
+  "open" means a trip is under way on the driving map (section 4.8).
+- iOS asks for location access when the radar opens (Start on the Map), and again when access
+  given once has run out: whenever the status goes back to "not determined" during a session,
+  and when the app becomes active with the radar open and the status not determined.
+- At accessibility text sizes the scan sheet's title may shrink to half size to stay on one
+  line beside Close; it is never drawn under it.
+- The driving map's compact light follows the same rules as the horizontal one: a lamp change
+  fades over 0.35 s, Reduce Motion applies it at once, and nothing flashes or loops.
 
 ## 6. Assets (Blender)
 
@@ -380,11 +618,23 @@ is `design/radar/WaitItOutRadar.blend`.
 | `RadarLensGlow` | 72 x 72 | template (alpha) | soft glow of the lit lamp, tinted, fades in and out |
 | `RadarArrow` | 36 x 36 | full colour | vehicle arrow, points up |
 | `RadarDiamond` | 20 x 20 | template (alpha) | congestion marker, tinted by severity |
+| `RadarLightHousingCompact` | 40 x 112 | full colour | the driving map's vertical housing with three empty lens wells (section 4.8) |
 
 Lens centres in the housing: x = 48, 120, 192; y = 36 (points, top-left origin). The glow canvas
 is 72 points and lens centres are 72 points apart, so a lit lamp's glow ends before the next
 lens begins. No text, distance, route or state is baked into any asset. The lamp colour is a
 tint applied in code, so there is one lens image, not one per state.
+
+The compact light uses the same lens, gloss and glow images. Its lens centres, top down (red,
+yellow, green): x = 20; y = 22, 56, 90 (points, top-left origin). The lens and gloss are drawn
+at 28 points, and its wells are the horizontal housing's wells scaled by 28 / 44. The centres
+are 34 points apart and the glow is drawn at 44 points (`compactGlowSize`): the glow image is
+brightest at about 0.59 of its half-width and gone by about 0.89, so it shows as a halo just
+outside the lens and has faded by about 19.6 points from the centre, before the next lens's rim
+at 20 points. These numbers live in `Design/RadarLightLayout.swift` (`compactHousingWidth`,
+`compactHousingHeight`, `compactLensSize`, `compactLensSpacing`, `compactFirstLensCenterY`,
+`compactLensCenterX`); the build script reads them by name and stops when a well would not fit
+inside the rim.
 
 ## 7. Scenario table (run by both test suites)
 
@@ -409,9 +659,9 @@ and 18.2.
 ### 7.1 Simulated drive (development only)
 
 The simulation feeds the same engine as a real drive: it only supplies a route, zones and a
-progress. Everything it shows is labeled `Simulated drive, not live traffic`. It is offered
-only in the Demo data mode on iOS and only in development builds on React Native, never in the
-live driving interface.
+progress. Everything it shows is labeled `Simulated drive, not live traffic`; on the iOS driving
+map the label is `Simulated traffic` (section 4.8). It is offered only in the Demo data mode on
+iOS and only in development builds on React Native, never in the live driving interface.
 
 Both platforms build the same two routes from the same formula, for `i` in 0 through 60 and
 `t = i / 60`:
@@ -430,6 +680,17 @@ Both platforms build the same two routes from the same formula, for `i` in 0 thr
   data available or unavailable, recalculate the route (switches to the other route with
   progress 0, as a recalculated route starts at the vehicle).
 - At the end of the route the simulation stops.
+- The routes are lines through the 61 points of the formula, not snapped to real roads; a real
+  drive uses the backend's geometry.
+- iOS only: Start on the Map starts the drive moving, in every build. In a development build
+  the controls are on the scan sheet.
+- iOS only: each route carries made-up directions for the driving map's turn banner, placed
+  where its line bends and labeled simulated with everything else:
+
+| Route | Steps (route miles, maneuver, road) |
+| --- | --- |
+| Main | 0 `depart` Capitol Mall; 6.2 `slight_left` Stockton Boulevard; 7.5 `turn_right` US-50 East; 17.9 `turn_left` I-80 East; 26 `arrive` |
+| Recalculated | 0 `depart` Business 80 East; 7.5 `keep_left` Capital City Freeway; 24 `arrive` |
 
 ## 8. Integration status
 
@@ -437,10 +698,10 @@ What is connected, what ran on 2026-12-04, and what did not.
 
 **Connected**
 
-- SwiftUI app: the radar engine in `Packages/WaitItOutUX/Sources/WaitItOutUX/Radar/`, the full-screen radar from the Map, live mode from the route provider and location source the host supplies, the simulated drive in development builds, voice alerts, the display kept awake while the radar is open, and the route ask (`POST /route`) with the `congestion` field.
-- React Native app: the radar page from Home, the route ask in `src/api/route.ts` and `src/hooks/useRadarRoute.ts`, the simulated drive in development builds, and the advice request paused while the radar is open (`useVerdict` `paused`).
-- Team backend: `POST /route` returns `congestion` from TomTom (`backend/prediction/congestion.ts`, `providers/routing/tomtom.ts`), with a 6-hour route cache and a 5-minute live traffic cache.
-- Blender: `scripts/blender/build_radar_assets.py` writes the assets in `design/radar/`; no text is baked in.
+- SwiftUI app: the radar engine in `Packages/WaitItOutUX/Sources/WaitItOutUX/Radar/`, the driving map on the Map tab (Start, section 4.8) with the turn banner, the highlighted route, the compact light and the arrival bar, the scan sheet with the scope opened from it, live mode from the route provider and location source the host supplies, the simulated drive in the Demo data mode (its controls in development builds), voice alerts, the display kept awake while a trip is under way, and the route ask (`POST /route`) with the `congestion` and `guidance` fields.
+- React Native app: the radar page from Home, the route ask in `src/api/route.ts` and `src/hooks/useRadarRoute.ts`, the simulated drive in development builds, and the advice request paused while the radar is open (`useVerdict` `paused`). These files are on the `rn-lighting` branch; `src/` on `swift-backend-integration` has no radar files at all. Neither has a driving map, a turn banner or anything that reads `guidance` (a search of both for `guidance`, `maneuver` and the driving map's names finds nothing).
+- Team backend: `POST /route` returns `congestion` from TomTom (`backend/prediction/congestion.ts`, `providers/routing/tomtom.ts`), with a 6-hour route cache and a 5-minute live traffic cache, and `guidance` (`backend/prediction/guidance.ts`) from TomTom's coded instructions on the route for right now and from OSRM's steps; the fixture server sets it with `POST /fixture/guidance`.
+- Blender: `scripts/blender/build_radar_assets.py` writes the assets in `design/radar/`, `RadarLightHousingCompact` included; no text is baked in.
 
 **Ran on 2026-12-04**
 
@@ -450,6 +711,7 @@ What is connected, what ran on 2026-12-04, and what did not.
 - React Native: `npm test` 68 suites and 1441 tests passed; `npm run typecheck`, `npm run lint` and `npx prettier --check` clean on the changed files.
 - Backend Node test runner (`backend`): 813 passed, 0 failed.
 - The simulator demonstrated the live unknown state, the denied-location state, and the development simulated drive (US-50 at 8.4 miles, the vehicle moving, the I-80 marker at its distance).
+- The driving map and `guidance` were checked on 2026-12-04 on an iPhone 17e simulator: the package tests (1388 run, 1 skipped, 0 failures, with `DrivingMapTests`, `WaitItOutModelDrivingTests`, `RouteGuidanceWireTests`, `DrivingTrafficLightPixelTests` and `VehicleTrackerFastDriveTests`), `TrafficRadarUITests` (4 of 4), the backend's Jest (715, and 1062 for the whole root Jest run) and Node test runner (823) suites with the `guidance.test.ts` files, a clean typecheck, and `scripts/check_project_structure.py` (0 errors, 0 warnings). The README's validation table has the row.
 
 **Fixed in the last review round, each with a test that fails without the fix**
 
@@ -477,3 +739,5 @@ What is connected, what ran on 2026-12-04, and what did not.
 - The iOS fix for the retry wait counted from the failure has no unit test that fails without it.
 - Known gap: a trip from the current location, when the radar is opened after midnight before the advice has reported a start for the new day, reads "Checking traffic on your route" until the radar is closed, because the advice request does not run while the radar is open. Nothing is shown stale; the radar simply has no start yet.
 - The code graph (`graphify-out/`) was not updated after these changes.
+- Nothing here records a check of TomTom's coded instructions (`guidance`) against the live service; the backend tests build the TomTom and OSRM bodies by hand.
+- The driving map was walked by hand on a simulator in Demo mode and in Live mode against the fixture server, with the location stepped along the route by `simctl location set`: yellow "Moderate · 0.5 mi ahead", then "450 ft ahead", then "0.5 mi remaining" inside the stretch, then red "Heavy · 2.2 mi ahead" past it. `simctl location start` is not usable on the fixture's straight route: its positions drift about 100 m to the side per mile and leave the route after about 0.7 mi. No physical device was used, and both the demo and fixture routes are straight lines, so highlights following a real road's curves were not seen.

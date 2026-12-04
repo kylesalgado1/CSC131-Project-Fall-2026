@@ -311,11 +311,17 @@ navigation from a new button.
 
 ### The traffic radar
 
-`TrafficRadarScreen(model:)` is the public full-screen radar; the Map presents it from its
-"Traffic radar" button when `model.radarAvailability.canOpen`. A team that wants its own entry
-point presents the same view and nothing else: the screen calls `model.openRadar()` when it
-appears and `model.closeRadar()` when it goes away, runs the clock that calls
-`model.radarTick(at:)`, and reads only `model.radarPresentation`. The rules it follows are in
+The radar runs on the Map as the driving map (contract section 4.8). The Map's Start button
+(`map.startTrip`, shown when `model.radarAvailability.canOpen`) calls `model.openRadar()`, and
+in the Demo data mode also starts the simulated drive; the same map then shows the turn banner,
+the traffic highlights along the route, the small vertical traffic light and the arrival bar,
+all read from `model.drivingPresentation`. End calls `model.closeRadar()`. The radar's clock,
+which calls `model.radarTick(at:)`, is run by `WaitItOutRootView` above the tabs, so a trip keeps
+running while another tab is shown. `RadarClock` is internal to the package: a team that shows
+`MapScreen` without `WaitItOutRootView` gets no driving clock until the package makes one
+public, so host the root view.
+`TrafficRadarScreen(model:)` is now the trip's scan details, opened as a sheet from the driving
+bar's Scan button; it neither opens nor closes the radar and runs no clock. The rules are in
 [`TRAFFIC_RADAR.md`](TRAFFIC_RADAR.md).
 
 What the host supplies, all optional and all through `LiveBackend` (or the model's

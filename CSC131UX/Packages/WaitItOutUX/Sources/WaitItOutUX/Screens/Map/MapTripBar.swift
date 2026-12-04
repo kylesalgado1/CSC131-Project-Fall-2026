@@ -10,9 +10,9 @@ import SwiftUI
 struct MapTripBar: View {
     let model: WaitItOutModel
     @Binding var styleChoice: MapStyleChoice
-    /// Opens the Traffic Radar, or `nil` while the radar cannot be opened, in which case no
-    /// button is shown.
-    var onOpenRadar: (() -> Void)?
+    /// Starts a trip on the driving map, or `nil` while no trip can be started (the traffic
+    /// radar is unavailable), in which case no button is shown.
+    var onStartTrip: (() -> Void)?
     /// Opens the search or the editor for a row.
     let onEdit: (PlaceRole) -> Void
 
@@ -35,7 +35,7 @@ struct MapTripBar: View {
                 HStack(alignment: .center, spacing: Spacing.sm) {
                     sourceLabel
                     Spacer(minLength: 0)
-                    radarButton
+                    startTripButton
                     styleMenu
                 }
             } else {
@@ -43,7 +43,7 @@ struct MapTripBar: View {
                     rows
                     VStack(spacing: 0) {
                         styleMenu
-                        radarButton
+                        startTripButton
                     }
                 }
                 sourceLabel
@@ -174,16 +174,17 @@ struct MapTripBar: View {
         .accessibilityIdentifier(AccessibilityID.mapStylePicker)
     }
 
-    /// Opens the Traffic Radar. Shown only while the model says the radar can be opened: the
-    /// simulated drive in the Demo data mode, a real drive when the host supplies a position.
+    /// Starts a trip: the Map turns into the driving map with the traffic radar on it. Shown
+    /// only while the model says the radar can run: the simulated drive in the Demo data mode,
+    /// a real drive when the host supplies a position.
     @ViewBuilder
-    private var radarButton: some View {
-        if let onOpenRadar {
-            Button(action: onOpenRadar) {
+    private var startTripButton: some View {
+        if let onStartTrip {
+            Button(action: onStartTrip) {
                 VStack(spacing: 1) {
-                    Image(systemName: "dot.radiowaves.up.forward")
+                    Image(systemName: "car.fill")
                         .font(.body.weight(.medium))
-                    Text("Radar")
+                    Text("Start")
                         .font(.caption2.weight(.semibold))
                 }
                 .frame(minWidth: 44, minHeight: 44)
@@ -191,7 +192,7 @@ struct MapTripBar: View {
             }
             .accessibilityLabel(RadarScreenText.openLabel)
             .accessibilityHint(RadarScreenText.openHint(for: model.radarAvailability))
-            .accessibilityIdentifier(AccessibilityID.mapOpenRadar)
+            .accessibilityIdentifier(AccessibilityID.mapStartTrip)
         }
     }
 

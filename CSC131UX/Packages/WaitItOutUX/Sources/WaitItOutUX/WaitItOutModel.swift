@@ -83,6 +83,11 @@ public final class WaitItOutModel {
     /// route answer and the vehicle's position on a real drive, or from the simulated drive in
     /// the Demo data mode. Never stored. See `Radar/WaitItOutModel+Radar.swift`.
     public internal(set) var radarPresentation: RadarPresentation?
+    /// What the Map's driving mode shows while a trip is under way, or `nil` while no trip is.
+    /// Built with `radarPresentation` from the same reading, plus the directions and the drive
+    /// time that came with the same route answer. Never stored. See
+    /// `Radar/WaitItOutModel+Radar.swift` and `Radar/DrivingPresentation.swift`.
+    public internal(set) var drivingPresentation: DrivingPresentation?
     /// Where the Map's place search for its From and To fields stands (live backend only).
     /// Never stored. See `Places/WaitItOutModel+PlaceSearch.swift`.
     public internal(set) var placeSearch: PlaceSearchState = .idle

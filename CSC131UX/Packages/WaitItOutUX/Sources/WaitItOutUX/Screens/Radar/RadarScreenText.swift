@@ -13,18 +13,18 @@ enum RadarScreenText {
 
     // MARK: Opening and closing
 
-    /// The Map's button that opens the radar.
-    static let openLabel = "Traffic radar"
-    /// The close button.
-    static let closeLabel = "Close traffic radar"
+    /// The Map's button that starts a trip on the driving map, radar included.
+    static let openLabel = "Start trip"
+    /// The scan details' close button.
+    static let closeLabel = "Close traffic scan"
     /// What the close button does.
-    static let closeHint = "Returns to the Map"
+    static let closeHint = "Returns to the driving map"
 
-    /// What the Map's button opens. A simulated drive is named as one before it is opened.
+    /// What the Map's button starts. A simulated drive is named as one before it starts.
     static func openHint(for availability: RadarAvailability) -> String {
         switch availability {
-        case .simulation: return "Opens the traffic radar with a simulated drive, not live traffic"
-        case .live, .unavailable: return "Opens the traffic radar for the route ahead"
+        case .simulation: return "Starts a simulated drive on the map, not live traffic"
+        case .live, .unavailable: return "Starts the trip on the map with traffic on your route"
         }
     }
 

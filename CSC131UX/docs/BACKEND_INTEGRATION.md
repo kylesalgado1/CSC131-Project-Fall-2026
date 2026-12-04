@@ -43,7 +43,7 @@ code before the HTTP status. Bodies, coordinates, and credentials are never logg
 | Request | When | Sent | Used for |
 | --- | --- | --- | --- |
 | `POST /verdict` | A saved trip or the editor's preview needs a leave-home time and its ideal arrival is within the server's planning horizon (11.5 hours unless the server says otherwise) | Home coordinates, destination coordinates, the ideal arrival (`arriveBy`) | The recommendation: when to leave, the predicted arrival, the reason, confidence, notes, lateness, and the traffic source. The optional `traffic` level in this answer is not read; the Map's traffic light uses the one on `/route` |
-| `POST /route` | The Map needs the line from home to campus; and, on the Map's minute tick, once the last answer is 10 minutes old (`TrafficReading.lifetime`, on the device clock), for a fresh traffic level. That re-ask waits for the usual backoff after a passing failure and is not made at all after any other failure until something else asks for the route | The two coordinates | The driving route's points, distance, and source, and the optional `traffic` level (`light`, `moderate`, or `heavy`, with live and free-flow minutes, the check time, and `tomtom` or `fixture`; absent, `null`, or unreadable means no level, and never costs the route). The traffic re-ask takes only the new level: the route already on screen is kept even when the answer's path differs or is a fallback |
+| `POST /route` | The Map needs the line from home to campus; and, on the Map's minute tick, once the last answer is 10 minutes old (`TrafficReading.lifetime`, on the device clock), for a fresh traffic level. That re-ask waits for the usual backoff after a passing failure and is not made at all after any other failure until something else asks for the route | The two coordinates | The driving route's points, distance, and source, and the optional `traffic` level (`light`, `moderate`, or `heavy`, with live and free-flow minutes, the check time, and `tomtom` or `fixture`; absent, `null`, or unreadable means no level, and never costs the route). The traffic re-ask takes only the new level: the route already on screen is kept even when the answer's path differs or is a fallback. The optional `congestion` and `guidance` are read only by the traffic radar and its driving map (below) |
 | `GET /places` | The From or To field at the top of the Map is being typed into (Live mode only): 350 ms after typing pauses, with at least 3 characters, or at once on Search; Try Again after a failure | `q`, the trimmed text (cut between whole characters to at most 100 Unicode scalars, which is how the backend counts, with every reserved character percent-encoded), and `lat` and `lng` of the trip's other end, both or neither, to rank nearby places first | Up to 8 places, each with an id, a name, an address, and a coordinate; an entry without a name or a usable coordinate is dropped. Picking one stores only its name and coordinate as home (From) or campus (To). A 503 `search_unavailable` (search not set up) or a 404 without `not_found` means the server has no place search and offers no Try Again, and so does a 400 (the server refused the text itself, which asking again would not change); a 502 `search_unavailable` (the search service behind the backend failed) is transient |
 | `POST /devices` | The first time trips are synchronized with a server | `platform: ios` | An anonymous installation id and its credential |
 | `PUT /devices/me/push` | The push token or the notification permission changed | The push token (or none), the push environment, whether notifications are allowed | Whether the server can reach this device |
@@ -53,18 +53,43 @@ code before the HTTP status. Bodies, coordinates, and credentials are never logg
 | `POST /trips/:id/departed` | "I've Left" | The arrival time the user meant | Ending the monitoring of that trip |
 | `DELETE /devices/me` | Reminders turned off, the Demo data mode chosen, or the server address changed, and only when this installation has a credential for that server | Nothing | Removing the installation and its trips from that server. If that fails, an empty `PUT /trips` under the same credential at least stops the alerts; that request never registers a device and reports no push token |
 
-**The traffic radar and `POST /route`.** The radar (opened from the Map; its contract is
-[`TRAFFIC_RADAR.md`](TRAFFIC_RADAR.md)) reads one more member of the same answer,
-`congestion`: the congested stretches of the route with their severity, delay, road name and
-direction, and when the traffic service was read. `null` or missing means unknown; an empty
-list of zones means confirmed clear. The radar makes no request of its own kind. Opening it
-asks for the route only when the last request is 5 minutes old, and while it is open it asks
-every 5 minutes; after a passing failure the next ask comes after 1 minute, then 2, then the
-usual 5. The body is the same home and campus coordinates the Map sends. The vehicle's
-position, which the radar reads on the device while it is open, is in no request. Congestion
-is shown for 10 minutes after the device received it (15 after the traffic service was read)
-and then reads "Traffic data is out of date". A server without `POST /route` reads "Traffic
-could not be loaded" in the radar and is asked again every 5 minutes while the radar is open.
+**The traffic radar and `POST /route`.** The radar runs on the Map's driving map while a trip
+is under way, from Start to End (its contract is [`TRAFFIC_RADAR.md`](TRAFFIC_RADAR.md)). It
+reads two more members of the same answer. `congestion`: the congested stretches of the route
+with their severity, delay, road name and direction, and when the traffic service was read.
+`null` or missing means unknown; an empty list of zones means confirmed clear. `guidance`: the
+turn-by-turn directions of the router that drew the path, `{ source, lengthMeters, steps }`,
+each step `{ atMeters, maneuver, road }` with one of 16 maneuver spellings (`turn_right`,
+`ramp_left`, `arrive` and so on; the full list is in section 2.1 of the contract). `null` or
+missing means the router gave none, and the driving map's banner then says "Follow the route"
+and never shows a turn. `guidance` is read whatever `fallback` says, since a fallback route
+still has its own router's directions. A step that cannot be read (not an object, an
+`atMeters` that is not a finite number, or a maneuver outside the 16 spellings), a `source`
+other than `tomtom`, `osrm` or `fixture`, or an unusable `lengthMeters` makes the whole
+`guidance` unusable; one step is never dropped on its own, and unusable guidance never costs
+the route. The driving map's arrival time scales the answer's own `traffic` drive time by the
+share of the route left, only while that reading is less than 10 minutes old.
+
+The radar makes no request of its own kind. Starting a trip asks for the route only when the
+last request is 5 minutes old, and during the trip it asks every 5 minutes; after a passing
+failure the next ask comes after 1 minute, then 2, then the usual 5. The body is the same home
+and campus coordinates the Map sends. The vehicle's position, which the radar reads on the
+device during a trip, is in no request. Congestion is shown for 10 minutes after the device
+received it (15 after the traffic service was read) and then reads "Traffic data is out of
+date". A server without `POST /route` reads "Traffic could not be loaded" in the radar and is
+asked again every 5 minutes during the trip.
+
+Where the backend's `guidance` comes from: TomTom is asked for maneuver codes
+(`instructionsType=coded`) only on the route for right now, the same call that already asks
+for the traffic sections, so it costs no extra request; a route asked for a departure time
+(a prediction) has no directions. OSRM is asked with `steps=true`. A TomTom instruction or an
+OSRM step the backend cannot read, or a maneuver it does not know, makes the whole `guidance`
+`null`. The server measures the steps along the same thinned `points` it sends, like the
+congestion. On the fixture server `POST /fixture/guidance` sets made-up steps (`atFraction`
+from 0 to 1, a maneuver, a road or `null`; at most 50); an empty list restores a `depart` at
+the start and an `arrive` at the end. Nothing in this repository records a check of TomTom's coded
+instructions against the live service; the backend tests build the TomTom and OSRM bodies by
+hand.
 
 The device and trip requests carry `Authorization: Bearer <credential>`. `/verdict`,
 `/route`, and `/places` are unauthenticated. The app does not call the health endpoint. Home
@@ -110,7 +135,7 @@ still stored for it.
   So that the server can reach the device, it also gets the push token, the push environment,
   and whether notifications are allowed. This is exactly what the server uses; the activity's
   start time and the destination's name, which the contract would accept, are not sent.
-- **Never:** the device's location (read only while the traffic radar is open, and kept on the device), an account, a name, an e-mail
+- **Never:** the device's location (read only during a trip on the Map's driving map, the traffic radar, and kept on the device), an account, a name, an e-mail
   address, the saved schedule beyond the upcoming trips, or anything while the saved schedule
   cannot be read.
 

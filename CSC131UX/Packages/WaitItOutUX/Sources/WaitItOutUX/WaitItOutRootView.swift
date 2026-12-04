@@ -67,11 +67,19 @@ public struct WaitItOutRootView: View {
             // response that arrives during launch joins this load instead of starting another.
             await model.loadStoredState()
         }
+        // The traffic radar's one clock, while a trip is under way and the app is active. It is
+        // here, above the tabs, so a trip started on the Map keeps running (and its voice
+        // alerts, location and kept-awake screen stay in step) while another tab is shown.
+        .task(id: RadarClock.Key(mode: model.radarPresentation?.mode, isActive: scenePhase == .active)) {
+            await RadarClock.run(model: model, key: RadarClock.Key(mode: model.radarPresentation?.mode, isActive: scenePhase == .active))
+        }
         .onChange(of: scenePhase) { _, phase in
             // Foregrounding re-plans leave-home times and checks the reminder adapter again.
             if phase == .active {
                 model.appDidBecomeActive()
             }
+            // Every change, in both directions; without a trip the model does nothing.
+            model.radarAppActivityDidChange(isActive: phase == .active)
         }
     }
 

@@ -8,9 +8,10 @@ Run from the CSC131UX folder (Blender 5.3 or newer, no add-ons):
 What it does, in order:
 1. Reads the canvas sizes and the lens centres from RadarLightLayout.swift, so the Blender
    model and the SwiftUI traffic light share one source.
-2. Models the art as Blender geometry, one collection per asset: the traffic light housing
-   (body, rim and three lens wells), the lens face, the lens gloss, the lens glow, the vehicle
-   arrow and the congestion diamond.
+2. Models the art as Blender geometry, one collection per asset: the horizontal traffic light
+   housing (body, rim and three lens wells), the lens face, the lens gloss, the lens glow, the
+   vehicle arrow, the congestion diamond, and the compact vertical housing for the driving map
+   (the same body, rim and wells, modeled upright and lit from the same fixed light).
 3. Renders each collection through a fixed orthographic top camera with EEVEE, emission-only
    materials and a transparent film, at 24 pixels per point, and box-filters the result to
    1x, 2x and 3x.
@@ -18,7 +19,7 @@ What it does, in order:
    snake case, to design/radar/export/react-native/.
 5. Reads every PNG back from disk and checks it: sizes, transparent borders, template colour,
    the lens and glow limits, the well centres. Any violation ends the run with an error.
-6. Composes previews of the assembled light with the recipe the apps use, writes the measured
+6. Composes previews of the assembled lights with the recipe the apps use, writes the measured
    numbers to design/radar/previews/metrics.txt, and saves the editable scene to
    design/radar/WaitItOutRadar.blend.
 
@@ -92,6 +93,12 @@ FAINT = 0.02  # the most glow allowed GLOW_FAINT_MARGIN inside the glow canvas's
 GLOW_FAINT_MARGIN = 2.0
 CENTRE_TOLERANCE = 0.5 / 3  # half a pixel at 3x, in points
 
+# The compact vertical light. Its wells are the horizontal wells scaled by
+# compactLensSize / lensSize; the bevel, rim and well depth are the horizontal housing's own, so
+# the two lights read as one family.
+COMPACT_WELL_MARGIN = 1.0  # the least flat body between a well's slope and the rim's inner edge
+COMPACT_BODY_BETWEEN = 1.0  # the least flat body between two neighbouring wells' slopes
+
 
 # ---------------------------------------------------------------------------------------------
 # Metrics shared with SwiftUI
@@ -103,23 +110,77 @@ def read_layout():
     found = {name: float(value) for name, value in re.findall(r"public static let (\w+): CGFloat = ([0-9.]+)", text)}
     needed = (
         "housingWidth", "housingHeight", "lensSize", "glowSize", "firstLensCenterX", "lensSpacing",
-        "lensCenterY", "arrowSize", "diamondSize",
+        "lensCenterY", "arrowSize", "diamondSize", "compactHousingWidth", "compactHousingHeight",
+        "compactLensSize", "compactLensSpacing", "compactFirstLensCenterY", "compactLensCenterX",
     )
     missing = [name for name in needed if name not in found]
     if missing:
         raise SystemExit(f"RadarLightLayout.swift no longer declares {', '.join(missing)}")
-    sizes = ("housingWidth", "housingHeight", "lensSize", "glowSize", "arrowSize", "diamondSize")
+    sizes = (
+        "housingWidth", "housingHeight", "lensSize", "glowSize", "arrowSize", "diamondSize",
+        "compactHousingWidth", "compactHousingHeight", "compactLensSize", "compactLensSpacing",
+    )
     fractional = [name for name in sizes if found[name] != int(found[name]) or found[name] <= 0]
     if fractional:
         raise SystemExit(f"RadarLightLayout.swift: {', '.join(fractional)} must be whole points, so every scale is whole pixels")
     if found["glowSize"] > found["lensSpacing"]:
         raise SystemExit("RadarLightLayout.swift: glowSize is larger than lensSpacing, so a glow would reach the next lens")
+    check_compact_fit(found)
     return found
+
+
+def well_radius(lens_size):
+    """The radius of a lens well's floor for a lens canvas of `lens_size` points: the lens face
+    and the dark gap around it."""
+    return lens_size / 2 - LENS_MARGIN + WELL_GAP
+
+
+def compact_well_radius(layout):
+    """The compact housing's well radius: the horizontal well scaled to the compact lens."""
+    return well_radius(layout["lensSize"]) * layout["compactLensSize"] / layout["lensSize"]
+
+
+def capsule_clearance(point, width, height):
+    """How far a point (from the capsule's centre) is inside a capsule of the given size: the
+    capsule's radius less the point's distance from its straight axis. Negative is outside."""
+    radius = min(width, height) / 2
+    reach = max(width, height) / 2 - radius
+    along, across = (point[0], point[1]) if width >= height else (point[1], point[0])
+    return radius - math.hypot(max(abs(along) - reach, 0.0), across)
+
+
+def check_compact_fit(layout):
+    """Stops unless the compact housing is upright and each of its wells, with the slope around
+    it, sits inside the rim with COMPACT_WELL_MARGIN to spare and COMPACT_BODY_BETWEEN of flat
+    body from the next well."""
+    width, height = layout["compactHousingWidth"], layout["compactHousingHeight"]
+    if height <= width:
+        raise SystemExit("RadarLightLayout.swift: the compact housing must be taller than it is wide")
+    if layout["compactLensSpacing"] < layout["compactLensSize"]:
+        raise SystemExit("RadarLightLayout.swift: compactLensSpacing is smaller than compactLensSize, so the lenses would overlap")
+    slope = compact_well_radius(layout) + BODY_BEVEL
+    inner = (width - 2 * (HOUSING_PADDING + RIM_WIDTH), height - 2 * (HOUSING_PADDING + RIM_WIDTH))
+    for index, (x, y) in enumerate(compact_lens_centres(layout)):
+        spare = capsule_clearance((x - width / 2, y - height / 2), *inner) - slope
+        if spare < COMPACT_WELL_MARGIN:
+            raise SystemExit(
+                f"RadarLightLayout.swift: compact well {index + 1} at ({x:g}, {y:g}) leaves {spare:.2f} points to the rim; "
+                f"it needs {COMPACT_WELL_MARGIN:g}"
+            )
+    between = layout["compactLensSpacing"] - 2 * slope
+    if between < COMPACT_BODY_BETWEEN:
+        raise SystemExit(f"RadarLightLayout.swift: the compact wells leave {between:.2f} points of body between them; they need {COMPACT_BODY_BETWEEN:g}")
 
 
 def lens_centres(layout):
     """The three lens centres in points from the housing canvas's top-left corner."""
     return [(layout["firstLensCenterX"] + index * layout["lensSpacing"], layout["lensCenterY"]) for index in range(3)]
+
+
+def compact_lens_centres(layout):
+    """The compact light's three lens centres in points from its canvas's top-left corner, red,
+    yellow and green from the top."""
+    return [(layout["compactLensCenterX"], layout["compactFirstLensCenterY"] + index * layout["compactLensSpacing"]) for index in range(3)]
 
 
 def asset_table(layout):
@@ -131,6 +192,7 @@ def asset_table(layout):
     glow = (layout["glowSize"], layout["glowSize"])
     arrow = (layout["arrowSize"], layout["arrowSize"])
     diamond = (layout["diamondSize"], layout["diamondSize"])
+    compact = (layout["compactHousingWidth"], layout["compactHousingHeight"])
     row = -(housing[1] / 2 + 24 + glow[1] / 2)
     return [
         {"name": "RadarLightHousing", "collection": "RadarLight", "size": housing, "kind": "colour", "origin": (0.0, 0.0)},
@@ -139,6 +201,7 @@ def asset_table(layout):
         {"name": "RadarLensGlow", "collection": "RadarLensGlow", "size": glow, "kind": "template", "origin": (30.0, row)},
         {"name": "RadarArrow", "collection": "RadarArrow", "size": arrow, "kind": "colour", "origin": (96.0, row)},
         {"name": "RadarDiamond", "collection": "RadarDiamond", "size": diamond, "kind": "template", "origin": (136.0, row)},
+        {"name": "RadarLightHousingCompact", "collection": "RadarLightCompact", "size": compact, "kind": "colour", "origin": (housing[0] / 2 + 28 + compact[0] / 2, 0.0)},
     ]
 
 
@@ -226,6 +289,12 @@ def capsule(cx, cy, w, h, segments=64):
             angle = start + math.pi * k / segments
             points.append((center_x + r * math.cos(angle), cy + r * math.sin(angle)))
     return dedupe(points)
+
+
+def vertical_capsule(cx, cy, w, h, segments=64):
+    """An upright capsule: a rectangle whose short ends, top and bottom, are half circles. The
+    outline itself is turned, not the render, so it is shaded by the same fixed light."""
+    return [(cx - y, cy + x) for x, y in capsule(0.0, 0.0, h, w, segments)]
 
 
 def centroid(outline):
@@ -493,18 +562,34 @@ def build_scene(scene, layout, assets):
     # darker floor under each hole.
     width, height = layout["housingWidth"], layout["housingHeight"]
     lens_radius = layout["lensSize"] / 2 - LENS_MARGIN
-    well_radius = lens_radius + WELL_GAP
+    radius = well_radius(layout["lensSize"])
     outer = capsule(0.0, 0.0, width - 2 * HOUSING_PADDING, height - 2 * HOUSING_PADDING)
     inner = capsule(0.0, 0.0, width - 2 * (HOUSING_PADDING + RIM_WIDTH), height - 2 * (HOUSING_PADDING + RIM_WIDTH))
     wells = [(x - width / 2, height / 2 - y) for x, y in lens_centres(layout)]
     light = collections["RadarLight"]
     origin = origins["RadarLight"]
-    holes = [circle(x, y, well_radius) for x, y in wells]
+    holes = [circle(x, y, radius) for x, y in wells]
     slab("Housing_Body", [outer] + holes, -BODY_THICKNESS, BODY_THICKNESS, BODY_BEVEL, body, light, origin)
     slab("Housing_Rim", [outer, inner], -0.2, RIM_HEIGHT + 0.2, RIM_BEVEL, rim, light, origin)
     for index, (x, y) in enumerate(wells):
-        floor = [(px, py, 0.0) for px, py in circle(x, y, well_radius + 2 * BODY_BEVEL)]
+        floor = [(px, py, 0.0) for px, py in circle(x, y, radius + 2 * BODY_BEVEL)]
         sheet(f"Housing_Well{index + 1}", [floor], well, light, (origin[0], origin[1], -WELL_DEPTH))
+
+    # The compact housing: the same body, rim and wells in an upright capsule, with the wells
+    # scaled to the compact lens. The materials and the light are the horizontal housing's.
+    width, height = layout["compactHousingWidth"], layout["compactHousingHeight"]
+    compact_radius = compact_well_radius(layout)
+    outer = vertical_capsule(0.0, 0.0, width - 2 * HOUSING_PADDING, height - 2 * HOUSING_PADDING)
+    inner = vertical_capsule(0.0, 0.0, width - 2 * (HOUSING_PADDING + RIM_WIDTH), height - 2 * (HOUSING_PADDING + RIM_WIDTH))
+    wells = [(x - width / 2, height / 2 - y) for x, y in compact_lens_centres(layout)]
+    compact = collections["RadarLightCompact"]
+    origin = origins["RadarLightCompact"]
+    holes = [circle(x, y, compact_radius) for x, y in wells]
+    slab("Compact_Body", [outer] + holes, -BODY_THICKNESS, BODY_THICKNESS, BODY_BEVEL, body, compact, origin)
+    slab("Compact_Rim", [outer, inner], -0.2, RIM_HEIGHT + 0.2, RIM_BEVEL, rim, compact, origin)
+    for index, (x, y) in enumerate(wells):
+        floor = [(px, py, 0.0) for px, py in circle(x, y, compact_radius + 2 * BODY_BEVEL)]
+        sheet(f"Compact_Well{index + 1}", [floor], well, compact, (origin[0], origin[1], -WELL_DEPTH))
 
     # The lens face, its gloss and its glow: reliefs whose height is their opacity.
     relief("RadarLens", (lens_radius, lens_radius), lens_profile, round(lens_radius * 2), mask, collections["RadarLens"], origins["RadarLens"])
@@ -527,7 +612,7 @@ def build_scene(scene, layout, assets):
     marker = sheet("RadarDiamond", [[(x, y, 1.0) for x, y in diamond]], mask, collections["RadarDiamond"], (origin[0], origin[1], 0.0))
     marker.scale = (1.0, 1.0, RELIEF)
 
-    geometry = {"lensRadius": lens_radius, "wellRadius": well_radius, "glowRadius": glow_radius}
+    geometry = {"lensRadius": lens_radius, "wellRadius": radius, "compactWellRadius": compact_radius, "glowRadius": glow_radius}
     return root, collections, geometry
 
 
@@ -735,6 +820,49 @@ def close(colour, expected, tolerance=1):
     return all(abs(int(a) - b) <= tolerance for a, b in zip(colour[:3], hex_bytes(expected)))
 
 
+def check_housing(pixels, scale, centres, radius, spacing, expect):
+    """Checks a housing image, horizontal or compact: each well floor is centred where the
+    layout says with the expected radius and colour, the body between the first two wells is
+    the body colour, and the rim is lit on its top-left and shaded on its bottom-right, which a
+    turned or flipped render would not be. Returns the wells found."""
+    reach = min(radius + 4.0, spacing - radius - 1.0)  # never as far as the next well's floor
+    floors = well_floors(pixels, scale, centres, reach)
+    for index, (centre, floor) in enumerate(zip(centres, floors)):
+        if floor is None:
+            expect(False, f"well {index + 1} was not found")
+            continue
+        offset = math.hypot(floor[0] - centre[0], floor[1] - centre[1])
+        expect(offset <= CENTRE_TOLERANCE, f"well {index + 1} is centred at ({floor[0]:.3f}, {floor[1]:.3f}), not ({centre[0]:g}, {centre[1]:g})")
+        expect(abs(floor[2] - radius) <= 0.5, f"well {index + 1} has radius {floor[2]:.2f}, not {radius:g}")
+        sample = pixels[int(centre[1] * scale), int(centre[0] * scale)]
+        expect(close(sample, WELL) and sample[3] == 255, f"well {index + 1} is {tuple(int(v) for v in sample)}, not #{WELL:06X}")
+    between = pixels[int((centres[0][1] + centres[1][1]) / 2 * scale), int((centres[0][0] + centres[1][0]) / 2 * scale)]
+    expect(close(between, BODY) and between[3] == 255, f"the body between the wells is {tuple(int(v) for v in between)}, not #{BODY:06X}")
+    # The rim's two bevels: the outer one faces away from the capsule, so its left half is
+    # brighter than its right and its top half brighter than its bottom; the inner one faces
+    # into the capsule, so both the other way round.
+    h, w = pixels.shape[:2]
+    ys, xs = np.mgrid[0:h, 0:w]
+    px, py = (xs + 0.5) / scale - w / scale / 2, (ys + 0.5) / scale - h / scale / 2
+    width, height = w / scale - 2 * HOUSING_PADDING, h / scale - 2 * HOUSING_PADDING
+    outer_radius, reach_axis = min(width, height) / 2, max(width, height) / 2 - min(width, height) / 2
+    along, across = (px, py) if width >= height else (py, px)
+    distance = np.hypot(np.maximum(np.abs(along) - reach_axis, 0.0), across)
+    light = pixels[..., :3].astype(int).sum(axis=2)
+    for label, low, high, lit_top_left in (
+        ("outer", outer_radius - RIM_BEVEL, outer_radius, True),
+        ("inner", outer_radius - RIM_WIDTH, outer_radius - RIM_WIDTH + RIM_BEVEL, False),
+    ):
+        band = (distance > low) & (distance <= high) & (pixels[..., 3] > 0)
+        # Left against right and top against bottom, separately, so that a quarter turn or a
+        # single flip fails one of the two.
+        for axis, first, second in (("left", px < 0, px > 0), ("top", py < 0, py > 0)):
+            near, far = light[band & first], light[band & second]
+            found = len(near) > 0 and len(far) > 0
+            expect(found and (near.mean() > far.mean()) == lit_top_left, f"the rim's {label} bevel is not shaded by a light from the {axis}")
+    return floors
+
+
 def check_asset(asset, scale, pixels, expected, layout, geometry, problems):
     """Checks one exported file as read back from disk, adds every violation to `problems`,
     and returns the measured numbers."""
@@ -766,20 +894,9 @@ def check_asset(asset, scale, pixels, expected, layout, geometry, problems):
     name = asset["name"]
 
     if name == "RadarLightHousing":
-        centres = lens_centres(layout)
-        floors = well_floors(pixels, scale, centres, geometry["wellRadius"] + 4.0)
-        for index, (centre, floor) in enumerate(zip(centres, floors)):
-            if floor is None:
-                expect(False, f"well {index + 1} was not found")
-                continue
-            offset = math.hypot(floor[0] - centre[0], floor[1] - centre[1])
-            expect(offset <= CENTRE_TOLERANCE, f"well {index + 1} is centred at ({floor[0]:.3f}, {floor[1]:.3f}), not ({centre[0]:g}, {centre[1]:g})")
-            expect(abs(floor[2] - geometry["wellRadius"]) <= 0.5, f"well {index + 1} has radius {floor[2]:.2f}, not {geometry['wellRadius']:g}")
-            sample = pixels[int(centre[1] * scale), int(centre[0] * scale)]
-            expect(close(sample, WELL) and sample[3] == 255, f"well {index + 1} is {tuple(int(v) for v in sample)}, not #{WELL:06X}")
-        between = pixels[int(centres[0][1] * scale), int((centres[0][0] + centres[1][0]) / 2 * scale)]
-        expect(close(between, BODY) and between[3] == 255, f"the body between the wells is {tuple(int(v) for v in between)}, not #{BODY:06X}")
-        measured["wells"] = floors
+        measured["wells"] = check_housing(pixels, scale, lens_centres(layout), geometry["wellRadius"], layout["lensSpacing"], expect)
+    elif name == "RadarLightHousingCompact":
+        measured["wells"] = check_housing(pixels, scale, compact_lens_centres(layout), geometry["compactWellRadius"], layout["compactLensSpacing"], expect)
     elif name == "RadarLens":
         limit = layout["lensSize"] / 2
         expect(alpha[distance > limit].max() == 0, f"the lens has opacity outside radius {limit:g}")
@@ -879,6 +996,47 @@ def light_preview(art, layout, lit_lamp, scale=3, margin=24):
     return target
 
 
+def resample_matrix(size_in, size_out):
+    """The weights that average a row of `size_in` pixels down to `size_out` pixels by the share
+    of each input pixel every output pixel covers."""
+    ratio = size_in / size_out
+    weights = np.zeros((size_out, size_in))
+    for i in range(size_out):
+        start, end = i * ratio, (i + 1) * ratio
+        for j in range(int(math.floor(start)), min(int(math.ceil(end)), size_in)):
+            weights[i, j] = (min(end, j + 1) - max(start, j)) / ratio
+    return weights
+
+
+def resample(pixels, size):
+    """An exported image area-averaged to a square of `size` pixels, in premultiplied alpha, the
+    way the compact light draws the 44- and 72-point lamp art at a smaller size."""
+    rows, cols = resample_matrix(pixels.shape[0], size), resample_matrix(pixels.shape[1], size)
+    alpha = pixels[..., 3].astype(np.float64) / 255.0
+    premultiplied = pixels[..., :3].astype(np.float64) / 255.0 * alpha[..., None]
+    small_alpha = rows @ alpha @ cols.T
+    small = np.stack([rows @ premultiplied[..., c] @ cols.T for c in range(3)], axis=2)
+    straight = np.divide(small, small_alpha[..., None], out=np.zeros_like(small), where=small_alpha[..., None] > 1e-6)
+    return quantise(np.concatenate([straight, small_alpha[..., None]], axis=2))
+
+
+def compact_light_preview(art, layout, lit_lamp, scale=3, margin=24):
+    """The assembled compact light on the background with one lamp lit, or none: the lens and
+    gloss drawn at compactLensSize and the glow at compactLensSpacing, red on top."""
+    housing = art["RadarLightHousingCompact"][scale]
+    lens_pixels, glow_pixels = round(layout["compactLensSize"] * scale), round(layout["compactLensSpacing"] * scale)
+    small = {
+        "RadarLens": {scale: resample(art["RadarLens"][scale], lens_pixels)},
+        "RadarLensGloss": {scale: resample(art["RadarLensGloss"][scale], lens_pixels)},
+        "RadarLensGlow": {scale: resample(art["RadarLensGlow"][scale], glow_pixels)},
+    }
+    target = canvas(housing.shape[1] + 2 * margin * scale, housing.shape[0] + 2 * margin * scale)
+    draw(target, housing, margin * scale, margin * scale)
+    for (name, tint), (x, y) in zip(LAMPS, compact_lens_centres(layout)):
+        draw_lamp(target, small, (round((margin + x) * scale), round((margin + y) * scale)), tint, name == lit_lamp, scale)
+    return target
+
+
 def assets_sheet(art, layout, scale=3):
     """Every asset on the background: the housing, then each piece as exported (templates in
     white), then the pieces in use (the three lit lamps on the well colour, the diamond in the
@@ -918,12 +1076,13 @@ def write_preview(target, path):
 
 def metrics_text(assets, layout, geometry, measured):
     """The sizes and the measured numbers, for design/radar/previews/metrics.txt."""
-    lines = ["asset              canvas pt   1x         2x         3x         kind"]
+    column = max(18, max(len(asset["name"]) for asset in assets) + 1)
+    lines = [f"{'asset':<{column}} canvas pt   1x         2x         3x         kind"]
     kinds = {"colour": "full colour", "gloss": "full colour (white, art in alpha)", "template": "template (black, art in alpha)"}
     for asset in assets:
         w, h = (int(v) for v in asset["size"])
         sizes = "  ".join(f"{f'{w * s} x {h * s}':<9}" for s in SCALES)
-        lines.append(f"{asset['name']:<18} {f'{w} x {h}':<10}  {sizes}  {kinds[asset['kind']]}")
+        lines.append(f"{asset['name']:<{column}} {f'{w} x {h}':<10}  {sizes}  {kinds[asset['kind']]}")
     lines.append("")
     lines.append("Measured from the exported PNGs, in points from each canvas's top-left corner.")
     for scale in SCALES:
@@ -932,6 +1091,15 @@ def metrics_text(assets, layout, geometry, measured):
         lines.append(f"well centres at {scale}x: {centres}  floor radius {floors[0][2]:.2f}")
     expected = "  ".join(f"({x:g}, {y:g})" for x, y in lens_centres(layout))
     lines.append(f"well centres in RadarLightLayout: {expected}  tolerance {CENTRE_TOLERANCE:.3f}")
+    for scale in SCALES:
+        floors = measured[("RadarLightHousingCompact", scale)]["wells"]
+        centres = "  ".join(f"({floor[0]:.3f}, {floor[1]:.3f})" for floor in floors)
+        lines.append(f"compact well centres at {scale}x: {centres}  floor radius {floors[0][2]:.2f}")
+    expected = "  ".join(f"({x:g}, {y:g})" for x, y in compact_lens_centres(layout))
+    lines.append(
+        f"compact well centres in RadarLightLayout: {expected}  well radius {geometry['compactWellRadius']:.3f}"
+        f" (the horizontal {geometry['wellRadius']:g} x {layout['compactLensSize']:g}/{layout['lensSize']:g})"
+    )
     lens = measured[("RadarLens", 3)]
     lines.append(f"lens face at 3x: radius {lens['radius']:.2f} (limit {layout['lensSize'] / 2:g}), centre alpha {lens['centreAlpha']}")
     gloss = measured[("RadarLensGloss", 3)]
@@ -1008,6 +1176,8 @@ def main():
 
     for name in [lamp for lamp, _ in LAMPS] + ["unknown"]:
         write_preview(light_preview(art, layout, name), PREVIEWS / f"light-{name}.png")
+    for name in [lamp for lamp, _ in LAMPS] + ["unknown"]:
+        write_preview(compact_light_preview(art, layout, name), PREVIEWS / f"light-compact-{name}.png")
     write_preview(assets_sheet(art, layout), PREVIEWS / "assets-sheet.png")
     report = metrics_text(assets, layout, geometry, measured)
     (PREVIEWS / "metrics.txt").write_text(report)
@@ -1016,8 +1186,10 @@ def main():
     for collection in collections.values():
         collection.hide_render = False
     scene.render.image_settings.file_format = "PNG"
-    camera.location = (0.0, assets[1]["origin"][1] / 2, 40.0)
-    camera.data.ortho_scale = layout["housingWidth"] + 60.0
+    left = min(asset["origin"][0] - asset["size"][0] / 2 for asset in assets)
+    right = max(asset["origin"][0] + asset["size"][0] / 2 for asset in assets)
+    camera.location = ((left + right) / 2, assets[1]["origin"][1] / 2, 40.0)
+    camera.data.ortho_scale = right - left + 60.0
     scene.render.resolution_x, scene.render.resolution_y = 1200, 800
     forget_paths(scene)
     bpy.context.preferences.filepaths.save_version = 0  # no .blend1 backup next to the source
@@ -1025,7 +1197,7 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
 
     print(report, end="")
-    print(f"Checked {len(measured)} PNGs read back from disk: sizes, transparent borders, template colour, lens and glow limits, well centres. All passed.")
+    print(f"Checked {len(measured)} PNGs read back from disk: sizes, transparent borders, template colour, lens and glow limits, well centres, rim lighting. All passed.")
 
 
 if __name__ == "__main__":

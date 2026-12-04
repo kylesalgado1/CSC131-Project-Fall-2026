@@ -234,9 +234,32 @@ public enum AccessibilityID {
     public static let settingsLoadSamplesButton = "settings.loadSamplesButton"
     public static let settingsClearSamplesButton = "settings.clearSamplesButton"
 
-    // Traffic Radar: the button on the Map that opens it, the screen and its parts.
-    // `TrafficRadarUITests` repeats these strings.
-    public static let mapOpenRadar = "map.openRadar"
+    // The driving map: the Map's trip mode with the traffic radar on it (contract section
+    // 4.8). `TrafficRadarUITests` repeats these strings.
+    /// The From and To bar's button that starts a trip.
+    public static let mapStartTrip = "map.startTrip"
+    /// The turn banner across the top of the driving map.
+    public static let drivingBanner = "driving.banner"
+    public static let drivingBannerDistance = "driving.banner.distance"
+    public static let drivingBannerText = "driving.banner.text"
+    /// The small vertical traffic light on the right edge. Its label says which lamp is lit.
+    public static let drivingLight = "driving.light"
+    public static let drivingLightTitle = "driving.light.title"
+    public static let drivingLightStatus = "driving.light.status"
+    public static let drivingLightReason = "driving.light.reason"
+    /// The small "Simulated traffic" or "Test traffic data" label.
+    public static let drivingDataLabel = "driving.dataLabel"
+    /// The bar across the bottom: arrival, time and miles left, and the trip's buttons.
+    public static let drivingBar = "driving.bar"
+    public static let drivingArrival = "driving.arrival"
+    public static let drivingRemaining = "driving.remaining"
+    public static let drivingScan = "driving.scan"
+    public static let drivingEndTrip = "driving.endTrip"
+    public static let drivingRecenter = "driving.recenter"
+    /// The vehicle on the route.
+    public static let drivingVehicle = "driving.vehicle"
+
+    // The trip's traffic scan sheet (the former full-screen radar) and its parts.
     public static let radarScreen = "radar.screen"
     public static let radarClose = "radar.close"
     /// The app name beside the close button.

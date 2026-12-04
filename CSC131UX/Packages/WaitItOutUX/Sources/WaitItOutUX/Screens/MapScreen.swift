@@ -16,6 +16,16 @@ import SwiftUI
 /// trip summary stays when map tiles cannot load without a network connection. On an iPhone
 /// in landscape, too short for a bar above and a panel below, both move into one scrolling
 /// column beside the map.
+///
+/// **Driving mode** (Traffic Radar contract, section 4.8). Start in the From and To bar starts a
+/// trip: the same map turns into the driving map, with no other screen. The camera follows the
+/// vehicle heading-up at a fixed driving zoom; the turn banner sits across the top, the small
+/// vertical traffic light on the right edge under it, and the arrival bar across the bottom.
+/// The route drawn is the radar's own (the answer its traffic and directions came with), in the
+/// usual route colour, with the traffic ahead of the vehicle highlighted along it. The radar
+/// runs on its own from the start of the trip, on a clock (`RadarClock`) that the root view runs
+/// above the tabs, so the trip keeps going while another tab is shown. End stops the trip and
+/// the Map frames home and campus again.
 @MainActor
 public struct MapScreen: View {
     let model: WaitItOutModel
@@ -23,6 +33,7 @@ public struct MapScreen: View {
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var cameraPosition: MapCameraPosition
     @State private var styleChoice: MapStyleChoice = .standard
     @State private var showsBothPlaces = true
@@ -37,8 +48,11 @@ public struct MapScreen: View {
     @State private var searchingRole: PlaceRole?
     /// The From or To row whose coordinate editor is open (Demo data mode).
     @State private var editingRole: PlaceRole?
-    /// True while the Traffic Radar covers the screen.
-    @State private var showsRadar = false
+    /// True while the trip's traffic scan details cover the driving map.
+    @State private var showsScan = false
+    /// True while the driving map's camera follows the vehicle. Moving the map stops it, and
+    /// Re-center starts it again.
+    @State private var followsVehicle = true
     /// The map camera's heading in degrees, so the route's vehicle keeps pointing along the
     /// road when the map is rotated.
     @State private var cameraHeading: Double = 0
@@ -56,11 +70,17 @@ public struct MapScreen: View {
         _cameraPosition = State(initialValue: Self.fittedCamera(for: model.places, route: model.routeState.geometry, fallback: model.sampleCampus))
     }
 
+    /// The trip under way, or `nil` while there is none.
+    private var driving: DrivingPresentation? {
+        model.drivingPresentation
+    }
+
     public var body: some View {
         NavigationStack {
             GeometryReader { proxy in
                 let isShort = verticalSizeClass == .compact
                 let isWide = proxy.size.width > proxy.size.height
+                let driving = driving
                 map
                     // A turn between portrait and landscape builds the map again, so it frames
                     // the pins into its new free area as at launch. Reusing the map instead,
@@ -69,25 +89,32 @@ public struct MapScreen: View {
                     // not the size class, because an iPad turn keeps its size classes.
                     .id(isWide)
                     .safeAreaInset(edge: .top, spacing: 0) {
-                        if !isShort {
+                        if let driving {
+                            drivingBanner(driving)
+                        } else if !isShort {
                             topBar(maxHeight: proxy.size.height * Self.tripBarHeightFraction)
                         }
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if !isShort {
+                        if let driving {
+                            drivingBar(driving)
+                        } else if !isShort {
                             panel(maxHeight: Self.panelMaxHeight(height: proxy.size.height, tripBar: tripBarHeight))
                         }
                     }
                     .safeAreaInset(edge: .leading, spacing: 0) {
-                        if isShort {
+                        if isShort, driving == nil {
                             sideColumn(width: min(Self.sideColumnWidth, proxy.size.width * 0.5))
                         }
                     }
                     .onChange(of: isWide) { _, _ in
                         // The map was just built again for the turn; a map the user moved goes
                         // back to where they left it rather than to MapKit's default view of
-                        // the world.
-                        if let userCamera {
+                        // the world. While driving, the follow camera takes it from here, or the
+                        // place the driver moved the map to stays until Re-center.
+                        if let driving, followsVehicle {
+                            follow(driving.camera, animated: false)
+                        } else if let userCamera {
                             cameraPosition = .camera(userCamera)
                         }
                     }
@@ -105,13 +132,16 @@ public struct MapScreen: View {
             .sheet(item: $editingRole, onDismiss: fitAfterSheet) { role in
                 PlaceEditorView(model: model, role: role)
             }
-            // The Traffic Radar covers the whole screen, tab bar included. It is not a tab.
-            .fullScreenCover(isPresented: $showsRadar) {
+            // The trip's scan details: the radar scope, its source and the options. The trip
+            // and its clock keep running under it.
+            .sheet(isPresented: $showsScan) {
                 TrafficRadarScreen(model: model)
             }
             .task {
                 await runClock()
             }
+            // The radar's clock and the trip's app-activity hook live in `WaitItOutRootView`,
+            // above the tabs, so a trip keeps running while another tab is shown.
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     now = model.currentDate()
@@ -119,11 +149,30 @@ public struct MapScreen: View {
                 }
             }
             .onChange(of: model.places) { _, places in
+                guard model.drivingPresentation == nil else { return }
                 fit(places)
             }
             .onChange(of: model.routeState.geometry) { _, _ in
-                // A route that arrived or changed is brought into view whole.
+                // A route that arrived or changed is brought into view whole, except while
+                // driving, when the camera follows the vehicle.
+                guard model.drivingPresentation == nil else { return }
                 fit(model.places)
+            }
+            .onChange(of: model.drivingPresentation?.camera) { _, camera in
+                guard followsVehicle else { return }
+                follow(camera, animated: true)
+            }
+            .onChange(of: model.drivingPresentation == nil) { _, ended in
+                if ended {
+                    // The trip ended, by End or under the map (a data source change): the Map
+                    // frames home and campus again.
+                    showsScan = false
+                    followsVehicle = true
+                    fit(model.places)
+                } else {
+                    followsVehicle = true
+                    follow(model.drivingPresentation?.camera, animated: false)
+                }
             }
         }
     }
@@ -132,7 +181,7 @@ public struct MapScreen: View {
     /// with its own fit, so this frames it again with the map at full size; a cancel over a
     /// map the user moved changes nothing.
     private func fitAfterSheet() {
-        guard userCamera == nil else { return }
+        guard userCamera == nil, model.drivingPresentation == nil else { return }
         fit(model.places)
     }
 
@@ -162,11 +211,44 @@ public struct MapScreen: View {
         }
     }
 
-    /// Opens the Traffic Radar: the session first, so the screen has something to show in its
-    /// first frame, then the cover. The screen closes the session when it goes away.
-    private func openRadar() {
+    /// Starts a trip: the radar's session, which the driving map shows at once. The simulated
+    /// drive of the Demo data mode starts moving by itself, so nothing else needs a touch.
+    private func startTrip() {
+        followsVehicle = true
         model.openRadar()
-        showsRadar = true
+        model.startRadarSimulation()
+    }
+
+    /// Ends the trip: the radar's session closes, and the Map frames home and campus again.
+    private func endTrip() {
+        model.closeRadar()
+    }
+
+    /// Points the camera where the driving map follows the vehicle. On a real drive, updated
+    /// once a second, it glides linearly over that second; the simulated drive updates ten
+    /// times a second and MapKit restarts an animation on every change, which would leave the
+    /// camera behind a fast simulated vehicle, so it moves there at once. At once as well when
+    /// `animated` is false or Reduce Motion is on.
+    private func follow(_ camera: DrivingCamera?, animated: Bool) {
+        guard let camera else { return }
+        let position = MapCameraPosition.camera(MapCamera(
+            centerCoordinate: camera.center.locationCoordinate,
+            distance: camera.distanceMeters,
+            heading: camera.heading,
+            pitch: camera.pitch
+        ))
+        userCamera = nil
+        if animated, !reduceMotion, model.radarPresentation?.mode == .live {
+            withAnimation(.linear(duration: RadarClock.liveTickSeconds)) {
+                cameraPosition = position
+            }
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                cameraPosition = position
+            }
+        }
     }
 
     private var map: some View {
@@ -175,35 +257,33 @@ public struct MapScreen: View {
         // A solid line is drawn only for a route a provider supplied. In every other state the
         // dashed straight line keeps its schematic label: a straight line is never a route.
         let route = model.routeState.geometry
+        let driving = driving
         return Map(position: $cameraPosition, interactionModes: .all) {
-            Marker("\(PlaceRole.home.title): \(home.name)", systemImage: PlaceRole.home.systemImage, coordinate: home.coordinate.locationCoordinate)
-                .tint(MapPinStyle.color(for: .home))
-            Marker("\(PlaceRole.campus.title): \(campus.name)", systemImage: PlaceRole.campus.systemImage, coordinate: campus.coordinate.locationCoordinate)
-                .tint(MapPinStyle.color(for: .campus))
-            if let route {
-                MapPolyline(coordinates: route.points.map(\.locationCoordinate))
-                    .stroke(Color.accentColor, lineWidth: 4)
-                Annotation(MapRouteText.annotation(for: route), coordinate: (route.middlePoint ?? home.coordinate.midpoint(to: campus.coordinate)).locationCoordinate, anchor: .center) {
-                    // The supplied vehicle art faces north; it is turned to the road's
-                    // direction at the middle point, less the camera's own rotation.
-                    Image("Vehicle", bundle: .module)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: vehicleSide, height: vehicleSide)
-                        .rotationEffect(.degrees(RouteHeading.screenRotation(bearing: RouteHeading.middleBearing(of: route.points), cameraHeading: cameraHeading)))
-                        .padding(Spacing.xs)
-                        .background(.thinMaterial, in: Circle())
-                        .accessibilityHidden(true)
-                }
+            if let driving {
+                drivingContent(driving, home: home, campus: campus, mapRoute: route)
             } else {
-                MapPolyline(coordinates: [home.coordinate.locationCoordinate, campus.coordinate.locationCoordinate], contourStyle: .straight)
-                    .stroke(Color.secondary, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [6, 8]))
-                Annotation("Schematic line, not a route", coordinate: home.coordinate.midpoint(to: campus.coordinate).locationCoordinate, anchor: .center) {
-                    Image(systemName: "line.diagonal")
-                        .font(.caption.weight(.bold))
-                        .padding(Spacing.xs)
-                        .background(.thinMaterial, in: Circle())
-                        .accessibilityHidden(true)
+                Marker("\(PlaceRole.home.title): \(home.name)", systemImage: PlaceRole.home.systemImage, coordinate: home.coordinate.locationCoordinate)
+                    .tint(MapPinStyle.color(for: .home))
+                Marker("\(PlaceRole.campus.title): \(campus.name)", systemImage: PlaceRole.campus.systemImage, coordinate: campus.coordinate.locationCoordinate)
+                    .tint(MapPinStyle.color(for: .campus))
+                if let route {
+                    MapPolyline(coordinates: route.points.map(\.locationCoordinate))
+                        .stroke(Color.accentColor, lineWidth: 4)
+                    Annotation(MapRouteText.annotation(for: route), coordinate: (route.middlePoint ?? home.coordinate.midpoint(to: campus.coordinate)).locationCoordinate, anchor: .center) {
+                        // The supplied vehicle art faces north; it is turned to the road's
+                        // direction at the middle point, less the camera's own rotation.
+                        vehicleImage(rotation: RouteHeading.screenRotation(bearing: RouteHeading.middleBearing(of: route.points), cameraHeading: cameraHeading))
+                    }
+                } else {
+                    MapPolyline(coordinates: [home.coordinate.locationCoordinate, campus.coordinate.locationCoordinate], contourStyle: .straight)
+                        .stroke(Color.secondary, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [6, 8]))
+                    Annotation("Schematic line, not a route", coordinate: home.coordinate.midpoint(to: campus.coordinate).locationCoordinate, anchor: .center) {
+                        Image(systemName: "line.diagonal")
+                            .font(.caption.weight(.bold))
+                            .padding(Spacing.xs)
+                            .background(.thinMaterial, in: Circle())
+                            .accessibilityHidden(true)
+                    }
                 }
             }
         }
@@ -215,12 +295,16 @@ public struct MapScreen: View {
             // and the panel in several layout passes) or a card growing or shrinking. A camera
             // framed for the old area would leave the pins under the cards or off screen, so
             // while it is still the app's own fit it follows; once the user has moved the map,
-            // it stays where they put it.
-            guard userCamera == nil, !cameraPosition.positionedByUser else { return }
+            // it stays where they put it. While driving the follow camera is in charge.
+            guard model.drivingPresentation == nil, userCamera == nil, !cameraPosition.positionedByUser else { return }
             fit(model.places)
         }
         .mapControls {
-            MapCompass()
+            // While driving the map turns with the road, and the turn banner says where to go;
+            // the compass would sit where the traffic light is, so it is left out then.
+            if driving == nil {
+                MapCompass()
+            }
             MapScaleView()
         }
         .onMapCameraChange(frequency: .onEnd) { context in
@@ -229,14 +313,155 @@ public struct MapScreen: View {
             cameraHeading = context.camera.heading
             if cameraPosition.positionedByUser {
                 userCamera = context.camera
+                if model.drivingPresentation != nil {
+                    // The driver moved the map: it stays where they put it until Re-center.
+                    followsVehicle = false
+                }
             }
         }
         .accessibilityIdentifier(AccessibilityID.mapView)
-        .accessibilityLabel("Map with \(PlaceRole.home.title.lowercased()) \(home.name) and \(PlaceRole.campus.title.lowercased()) \(campus.name), \(MapRouteText.mapLineDescription(for: model.routeState))")
+        .accessibilityLabel(driving.map(drivingMapDescription) ?? "Map with \(PlaceRole.home.title.lowercased()) \(home.name) and \(PlaceRole.campus.title.lowercased()) \(campus.name), \(MapRouteText.mapLineDescription(for: model.routeState))")
+        // After the map's own label, so the light and Re-center stay elements of their own
+        // for VoiceOver rather than being read as part of the map.
+        .overlay(alignment: .topTrailing) {
+            if let driving {
+                drivingSideColumn(driving)
+            }
+        }
+    }
+
+    /// The vehicle art, which faces north, turned by `rotation` degrees on a small disc.
+    private func vehicleImage(rotation: Double) -> some View {
+        Image("Vehicle", bundle: .module)
+            .resizable()
+            .scaledToFit()
+            .frame(width: vehicleSide, height: vehicleSide)
+            .rotationEffect(.degrees(rotation))
+            .padding(Spacing.xs)
+            .background(.thinMaterial, in: Circle())
+            .accessibilityHidden(true)
+    }
+
+    // MARK: Driving mode
+
+    /// The driving map's content: the route in its usual colour, the part behind the vehicle
+    /// in gray, the traffic highlights ahead of it along the road, the vehicle, and the trip's
+    /// ends. The route is the radar's own once the vehicle is placed on it; until then the
+    /// Map's route stays, with no highlight and no vehicle, since nothing may suggest where the
+    /// vehicle is.
+    @MapContentBuilder
+    private func drivingContent(_ driving: DrivingPresentation, home: CommutePlace, campus: CommutePlace, mapRoute: RouteGeometry?) -> some MapContent {
+        let lineStyle = StrokeStyle(lineWidth: Self.drivingLineWidth, lineCap: .round, lineJoin: .round)
+        if let route = driving.route {
+            let progress = driving.radar.progressMiles
+            MapPolyline(coordinates: route.points(fromMile: 0, toMile: progress).map(\.coordinate.locationCoordinate))
+                .stroke(Color.gray.opacity(0.7), style: lineStyle)
+            // The route ahead in pieces that never overlap: its usual colour where no
+            // highlight covers it, and the highlights, so drawing order cannot hide one.
+            ForEach(driving.usualRouteAhead.indices, id: \.self) { index in
+                MapPolyline(coordinates: driving.usualRouteAhead[index].map(\.locationCoordinate))
+                    .stroke(Color.accentColor, style: lineStyle)
+            }
+            ForEach(driving.highlights) { highlight in
+                MapPolyline(coordinates: highlight.coordinates.map(\.locationCoordinate))
+                    .stroke(highlight.tone.tint.color, style: lineStyle)
+            }
+            if driving.radar.isSimulation, let end = route.points.last {
+                Marker("Simulated destination", systemImage: "flag.checkered", coordinate: end.locationCoordinate)
+                    .tint(PrototypeColor.demo)
+            }
+        } else if let mapRoute {
+            MapPolyline(coordinates: mapRoute.points.map(\.locationCoordinate))
+                .stroke(Color.accentColor, style: lineStyle)
+        }
+        if !driving.radar.isSimulation {
+            Marker("\(PlaceRole.home.title): \(home.name)", systemImage: PlaceRole.home.systemImage, coordinate: home.coordinate.locationCoordinate)
+                .tint(MapPinStyle.color(for: .home))
+            Marker("\(PlaceRole.campus.title): \(campus.name)", systemImage: PlaceRole.campus.systemImage, coordinate: campus.coordinate.locationCoordinate)
+                .tint(MapPinStyle.color(for: .campus))
+        }
+        if let vehicle = driving.vehicle {
+            Annotation("", coordinate: vehicle.coordinate.locationCoordinate, anchor: .center) {
+                // Heading-up while following, so the arrow points up the screen; once the
+                // driver moved the map it turns with the road, less the camera's rotation.
+                drivingVehicleMarker(rotation: followsVehicle ? 0 : RouteHeading.screenRotation(bearing: vehicle.heading, cameraHeading: cameraHeading))
+            }
+        }
+    }
+
+    /// The route's line width while driving.
+    static let drivingLineWidth: CGFloat = 7
+
+    /// The vehicle while driving: the app's vehicle art, which faces north, on a white disc,
+    /// larger than the overview's.
+    private func drivingVehicleMarker(rotation: Double) -> some View {
+        Image("Vehicle", bundle: .module)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 34, height: 34)
+            .rotationEffect(.degrees(rotation))
+            .padding(5)
+            .background(Circle().fill(.white).shadow(color: .black.opacity(0.3), radius: 3, y: 1))
+            .accessibilityLabel("Your vehicle on the route")
+            .accessibilityIdentifier(AccessibilityID.drivingVehicle)
+    }
+
+    /// The turn banner across the top of the driving map.
+    private func drivingBanner(_ driving: DrivingPresentation) -> some View {
+        DrivingTurnBanner(instruction: driving.instruction, waitingText: driving.waitingText)
+            .frame(maxWidth: 560)
+            .padding(.horizontal, Spacing.md)
+            .padding(.top, Spacing.xs)
+            .padding(.bottom, Spacing.sm)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// The arrival bar across the bottom of the driving map.
+    private func drivingBar(_ driving: DrivingPresentation) -> some View {
+        DrivingBottomBar(
+            presentation: driving,
+            timeText: { Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: model.weekCalculator.calendar.timeZone).format($0) },
+            onScan: { showsScan = true },
+            onEnd: { endTrip() }
+        )
+        .frame(maxWidth: 560)
+        .padding(.horizontal, Spacing.md)
+        .padding(.bottom, Spacing.sm)
+    }
+
+    /// The right edge under the turn banner: the small traffic light with its two lines, and
+    /// Re-center once the driver has moved the map.
+    private func drivingSideColumn(_ driving: DrivingPresentation) -> some View {
+        VStack(alignment: .trailing, spacing: Spacing.sm) {
+            DrivingLightCard(light: driving.light)
+            if !followsVehicle, driving.camera != nil {
+                Button {
+                    followsVehicle = true
+                    follow(driving.camera, animated: false)
+                } label: {
+                    Label("Re-center", systemImage: "location.north.line.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, Spacing.md)
+                        .frame(minHeight: 44)
+                        .background(.thinMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Follows your vehicle again")
+                .accessibilityIdentifier(AccessibilityID.drivingRecenter)
+            }
+        }
+        .padding(.trailing, Spacing.sm)
+        .padding(.top, Spacing.xs)
+    }
+
+    /// The map's spoken description while driving.
+    private func drivingMapDescription(_ driving: DrivingPresentation) -> String {
+        let label = driving.dataLabel.map { " \($0)." } ?? ""
+        return "Driving map. \(driving.light.accessibilityLabel)\(label)"
     }
 
     private var tripBar: some View {
-        MapTripBar(model: model, styleChoice: $styleChoice, onOpenRadar: model.radarAvailability.canOpen ? { openRadar() } : nil) { role in
+        MapTripBar(model: model, styleChoice: $styleChoice, onStartTrip: model.radarAvailability.canOpen ? { startTrip() } : nil) { role in
             edit(role)
         }
     }

@@ -153,7 +153,7 @@ in `docs/BACKEND_INTEGRATION.md`.
   Parse typed text only through `PlaceInput` (strict decimal degrees) and change places only
   through the model's `applyPlaceInput(_:for:)`, `setPlace(_:for:)`, and `resetPlacesToSample()`,
   which persist the preferences and recalculate. A place never comes from the device's location
-  (only the traffic radar reads it, while it is open in Live mode). The only lookup is the
+  (only the traffic radar reads it, while a trip is under way in Live mode). The only lookup is the
   team backend's place search from the Map's From and To bar (see "Place search rules").
 - Since 2026-12-03 home and campus are set only from the Map's From and To bar: Settings has no
   places section. A row opens the place search (team backend) or the coordinate editor (Demo);
@@ -701,10 +701,28 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Keep the identifiers `map.nextTripSignal` and `map.traffic`.
 
 ## Traffic radar rules (2026-12-04)
-- `docs/TRAFFIC_RADAR.md` is the contract for the backend's `congestion`, the SwiftUI radar, the
-  React Native radar and the Blender art. Change a rule there first, then on both platforms;
-  its scenario table (section 7) and tracker sequences (section 7.2) are run by both test
-  suites, so a rule changed on one side fails there.
+- `docs/TRAFFIC_RADAR.md` is the contract for the backend's `congestion` and `guidance`, the
+  SwiftUI radar and driving map, the React Native radar and the Blender art. Change a rule
+  there first, then on both platforms; its scenario table (section 7) and tracker sequences
+  (section 7.2) are run by both test suites, so a rule changed on one side fails there. The
+  driving map (section 4.8) and the reading of `guidance` (section 2.1) are iOS only.
+- Since 2026-12-04 the radar runs on the Map as a driving mode, not on a screen of its own.
+  Start in the From and To bar (`map.startTrip`) calls `model.openRadar()` and
+  `model.startRadarSimulation()` (which does nothing outside the Demo data mode); End
+  (`driving.endTrip`) calls `model.closeRadar()`. The former full-screen radar,
+  `TrafficRadarScreen`, is now the trip's scan sheet, opened by the bar's Scan button
+  (`driving.scan`). It neither opens nor closes the radar and owns no clock; it dismisses
+  itself when the trip ends under it.
+- Turns come only from the routing service's `guidance` (or the simulated drive's authored
+  steps). Never derive a turn from the geometry. Any step that cannot be read makes the whole
+  guidance `nil` (`BackendRouteProvider.guidance(from:geometry:)`); never drop one step and
+  show the rest. Guidance is read whatever `fallback` says. Without it, or with no step left
+  to show, the banner says "Follow the route".
+- The driving map highlights traffic only from the vehicle forward and only with known
+  traffic: green where the scan is confirmed clear, yellow and red over the zones the lamp rule
+  shows, the usual accent colour everywhere else ahead, gray behind. Unknown traffic draws no
+  highlight. Draw highlights only on the radar's own route (`DrivingPresentation.route`),
+  never on another answer's line.
 - The backend decides what is congested; the device decides only where the vehicle is and what
   is in range. Never compute a severity on the device, and never show unknown as clear: a
   missing, unreadable, fallback or out-of-date answer lights no lamp and says why in words.
@@ -712,25 +730,34 @@ in `docs/BACKEND_INTEGRATION.md`.
   rest.
 - The engine in `Radar/` is pure (`RadarRoute`, `VehicleTracker`, `RadarTraffic`,
   `RadarReading`, `RadarScene`, `RadarRange`, `RadarAnnouncer`, `RadarText`,
-  `RadarPresentation`) and takes every time as an argument. The model's part is
-  `Radar/WaitItOutModel+Radar.swift`; views read only `model.radarPresentation` and call the
-  model's entry points. Geometry and zones always come from the same answer (one snapshot).
-- The radar's clock is the one documented exception to "do not add timers": a view-owned
-  `Task` loop in `TrafficRadarScreen.runClock` that calls `model.radarTick(at:)` once a second
-  (ten times a second for the simulated drive) and ends when the screen goes away or the app
-  is no longer active. Do not add another loop, and never a `Timer`.
-- Requests: the radar reuses the Map's route request. Opening asks only when the last request
-  is 5 minutes old; while open it asks every 5 minutes, sooner only after a passing failure
-  (1 minute, then 2). Never ask per fix, per tick or per mile. The vehicle's position is never
-  put in a request.
+  `RadarPresentation`, and for the driving map `RouteGuidance`, `DrivingHighlights`,
+  `DrivingLight`, `DrivingDirections` (`DrivingInstruction`), `DrivingArrival` and
+  `DrivingPresentation` (`DrivingCamera`)) and takes every time as an argument. The model's
+  part is `Radar/WaitItOutModel+Radar.swift`, which builds `model.drivingPresentation` with
+  `model.radarPresentation` on every radar update. Views read only those two and call the
+  model's entry points. Geometry, zones and directions always come from the same answer (one
+  snapshot).
+- The radar's clock is the one documented exception to "do not add timers": a `Task` loop in
+  `Screens/Map/Driving/RadarClock.swift` (`RadarClock.run`), which `WaitItOutRootView` runs
+  above the tabs in a `.task` keyed on the kind of session and the app's activity, so a trip
+  keeps running while another tab is shown. It calls `model.radarTick(at:)` once a second
+  (ten times a second for the simulated drive) and ends when the trip ends or the app is no
+  longer active. Do not move it into a tab's screen: a hidden tab's tasks are cancelled. The scan
+  sheet has no clock. Do not add another loop, and never a `Timer`.
+- Requests: the radar reuses the Map's route request. Starting a trip asks only when the last
+  request is 5 minutes old; during the trip it asks every 5 minutes, sooner only after a
+  passing failure (1 minute, then 2). Never ask per fix, per tick or per mile. The vehicle's
+  position is never put in a request.
 - Location, speech and the display: the package names no system API for them. The host's
   adapters are `SystemVehicleLocator` (`VehicleLocating`), `SystemRadarSpeaker`
   (`RadarSpeaking`) and `SystemRadarDisplayWaker` (`RadarDisplayWaking`), each allowed by
-  exact file in `scripts/check_project_structure.py`. Location is asked for only when the
-  radar opens in Live mode, while the app is in use, and released when it closes. With only
+  exact file in `scripts/check_project_structure.py`. Location is asked for only when a trip
+  starts in Live mode, while the app is in use, and released when it ends. With only
   approximate location no position is read.
-- The traffic light is the Blender housing with one lens image tinted in code
-  (`RadarTrafficLight`, `RadarPalette`, `RadarLightLayout`). This is not the departure
+- The traffic lights are Blender housings with one lens image tinted in code: the horizontal
+  one on the scan sheet (`RadarTrafficLight`) and the compact vertical one on the driving map
+  (`DrivingTrafficLight`, housing `RadarLightHousingCompact`), both placed by
+  `RadarLightLayout` and coloured by `RadarPalette`. This is not the departure
   signal: the "never swap state images" rule of the lighting section holds here as well,
   because no image exists per state. Exactly one lamp is lit for known traffic and none for
   unknown; a lamp change fades over 0.35 seconds; nothing flashes, sweeps or loops; Reduce
@@ -740,20 +767,32 @@ in `docs/BACKEND_INTEGRATION.md`.
 - The scope shows a new picture at once when there was none, the route or the kind of session
   changed, or the progress jumped more than 0.25 mile (`RadarPresentation.replacesPicture`);
   otherwise it moves linearly between updates.
-- The simulated drive is the Demo data mode's radar. Its controls (`RadarSimulationPanel`)
-  exist only inside `#if DEBUG`; a Release build runs the drive by itself with no controls.
-  Everything simulated or from the fixture says so in the line pinned under the header
+- The simulated drive is the Demo data mode's radar. Start begins it moving in every build. Its
+  controls (`RadarSimulationPanel`, on the scan sheet) exist only inside `#if DEBUG`; a
+  Release build has no controls. Everything simulated or from the fixture says so: on the
+  driving map in the bottom bar's label (`driving.dataLabel`: "Simulated traffic" or "Test
+  traffic data"), and on the scan sheet in the line pinned under the header
   (`radar.dataLabel`), which must stay outside every scroll view, and in the source note.
+- The driving map's banner, light card and bottom bar cap Dynamic Type at
+  `DrivingLayout.largestTextSize` (`.accessibility1`), so they do not cover the road; keep
+  every word in their accessibility labels. The simulated drive's camera moves without
+  animation (ten updates a second); a real drive's glides over one second; Reduce Motion
+  moves it at once.
 - The range and the voice switch change only while the vehicle is stopped; never require a
   touch while driving. Voice alerts are off by default, once per zone and phase, 30 seconds
   apart, and dropped (not queued) inside that gap.
 - Wording: the radar reports congestion a traffic service reported for the route. Never
   write that it detects vehicles, obstacles or hazards, avoids collisions or keeps anyone
   safe.
-- Keep the identifiers `map.openRadar`, `radar.screen`, `radar.close`, `radar.appTitle`,
-  `radar.dataLabel`, `radar.light`, `radar.reading`, `radar.heading`, `radar.title`,
-  `radar.distance`, `radar.detail`, `radar.rangeLabel`, `radar.sourceNote`, `radar.scope`,
-  `radar.rangePicker`, `radar.rangeLockNote`, `radar.voiceToggle` and `radar.sim.*`.
+- Keep the identifiers `map.startTrip` (it replaced `map.openRadar`), the driving map's
+  `driving.banner`, `driving.banner.distance`, `driving.banner.text`, `driving.light`,
+  `driving.light.title`, `driving.light.status`, `driving.light.reason`, `driving.dataLabel`,
+  `driving.bar`, `driving.arrival`, `driving.remaining`, `driving.scan`, `driving.endTrip`,
+  `driving.recenter` and `driving.vehicle`, and the scan sheet's `radar.screen`,
+  `radar.close`, `radar.appTitle`, `radar.dataLabel`, `radar.light`, `radar.reading`,
+  `radar.heading`, `radar.title`, `radar.distance`, `radar.detail`, `radar.rangeLabel`,
+  `radar.sourceNote`, `radar.scope`, `radar.rangePicker`, `radar.rangeLockNote`,
+  `radar.voiceToggle` and `radar.sim.*`. `TrafficRadarUITests` uses them by string.
 
 ## Reporting rules
 - This repository may be worked on from a Linux host without Xcode. Record `xcodebuild`

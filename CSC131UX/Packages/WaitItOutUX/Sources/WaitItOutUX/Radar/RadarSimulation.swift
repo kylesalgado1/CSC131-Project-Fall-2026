@@ -97,6 +97,22 @@ public struct RadarSimulation: Equatable, Sendable {
         CongestionZone(id: "simulation.business-80-east", startMiles: 4.0, endMiles: 5.5, severity: .heavy, delayMinutes: 9, roadName: "Business 80 East", direction: .east, kind: .jam)
     ]
 
+    /// The main route's directions (iOS only, contract section 4.8): made up for the simulated
+    /// drive and placed where its line bends, labeled simulated with everything else.
+    public static let mainSteps: [RouteStep] = [
+        RouteStep(atMiles: 0, maneuver: .depart, road: "Capitol Mall"),
+        RouteStep(atMiles: 6.2, maneuver: .slightLeft, road: "Stockton Boulevard"),
+        RouteStep(atMiles: 7.5, maneuver: .turnRight, road: "US-50 East"),
+        RouteStep(atMiles: 17.9, maneuver: .turnLeft, road: "I-80 East"),
+        RouteStep(atMiles: mainMiles, maneuver: .arrive)
+    ]
+    /// The recalculated route's directions, from the vehicle's place where it was recalculated.
+    public static let recalculatedSteps: [RouteStep] = [
+        RouteStep(atMiles: 0, maneuver: .depart, road: "Business 80 East"),
+        RouteStep(atMiles: 7.5, maneuver: .keepLeft, road: "Capital City Freeway"),
+        RouteStep(atMiles: recalculatedMiles, maneuver: .arrive)
+    ]
+
     /// The point of a route for `t` from 0 at its start to 1 at its end: the contract's formula.
     public static func coordinate(of course: Course, at t: Double) -> GeoCoordinate {
         switch course {
@@ -182,6 +198,14 @@ public struct RadarSimulation: Equatable, Sendable {
     public func setting(ofZone id: String) -> ZoneSetting? {
         guard let zone = definedZones.first(where: { $0.id == id }) else { return nil }
         return zoneSettings[id] ?? ZoneSetting(zone.severity)
+    }
+
+    /// The directions of the route being driven, labeled simulated.
+    public var guidance: RouteGuidance {
+        switch course {
+        case .main: return RouteGuidance(steps: Self.mainSteps, origin: .simulation)
+        case .recalculated: return RouteGuidance(steps: Self.recalculatedSteps, origin: .simulation)
+        }
     }
 
     /// The traffic the simulation yields right now: unknown with the reason `failed` while

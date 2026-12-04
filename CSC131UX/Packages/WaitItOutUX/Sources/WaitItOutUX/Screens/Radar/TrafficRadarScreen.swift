@@ -1,7 +1,10 @@
 import SwiftUI
 
-/// The Traffic Radar (contract in `docs/TRAFFIC_RADAR.md`): what is ahead on the route while
-/// driving. Top to bottom: the app name with the close button, the horizontal traffic light,
+/// The trip's traffic scan details (contract in `docs/TRAFFIC_RADAR.md`, section 4.8): what is
+/// ahead on the route, shown over the driving map when the driver asks for it with the bar's
+/// Scan button. The radar itself runs on the driving map; this sheet adds the forward-facing
+/// scope, the source note and the options. Top to bottom: the app name with the close button,
+/// the horizontal traffic light,
 /// the four lines of words, the radar scope with its range label and source note, and a
 /// compact options area. It is always drawn on its own dark navy background, whatever the
 /// app's appearance.
@@ -15,29 +18,21 @@ import SwiftUI
 /// not see the road, and nothing on this screen says or implies that it does. Unknown traffic
 /// is said in words and drawn gray, never shown as clear. Nothing needs touching while driving.
 ///
-/// The screen places `model.radarPresentation` and decides nothing. It opens the radar when it
-/// appears, closes it when it goes away, and owns the one clock: a task that calls
-/// `radarTick(at:)` about ten times a second for the simulated drive and once a second for a
-/// real one, and ends with the screen. It tells the model whenever the app becomes active or
-/// stops being active, which is what the model keeps the display awake by, and what makes a
-/// real drive ask for location access again when an access given once has run out. In the
-/// Demo data mode the session is the simulated
-/// drive, labeled as one; a development build adds its control panel, and any other build
-/// starts the drive by itself.
+/// The sheet places `model.radarPresentation` and decides nothing. It neither opens nor closes
+/// the radar and owns no clock: the trip belongs to the driving map (`MapScreen`), whose clock
+/// keeps running under the sheet, so closing the sheet returns to the same drive. When the
+/// trip ends under it, for example because the data source changed, the sheet closes. In the
+/// Demo data mode the session is the simulated drive, labeled as one; a development build
+/// adds its control panel here.
 @MainActor
 public struct TrafficRadarScreen: View {
     let model: WaitItOutModel
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
-    @Environment(\.scenePhase) private var scenePhase
     /// The light grows with the text size, up to `maximumLightScale`.
     @ScaledMetric(relativeTo: .title2) private var scaledLight: CGFloat = 1
 
-    /// The seconds between two clock ticks of the simulated drive.
-    static let simulationTickSeconds: Double = 0.1
-    /// The seconds between two clock ticks of a real drive.
-    static let liveTickSeconds: Double = 1
     /// The scope is never shorter than this; a screen too short for it scrolls instead.
     static let minimumScopeHeight: CGFloat = 250
     /// The least the app name shrinks to beside the close button before it is cut short.
@@ -56,13 +51,6 @@ public struct TrafficRadarScreen: View {
         #else
         return false
         #endif
-    }
-
-    /// What drives the clock task: it starts again when the kind of session or the scene's
-    /// phase changes, and does not run without a session or in the background.
-    private struct ClockKey: Equatable {
-        let mode: RadarPresentation.Mode?
-        let isActive: Bool
     }
 
     public init(model: WaitItOutModel) {
@@ -103,29 +91,11 @@ public struct TrafficRadarScreen: View {
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.radarScreen)
-        .onAppear {
-            model.openRadar()
-            if !Self.showsSimulationPanel {
-                // Without the panel nothing else could start the simulated drive. Outside a
-                // simulation session this does nothing.
-                model.startRadarSimulation()
-            }
-        }
-        .onDisappear {
-            model.closeRadar()
-        }
         .onChange(of: presentation == nil) { _, isClosed in
-            // The session ended under the screen, for example because the data source changed.
+            // The trip ended under the sheet, for example because the data source changed.
             if isClosed {
                 dismiss()
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            // Every change, in both directions. Closed, the model does nothing with it.
-            model.radarAppActivityDidChange(isActive: phase == .active)
-        }
-        .task(id: ClockKey(mode: presentation?.mode, isActive: scenePhase == .active)) {
-            await runClock(mode: presentation?.mode, isActive: scenePhase == .active)
         }
     }
 
@@ -279,7 +249,7 @@ public struct TrafficRadarScreen: View {
     private func scope(_ presentation: RadarPresentation) -> some View {
         RadarScope(
             presentation: presentation,
-            updateSeconds: presentation.isSimulation ? Self.simulationTickSeconds : Self.liveTickSeconds
+            updateSeconds: RadarClock.tickSeconds(for: presentation.mode)
         )
     }
 
@@ -334,23 +304,6 @@ public struct TrafficRadarScreen: View {
     /// The traffic service's check time as people read it, in the campus time zone.
     private func timeText(_ date: Date) -> String {
         Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: model.weekCalculator.calendar.timeZone).format(date)
-    }
-
-    /// The radar's clock. Ticks at once, then at the session's rate, until the task is
-    /// cancelled: when the screen goes away, the session changes kind, or the app leaves the
-    /// foreground. The model lets at most one second pass per tick in the simulated drive, so
-    /// a loop that was held up slows the drive rather than throwing it forward.
-    private func runClock(mode: RadarPresentation.Mode?, isActive: Bool) async {
-        guard let mode, isActive else { return }
-        let seconds = mode == .simulation ? Self.simulationTickSeconds : Self.liveTickSeconds
-        while !Task.isCancelled {
-            model.radarTick(at: model.currentDate())
-            do {
-                try await Task.sleep(for: .seconds(seconds))
-            } catch {
-                return
-            }
-        }
     }
 }
 

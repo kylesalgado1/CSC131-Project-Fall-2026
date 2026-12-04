@@ -61,7 +61,7 @@ final class RadarTrafficLightPixelTests: XCTestCase {
     }
 
     func testEveryRadarImageShipsInThePackage() {
-        for name in ["RadarLightHousing", "RadarLens", "RadarLensGloss", "RadarLensGlow", "RadarArrow", "RadarDiamond"] {
+        for name in ["RadarLightHousing", "RadarLightHousingCompact", "RadarLens", "RadarLensGloss", "RadarLensGlow", "RadarArrow", "RadarDiamond"] {
             XCTAssertNotNil(UIImage(named: name, in: .module, with: nil), name)
         }
     }
