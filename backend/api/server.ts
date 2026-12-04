@@ -5,6 +5,7 @@ import Fastify, {
 } from 'fastify';
 import { getVerdict } from '../prediction';
 import { PlaceSearch, SearchError } from '../places/types';
+import { remeasureCongestion } from '../prediction/congestion';
 import { PredictionProviders } from '../prediction/predict';
 import { NoBaselineCoverageError } from '../prediction/providers/pems/provider';
 import {
@@ -157,21 +158,33 @@ const placesSchema = {
 } as const;
 
 /**
+ * Which points of a path of `length` points are kept when it is thinned to
+ * at most `max`: their indexes, in order, evenly spaced by index, always
+ * with the first and the last. Every index when the path is already short
+ * enough. Anything measured along the full path is carried over to the
+ * thinned one through these.
+ */
+export function sampleIndices(
+  length: number,
+  max = MAX_ROUTE_POINTS,
+): number[] {
+  // Fewer than two cannot keep both ends.
+  const count = Math.max(2, Math.floor(max));
+  if (length <= count) {
+    return Array.from({ length }, (_, i) => i);
+  }
+  const stride = (length - 1) / (count - 1);
+  return Array.from({ length: count }, (_, i) => Math.round(i * stride));
+}
+
+/**
  * Thins a path to at most `max` points, evenly spaced along it, always
  * keeping the first and the last. A path that is already short enough is
  * returned as it is.
  */
 export function samplePath(points: LatLng[], max = MAX_ROUTE_POINTS): LatLng[] {
-  // Fewer than two cannot keep both ends.
-  const count = Math.max(2, Math.floor(max));
-  if (points.length <= count) {
-    return points;
-  }
-  const stride = (points.length - 1) / (count - 1);
-  return Array.from(
-    { length: count },
-    (_, i) => points[Math.round(i * stride)],
-  );
+  const kept = sampleIndices(points.length, max);
+  return kept.length === points.length ? points : kept.map(i => points[i]);
 }
 
 /**
@@ -317,13 +330,22 @@ export function buildServer({
       if (path.points.length < 2) {
         throw new RoutingError('The routing service returned no path');
       }
+      const kept = sampleIndices(path.points.length);
       return {
         // Only the coordinates leave, whatever else a service attached.
-        points: samplePath(path.points).map(({ lat, lng }) => ({ lat, lng })),
+        points: kept.map(i => {
+          const { lat, lng } = path.points[i];
+          return { lat, lng };
+        }),
         distanceMiles: path.distanceMiles,
         source: path.source ?? 'unknown',
         fallback: path.fallback === true,
         traffic: path.traffic ?? null,
+        // Measured again along the points sent, so a zone lands where the
+        // client draws it. Null is "unknown", which is not "clear".
+        congestion: path.congestion
+          ? remeasureCongestion(path.congestion, path.points, kept)
+          : null,
       };
     },
   );

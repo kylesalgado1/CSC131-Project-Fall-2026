@@ -227,6 +227,22 @@ describe('OsrmPathProvider', () => {
     expect(path.freeFlowMinutes).toBeCloseTo(10);
   });
 
+  it('says it knows nothing about traffic: no level, and null congestion', async () => {
+    const provider = new OsrmPathProvider('http://osrm.test', async () => ({
+      ok: true,
+      status: 200,
+      json: async () => okBody,
+    }));
+    const path = await provider.getPath(route);
+    expect(path.source).toBe('osrm');
+    expect(path.traffic ?? null).toBeNull();
+    expect('congestion' in path).toBe(true);
+    expect(path.congestion).toBeNull();
+    // The cache in front of it passes that on.
+    const cached = await new CachedPathProvider(provider).getPath(route);
+    expect(cached.congestion).toBeNull();
+  });
+
   it('fails clearly on an HTTP error or when no route is found', async () => {
     const down = new OsrmPathProvider('http://osrm.test', async () => ({
       ok: false,

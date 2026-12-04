@@ -14,6 +14,13 @@
  *   curl -X POST localhost:3100/fixture/clock \
  *     -H 'content-type: application/json' \
  *     -d '{"advanceMinutes": 30, "tick": true}'
+ *   curl -X POST localhost:3100/fixture/live \
+ *     -H 'content-type: application/json' -d '{"available": true}'
+ *   curl -X POST localhost:3100/fixture/congestion \
+ *     -H 'content-type: application/json' \
+ *     -d '{"zones": [{"startFraction": 0.3, "endFraction": 0.4,
+ *          "severity": "moderate", "delayMinutes": 6,
+ *          "roadName": "US-50 East"}]}'
  *   curl localhost:3100/fixture/pushes
  *
  * The port is 3100 and never 3000, where a real backend would be: the app

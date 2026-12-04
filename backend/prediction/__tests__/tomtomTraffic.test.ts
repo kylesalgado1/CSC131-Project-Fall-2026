@@ -5,6 +5,7 @@ import {
   FallbackPathProvider,
 } from '../providers/fallback';
 import { BaselineProvider } from '../providers/baseline';
+import { pathOffsets, RouteCongestion } from '../congestion';
 import { pathProximity } from '../providers/routing/routeMatch';
 import { routeKey } from '../providers/routing/routeKey';
 import { TomTomClient } from '../providers/routing/tomtom';
@@ -46,6 +47,11 @@ interface FakeOptions {
   incidents?: FakeIncident[];
   failIncidents?: boolean;
   failRoute?: boolean;
+  /**
+   * The `sections` of a "now" route that asked for them. Left out, the
+   * answer has none, as TomTom's did before sections were asked for.
+   */
+  sections?: unknown;
 }
 
 /** A TomTom stand-in that counts the requests it gets. */
@@ -59,8 +65,15 @@ function fakeTomTom(options: FakeOptions = {}) {
     incidents = [],
     failIncidents = false,
     failRoute = false,
+    sections,
   } = options;
-  const calls = { routing: 0, incidents: 0, departAt: [] as string[] };
+  const calls = {
+    routing: 0,
+    incidents: 0,
+    departAt: [] as string[],
+    /** The section types each routing request asked for, in order. */
+    sectionTypes: [] as string[][],
+  };
 
   const fetchFn: FetchLike = async raw => {
     const url = new URL(raw);
@@ -70,6 +83,8 @@ function fakeTomTom(options: FakeOptions = {}) {
         return { ok: false, status: 503, json: async () => ({}) };
       }
       const departAt = url.searchParams.get('departAt');
+      const sectionTypes = url.searchParams.getAll('sectionType');
+      calls.sectionTypes.push(sectionTypes);
       let travel = live;
       let historic: number | null = historicNow;
       if (departAt) {
@@ -102,6 +117,10 @@ function fakeTomTom(options: FakeOptions = {}) {
                   })),
                 },
               ],
+              // Only a request that asked where the traffic is hears.
+              ...(sections !== undefined && sectionTypes.includes('traffic')
+                ? { sections }
+                : {}),
             },
           ],
         }),
@@ -285,6 +304,292 @@ describe('TomTomTraffic traffic level', () => {
     ).getPath(route);
     expect(path.fallback).toBe(true);
     expect(path.traffic ?? null).toBeNull();
+  });
+});
+
+describe('TomTomTraffic congestion', () => {
+  // The fake's path: 10 even steps from the origin to the destination, some
+  // 14 km away and more to the north than to the east.
+  const travelMode = {
+    startPointIndex: 0,
+    endPointIndex: 10,
+    sectionType: 'TRAVEL_MODE',
+    travelMode: 'car',
+  };
+  const jam = (
+    startPointIndex: unknown,
+    endPointIndex: unknown,
+    rest: object = {},
+  ) => ({
+    startPointIndex,
+    endPointIndex,
+    sectionType: 'TRAFFIC',
+    simpleCategory: 'JAM',
+    magnitudeOfDelay: 2,
+    ...rest,
+  });
+  const road = (
+    startPointIndex: number,
+    endPointIndex: number,
+    rest: object,
+  ) => ({
+    startPointIndex,
+    endPointIndex,
+    sectionType: 'IMPORTANT_ROAD_STRETCH',
+    ...rest,
+  });
+  const pathFor = (sections?: unknown) =>
+    new TomTomTraffic(fakeTomTom({ live: 80, sections }).client, {
+      now: () => NOW.getTime(),
+    }).getPath(route);
+
+  it('reports the zones and roads of the "now" route, read when its traffic was', async () => {
+    const path = await pathFor([
+      travelMode,
+      jam(2, 4, { delayInSeconds: 360, eventId: 'TTL-42' }),
+      {
+        ...jam(7, 9, { delayInSeconds: 1080 }),
+        simpleCategory: 'ROAD_CLOSURE',
+        magnitudeOfDelay: 4,
+      },
+      road(0, 5, {
+        importantRoadStretchIndex: 0,
+        roadNumbers: [{ text: 'US-50' }],
+      }),
+      road(5, 10, {
+        importantRoadStretchIndex: 1,
+        streetName: { text: 'J Street' },
+      }),
+    ]);
+    const congestion = path.congestion!;
+    const length = pathOffsets(path.points)[10];
+    expect(length).toBeGreaterThan(14_000);
+    expect(congestion.checkedAt).toBe(NOW.toISOString());
+    expect(congestion.checkedAt).toBe(path.traffic?.checkedAt);
+    expect(congestion.source).toBe('tomtom');
+    expect(congestion.lengthMeters).toBeCloseTo(length, 6);
+    expect(congestion.zones).toEqual([
+      {
+        id: 'TTL-42',
+        startMeters: expect.closeTo(length * 0.2, 3),
+        endMeters: expect.closeTo(length * 0.4, 3),
+        severity: 'moderate',
+        delaySeconds: 360,
+        roadName: 'US-50 North',
+        direction: 'north',
+        kind: 'jam',
+      },
+      {
+        id: `closure-${Math.round(length * 0.7)}-${Math.round(length * 0.9)}`,
+        startMeters: expect.closeTo(length * 0.7, 3),
+        endMeters: expect.closeTo(length * 0.9, 3),
+        severity: 'heavy',
+        delaySeconds: 1080,
+        roadName: 'J Street',
+        direction: 'north',
+        kind: 'closure',
+      },
+    ]);
+    expect(congestion.roads).toEqual([
+      {
+        startMeters: 0,
+        endMeters: expect.closeTo(length * 0.5, 3),
+        name: 'US-50 North',
+      },
+      {
+        startMeters: expect.closeTo(length * 0.5, 3),
+        endMeters: expect.closeTo(length, 3),
+        name: 'J Street',
+      },
+    ]);
+    // Offsets are along the path as it is returned, in full.
+    expect(path.points).toHaveLength(11);
+  });
+
+  it('is confirmed clear when TomTom answered with no traffic sections', async () => {
+    const path = await pathFor([travelMode]);
+    expect(path.congestion).toEqual({
+      checkedAt: NOW.toISOString(),
+      source: 'tomtom',
+      lengthMeters: expect.any(Number),
+      zones: [],
+      roads: [],
+    });
+    expect(path.congestion!.lengthMeters).toBeGreaterThan(14_000);
+  });
+
+  it('is clear, not unknown, when the traffic there is too light to be a zone', async () => {
+    const path = await pathFor([
+      travelMode,
+      jam(2, 4, { magnitudeOfDelay: 1, delayInSeconds: 45 }),
+    ]);
+    expect(path.congestion?.zones).toEqual([]);
+  });
+
+  it('is unknown, not clear, when the answer had no sections at all', async () => {
+    const path = await pathFor(undefined);
+    expect(path.congestion).toBeNull();
+    // The traffic level does not depend on sections.
+    expect(path.traffic?.level).toBe('heavy');
+    expect((await pathFor([])).congestion).toBeNull();
+    expect((await pathFor('unavailable')).congestion).toBeNull();
+  });
+
+  it('pulls stretches that run off the path back onto it', async () => {
+    const path = await pathFor([
+      travelMode,
+      jam(-3, 2, { eventId: 'early' }),
+      jam(8, 400, { eventId: 'late', magnitudeOfDelay: 3 }),
+    ]);
+    const { zones, lengthMeters } = path.congestion!;
+    expect(zones.map(z => z.id)).toEqual(['early', 'late']);
+    expect(zones[0].startMeters).toBe(0);
+    expect(zones[0].endMeters).toBeCloseTo(lengthMeters * 0.2, 3);
+    expect(zones[1].startMeters).toBeCloseTo(lengthMeters * 0.8, 3);
+    expect(zones[1].endMeters).toBe(lengthMeters);
+  });
+
+  it('is unknown, not clear, when TomTom grades a stretch it cannot place', async () => {
+    const unplaced: Array<[string, unknown, unknown]> = [
+      ['backwards', 6, 5],
+      ['between points', 4.5, 5.5],
+      ['beyond', 11, 12],
+      ['no length', 5, 5],
+      ['not numbers', '5', '6'],
+      ['no end', 5, undefined],
+    ];
+    for (const [eventId, start, end] of unplaced) {
+      const path = await pathFor([
+        travelMode,
+        jam(2, 4, { eventId: 'placed' }),
+        jam(start, end, { eventId }),
+      ]);
+      expect([eventId, path.congestion]).toEqual([eventId, null]);
+      // The path and the traffic level do not depend on it.
+      expect(path.points).toHaveLength(11);
+      expect(path.traffic?.level).toBe('heavy');
+    }
+  });
+
+  it('leaves out a stretch too light to be a zone that it cannot place', async () => {
+    const light = { magnitudeOfDelay: 1, delayInSeconds: 45 };
+    const path = await pathFor([
+      travelMode,
+      jam(2, 4, { eventId: 'placed' }),
+      jam(6, 5, light),
+      jam(11, 12, light),
+      jam(5, 5, light),
+    ]);
+    expect(path.congestion?.zones.map(z => z.id)).toEqual(['placed']);
+  });
+
+  it('reports several light stretches that add up to a real delay as one zone', async () => {
+    const minor = (start: number, end: number) =>
+      jam(start, end, { magnitudeOfDelay: 1, delayInSeconds: 210 });
+    const path = await pathFor([
+      travelMode,
+      minor(2, 4),
+      minor(4, 6),
+      minor(6, 8),
+    ]);
+    const { zones, lengthMeters } = path.congestion!;
+    expect(zones).toHaveLength(1);
+    expect(zones[0].severity).toBe('heavy');
+    expect(zones[0].delaySeconds).toBe(630);
+    expect(zones[0].startMeters).toBeCloseTo(lengthMeters * 0.2, 3);
+    expect(zones[0].endMeters).toBeCloseTo(lengthMeters * 0.8, 3);
+  });
+
+  it('asks where the traffic is on the "now" route only, never on a prediction', async () => {
+    const { client, calls } = fakeTomTom({ sections: [travelMode] });
+    const traffic = new TomTomTraffic(client, { now: () => NOW.getTime() });
+    await traffic.getPath(route);
+    await traffic.getBaselines(route, slots(NOW));
+    await traffic.getAdjustment(route);
+    expect(calls.routing).toBe(5);
+    expect(calls.departAt).toHaveLength(4);
+    expect(calls.sectionTypes).toEqual([
+      ['traffic', 'importantRoadStretch', 'travelMode'],
+      [],
+      [],
+      [],
+      [],
+    ]);
+  });
+
+  it('costs no request of its own, and keeps the time it was read while cached', async () => {
+    let clock = NOW.getTime();
+    const { client, calls } = fakeTomTom({
+      sections: [travelMode, jam(2, 4)],
+    });
+    const traffic = new TomTomTraffic(client, {
+      liveTtlMs: 5 * 60_000,
+      now: () => clock,
+    });
+    const first = await traffic.getPath(route);
+    clock = NOW.getTime() + 2 * 60_000;
+    const cached = await traffic.getPath(route);
+    expect(calls.routing).toBe(1);
+    expect(calls.incidents).toBe(0);
+    expect(cached.congestion).toEqual(first.congestion);
+    expect(cached.congestion?.checkedAt).toBe(NOW.toISOString());
+
+    clock = NOW.getTime() + 6 * 60_000;
+    const refreshed = await traffic.getPath(route);
+    expect(calls.routing).toBe(2);
+    expect(refreshed.congestion?.checkedAt).toBe(
+      new Date(NOW.getTime() + 6 * 60_000).toISOString(),
+    );
+    expect(refreshed.congestion?.checkedAt).toBe(refreshed.traffic?.checkedAt);
+  });
+
+  it('leaves the live adjustment as it was', async () => {
+    const { client } = fakeTomTom({ sections: [travelMode, jam(2, 4)] });
+    const live = await new TomTomTraffic(client).getAdjustment(route);
+    expect(Object.keys(live).sort()).toEqual([
+      'available',
+      'extraMinutes',
+      'incidents',
+      'traffic',
+    ]);
+  });
+
+  it('passes through the fallback wrapper when TomTom answers', async () => {
+    const { client } = fakeTomTom({ sections: [travelMode, jam(2, 4)] });
+    const osrm: RoutePathProvider = {
+      getPath: async () => {
+        throw new Error('not needed');
+      },
+    };
+    const path = await new FallbackPathProvider(
+      new TomTomTraffic(client, { now: () => NOW.getTime() }),
+      osrm,
+    ).getPath(route);
+    expect(path.fallback).toBeUndefined();
+    expect(path.congestion?.zones).toHaveLength(1);
+    expect(path.congestion?.source).toBe('tomtom');
+  });
+
+  it('is unknown when TomTom fails and the fallback draws the path', async () => {
+    const { client } = fakeTomTom({
+      failRoute: true,
+      sections: [travelMode, jam(2, 4)],
+    });
+    const osrm: RoutePathProvider = {
+      getPath: async () => ({
+        points: line(route.origin, route.destination),
+        distanceMiles: 10,
+        source: 'osrm',
+      }),
+    };
+    const path = await new FallbackPathProvider(
+      new TomTomTraffic(client),
+      osrm,
+    ).getPath(route);
+    expect(path.fallback).toBe(true);
+    expect(path.source).toBe('osrm');
+    expect('congestion' in path).toBe(true);
+    expect(path.congestion).toBeNull();
   });
 });
 
@@ -794,5 +1099,36 @@ describe('fallbacks', () => {
     await expect(
       new FallbackPathProvider(bad, bad).getPath(route),
     ).rejects.toThrow('down');
+  });
+
+  it('never lets a fallback path carry congestion', async () => {
+    const congestion: RouteCongestion = {
+      checkedAt: NOW.toISOString(),
+      source: 'tomtom',
+      lengthMeters: 1000,
+      zones: [],
+      roads: [],
+    };
+    const serving = (id: number): RoutePathProvider => ({
+      getPath: async () => ({ points: [], distanceMiles: id, congestion }),
+    });
+    const bad: RoutePathProvider = {
+      getPath: () => Promise.reject(new Error('down')),
+    };
+    // The primary's own answer is passed on whole.
+    const primary = await new FallbackPathProvider(
+      serving(1),
+      serving(2),
+    ).getPath(route);
+    expect(primary.distanceMiles).toBe(1);
+    expect(primary.congestion).toBe(congestion);
+    expect(primary.fallback).toBeUndefined();
+    // A fallback's is unknown, even if the fallback service attached some.
+    const fallback = await new FallbackPathProvider(bad, serving(2)).getPath(
+      route,
+    );
+    expect(fallback.distanceMiles).toBe(2);
+    expect(fallback.fallback).toBe(true);
+    expect(fallback.congestion).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 import { FetchLike } from '../../../util/http';
 import { metersToMiles } from '../../../util/geo';
 import { formatWithOffset } from '../../calendar';
+import { RoadSection, RouteSections, TrafficSection } from '../../congestion';
 import { LatLng, Route } from '../../types';
 import { RoutePath, RoutePathProvider, RoutingError } from './types';
 
@@ -15,6 +16,8 @@ interface TomTomResponse {
       liveTrafficIncidentsTravelTimeInSeconds?: number;
     };
     legs: Array<{ points: Array<{ latitude: number; longitude: number }> }>;
+    /** Nothing about this is taken on trust: see parseSections. */
+    sections?: unknown;
   }>;
 }
 
@@ -94,7 +97,25 @@ export interface TomTomRoute {
    * traffic is compared with.
    */
   historicMinutes?: number;
+  /**
+   * What TomTom said about the stretches of the path: where the traffic is
+   * and which roads the route follows. Only a route asked for without a
+   * departure time has it. Absent when TomTom's answer carried no sections,
+   * or a traffic section that does not say where it is, and then nothing is
+   * known about congestion on the route: that is not the same as a route
+   * with no traffic, which has `sections` with an empty `traffic`.
+   */
+  sections?: RouteSections;
 }
+
+/**
+ * The kinds of section asked for with a "now" route. `traffic` marks the
+ * stretches with traffic and `importantRoadStretch` names the roads.
+ * `travelMode` is the kind TomTom sends when none is asked for; it is asked
+ * for by name because a route always has one, so an answer that honoured the
+ * request always has sections, traffic or not.
+ */
+const NOW_SECTION_TYPES = ['traffic', 'importantRoadStretch', 'travelMode'];
 
 export interface TomTomOptions {
   baseUrl?: string;
@@ -133,7 +154,11 @@ export class TomTomClient {
     this.sleep = options.sleep ?? (ms => new Promise(r => setTimeout(r, ms)));
   }
 
-  /** Route with traffic. Pass `departAt` for a prediction for that time. */
+  /**
+   * Route with traffic. Pass `departAt` for a prediction for that time.
+   * Without one the route is for right now, and only then is TomTom asked
+   * where on the path the traffic is: a prediction has no use for it.
+   */
   route({ origin, destination }: Route, departAt?: Date): Promise<TomTomRoute> {
     const params = new URLSearchParams({
       key: this.apiKey,
@@ -144,11 +169,15 @@ export class TomTomClient {
     });
     if (departAt) {
       params.set('departAt', formatWithOffset(departAt));
+    } else {
+      for (const type of NOW_SECTION_TYPES) {
+        params.append('sectionType', type);
+      }
     }
     const where = `${origin.lat},${origin.lng}:${destination.lat},${destination.lng}`;
     const url = `${this.baseUrl}/routing/1/calculateRoute/${where}/json?${params}`;
     return this.enqueue(async () =>
-      parseRoute(await this.request<TomTomResponse>(url)),
+      parseRoute(await this.request<TomTomResponse>(url), !departAt),
     );
   }
 
@@ -220,7 +249,88 @@ export class TomTomClient {
   }
 }
 
-function parseRoute(body: TomTomResponse): TomTomRoute {
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+const numberOf = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+const textOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined;
+
+/** A name TomTom gives as { text }, or the bare string should it send one. */
+const labelOf = (value: unknown): string | undefined =>
+  textOf(isRecord(value) ? value.text : value);
+
+/**
+ * The sections of a route TomTom was asked for, or undefined when its
+ * answer says nothing usable about them.
+ *
+ * TomTom documents the fields of a section but not everything about the
+ * list, so this is careful:
+ *
+ * - It does not say whether `sections` is present when a route has none.
+ *   `travelMode` is asked for so that an answer that honoured the request
+ *   always has at least one. A missing list, or an empty one, therefore
+ *   means the question was not answered: undefined, never "no traffic".
+ * - It does not say whether point indexes run over every leg joined
+ *   together. They are passed on as they came, as long as they are numbers,
+ *   and congestion.ts takes them to index the flattened path, pulls ones off
+ *   the end back onto it, and decides what a stretch it cannot place means.
+ * - A traffic section without both indexes is traffic somewhere unknown.
+ *   Skipping it would leave a list that reads as "no traffic there", so the
+ *   whole answer is undefined: nothing is known about congestion.
+ * - A section of a kind not asked for, or one that is not an object, or a
+ *   road stretch without both indexes, is skipped.
+ */
+function parseSections(raw: unknown): RouteSections | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return undefined;
+  }
+  const traffic: TrafficSection[] = [];
+  const roads: RoadSection[] = [];
+  for (const section of raw) {
+    if (!isRecord(section)) {
+      continue;
+    }
+    // "TRAFFIC" and "IMPORTANT_ROAD_STRETCH", however they are spelled.
+    const type = String(section.sectionType)
+      .toUpperCase()
+      .replace(/[^A-Z]/g, '');
+    const startPointIndex = numberOf(section.startPointIndex);
+    const endPointIndex = numberOf(section.endPointIndex);
+    if (startPointIndex === undefined || endPointIndex === undefined) {
+      if (type === 'TRAFFIC') {
+        return undefined;
+      }
+      continue;
+    }
+    if (type === 'TRAFFIC') {
+      traffic.push({
+        startPointIndex,
+        endPointIndex,
+        simpleCategory: textOf(section.simpleCategory),
+        magnitudeOfDelay: numberOf(section.magnitudeOfDelay),
+        delaySeconds: numberOf(section.delayInSeconds),
+        eventId: textOf(section.eventId),
+      });
+    } else if (type === 'IMPORTANTROADSTRETCH') {
+      roads.push({
+        startPointIndex,
+        endPointIndex,
+        importance: numberOf(section.importantRoadStretchIndex) ?? Infinity,
+        roadNumbers: (Array.isArray(section.roadNumbers)
+          ? section.roadNumbers
+          : []
+        ).flatMap(one => labelOf(one) ?? []),
+        streetName: labelOf(section.streetName),
+      });
+    }
+  }
+  return { traffic, roads };
+}
+
+function parseRoute(body: TomTomResponse, withSections: boolean): TomTomRoute {
   const route = body.routes?.[0];
   if (!route) {
     throw new RoutingError('TomTom found no route');
@@ -240,6 +350,9 @@ function parseRoute(body: TomTomResponse): TomTomRoute {
       summary.historicTrafficTravelTimeInSeconds === undefined
         ? undefined
         : summary.historicTrafficTravelTimeInSeconds / 60,
+    // A prediction's answer may carry the travel-mode sections TomTom sends
+    // unasked; they say nothing about traffic, so they are not read.
+    sections: withSections ? parseSections(route.sections) : undefined,
   };
 }
 
@@ -286,7 +399,12 @@ function parseIncidents(body: TomTomIncidentsResponse): TomTomIncident[] {
   }));
 }
 
-/** Route paths, and the no-traffic time, from TomTom. */
+/**
+ * Route paths, and the no-traffic time, from TomTom. It keeps no record of
+ * when TomTom answered, so it reports no traffic level and no congestion:
+ * both are left absent, which a client reads as unknown. TomTomTraffic is
+ * the provider that reports them.
+ */
 export class TomTomPathProvider implements RoutePathProvider {
   constructor(private readonly client: TomTomClient) {}
 

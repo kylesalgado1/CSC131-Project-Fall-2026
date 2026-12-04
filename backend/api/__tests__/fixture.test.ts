@@ -98,6 +98,7 @@ describe('the fixture server', () => {
       now: START.toISOString(),
       driveMinutes: 25,
       live: { available: false, extraMinutes: 0 },
+      congestion: { zones: [] },
       pushes: 0,
       trips: [],
     });
@@ -451,5 +452,280 @@ describe('the fixture server', () => {
       assert.equal((await post('/fixture/live', payload)).statusCode, 400);
     }
     assert.equal((await get('/fixture/state')).json().driveMinutes, 25);
+  });
+
+  describe('congestion on the route', () => {
+    const trip = { origin: ORIGIN, destination: DESTINATION };
+    const route = async () => (await post('/route', trip)).json();
+    // The scenario of the radar's contract, as shares of a 26 mile route.
+    const scenario = [
+      {
+        startFraction: 8.4 / 26,
+        endFraction: 10.6 / 26,
+        severity: 'moderate',
+        delayMinutes: 6,
+        roadName: 'US-50 East',
+      },
+      {
+        startFraction: 18.2 / 26,
+        endFraction: 21 / 26,
+        severity: 'heavy',
+        delayMinutes: 18,
+        roadName: 'I-80 East',
+      },
+    ];
+    const near = (actual: number, expected: number) =>
+      assert.ok(
+        Math.abs(actual - expected) < 1e-6,
+        `${actual} is not ${expected}`,
+      );
+
+    it('is unknown while live conditions are off', async () => {
+      const body = await route();
+      assert.ok('congestion' in body);
+      assert.equal(body.congestion, null);
+    });
+
+    it('is confirmed clear, labelled as fixture data, while live is on', async () => {
+      await post('/fixture/live', { available: true });
+      const body = await route();
+      const { lengthMeters, ...rest } = body.congestion;
+      assert.deepEqual(rest, {
+        checkedAt: START.toISOString(),
+        source: 'fixture',
+        zones: [],
+        roads: [],
+      });
+      // The length of the nine points sent, which is the straight line.
+      near(lengthMeters, body.distanceMiles * 1609.344);
+      assert.ok(lengthMeters > 60_000);
+    });
+
+    it('carries the zones it is given, as shares of the route', async () => {
+      await post('/fixture/live', { available: true });
+      const set = await post('/fixture/congestion', { zones: scenario });
+      assert.equal(set.statusCode, 200);
+      assert.deepEqual(set.json(), { congestion: { zones: scenario } });
+
+      const { congestion } = await route();
+      const length = congestion.lengthMeters;
+      assert.equal(congestion.source, 'fixture');
+      assert.equal(congestion.checkedAt, START.toISOString());
+      assert.deepEqual(congestion.roads, []);
+      assert.equal(congestion.zones.length, 2);
+      const [first, second] = congestion.zones;
+      near(first.startMeters, (length * 8.4) / 26);
+      near(first.endMeters, (length * 10.6) / 26);
+      near(second.startMeters, (length * 18.2) / 26);
+      near(second.endMeters, (length * 21) / 26);
+      assert.deepEqual(
+        { ...first, startMeters: 0, endMeters: 0 },
+        {
+          id: `jam-${Math.round((length * 8.4) / 26)}-${Math.round(
+            (length * 10.6) / 26,
+          )}`,
+          startMeters: 0,
+          endMeters: 0,
+          severity: 'moderate',
+          delaySeconds: 360,
+          roadName: 'US-50 East',
+          // Fairfield to Sacramento runs more east than north.
+          direction: 'east',
+          kind: 'jam',
+        },
+      );
+      assert.equal(second.severity, 'heavy');
+      assert.equal(second.delaySeconds, 1080);
+      assert.equal(second.roadName, 'I-80 East');
+      assert.notEqual(first.id, second.id);
+
+      // The same question gets the same answer.
+      assert.deepEqual((await route()).congestion, congestion);
+    });
+
+    it('reports the zones it was given in its state', async () => {
+      assert.deepEqual((await get('/fixture/state')).json().congestion, {
+        zones: [],
+      });
+      await post('/fixture/congestion', { zones: scenario });
+      assert.deepEqual((await get('/fixture/state')).json().congestion, {
+        zones: scenario,
+      });
+      assert.deepEqual((await fixture.state()).congestion, { zones: scenario });
+    });
+
+    it('keeps its zones to itself while live conditions are off', async () => {
+      await post('/fixture/congestion', { zones: scenario });
+      assert.equal((await route()).congestion, null);
+      await post('/fixture/live', { available: true });
+      assert.equal((await route()).congestion.zones.length, 2);
+      await post('/fixture/live', { available: false });
+      assert.equal((await route()).congestion, null);
+      // Turning live off does not forget them.
+      assert.equal(
+        (await get('/fixture/state')).json().congestion.zones.length,
+        2,
+      );
+    });
+
+    it('says when it was read by the fixture clock, as the traffic level does', async () => {
+      await post('/fixture/live', { available: true, extraMinutes: 10 });
+      await post('/fixture/clock', { advanceMinutes: 7 });
+      const body = await route();
+      assert.equal(body.congestion.checkedAt, at(7));
+      assert.equal(body.traffic.checkedAt, at(7));
+    });
+
+    it('replaces the zones each time, and clears them with an empty list', async () => {
+      await post('/fixture/live', { available: true });
+      await post('/fixture/congestion', { zones: scenario });
+      const one = [{ startFraction: 0, endFraction: 1, severity: 'heavy' }];
+      await post('/fixture/congestion', { zones: one });
+      const { congestion } = await route();
+      assert.equal(congestion.zones.length, 1);
+      assert.equal(congestion.zones[0].startMeters, 0);
+      assert.equal(congestion.zones[0].endMeters, congestion.lengthMeters);
+      // Nothing was said about a delay or a road, so there is none.
+      assert.equal(congestion.zones[0].delaySeconds, null);
+      assert.equal(congestion.zones[0].roadName, null);
+
+      const cleared = await post('/fixture/congestion', { zones: [] });
+      assert.deepEqual(cleared.json(), { congestion: { zones: [] } });
+      assert.deepEqual((await route()).congestion.zones, []);
+    });
+
+    it('sends zones sorted and apart, whatever it was given', async () => {
+      await post('/fixture/live', { available: true });
+      await post('/fixture/congestion', {
+        zones: [
+          { startFraction: 0.6, endFraction: 0.9, severity: 'moderate' },
+          {
+            startFraction: 0.1,
+            endFraction: 0.5,
+            severity: 'moderate',
+            delayMinutes: 8,
+          },
+          { startFraction: 0.2, endFraction: 0.3, severity: 'heavy' },
+        ],
+      });
+      const { zones, lengthMeters } = (await route()).congestion;
+      assert.deepEqual(
+        zones.map((zone: { startMeters: number; endMeters: number }) => [
+          Math.round((zone.startMeters / lengthMeters) * 100),
+          Math.round((zone.endMeters / lengthMeters) * 100),
+        ]),
+        [
+          [10, 20],
+          [20, 30],
+          [30, 50],
+          [60, 90],
+        ],
+      );
+      assert.deepEqual(
+        zones.map((zone: { severity: string }) => zone.severity),
+        ['moderate', 'heavy', 'moderate', 'moderate'],
+      );
+      // The split zone's two pieces share its eight minutes by length.
+      assert.deepEqual(
+        zones.map((zone: { delaySeconds: number | null }) => zone.delaySeconds),
+        [120, null, 240, null],
+      );
+      assert.equal(
+        new Set(zones.map((zone: { id: string }) => zone.id)).size,
+        4,
+      );
+    });
+
+    it('sends a moderate zone with a heavy delay as heavy, as a real server would', async () => {
+      await post('/fixture/live', { available: true });
+      const graded = async (zones: object[]) => {
+        await post('/fixture/congestion', { zones });
+        return (await route()).congestion.zones.map(
+          (zone: { severity: string; delaySeconds: number | null }) => [
+            zone.severity,
+            zone.delaySeconds,
+          ],
+        );
+      };
+      const moderate = (
+        startFraction: number,
+        endFraction: number,
+        delayMinutes: number,
+      ) => ({ startFraction, endFraction, severity: 'moderate', delayMinutes });
+
+      // Two touching stretches of one jam, six minutes each.
+      assert.deepEqual(
+        await graded([moderate(0.2, 0.3, 6), moderate(0.3, 0.4, 6)]),
+        [['heavy', 720]],
+      );
+      // Apart, each is graded by itself.
+      assert.deepEqual(
+        await graded([moderate(0.2, 0.3, 6), moderate(0.5, 0.6, 6)]),
+        [
+          ['moderate', 360],
+          ['moderate', 360],
+        ],
+      );
+      assert.deepEqual(await graded([moderate(0.2, 0.3, 9)]), [
+        ['moderate', 540],
+      ]);
+      assert.deepEqual(await graded([moderate(0.2, 0.3, 10)]), [
+        ['heavy', 600],
+      ]);
+      // The state still shows what was asked for.
+      assert.equal(
+        (await get('/fixture/state')).json().congestion.zones[0].severity,
+        'moderate',
+      );
+    });
+
+    it('refuses zones that make no sense', async () => {
+      await post('/fixture/congestion', { zones: scenario });
+      const good = { startFraction: 0.2, endFraction: 0.4, severity: 'heavy' };
+      const refused: Array<[object, string | undefined]> = [
+        [
+          { zones: [{ ...good, startFraction: 0.4 }] },
+          'A zone must end after it starts.',
+        ],
+        [
+          { zones: [good, { ...good, startFraction: 0.7 }] },
+          'A zone must end after it starts.',
+        ],
+        [{}, undefined],
+        [{ zones: 'none' }, undefined],
+        [{ zones: [{ ...good, endFraction: 1.2 }] }, undefined],
+        [{ zones: [{ ...good, startFraction: -0.1 }] }, undefined],
+        [{ zones: [{ ...good, severity: 'light' }] }, undefined],
+        [{ zones: [{ startFraction: 0.2, endFraction: 0.4 }] }, undefined],
+        [{ zones: [{ ...good, delayMinutes: 0 }] }, undefined],
+        [{ zones: [{ ...good, delayMinutes: 601 }] }, undefined],
+        [{ zones: [{ ...good, roadName: '' }] }, undefined],
+        [{ zones: Array.from({ length: 21 }, () => good) }, undefined],
+      ];
+      for (const [payload, message] of refused) {
+        const res = await post('/fixture/congestion', payload);
+        assert.equal(res.statusCode, 400, JSON.stringify(payload));
+        assert.equal(res.json().error, 'bad_request');
+        if (message) {
+          assert.equal(res.json().message, message);
+        }
+      }
+      // What it had before a refusal, it still has.
+      assert.deepEqual((await get('/fixture/state')).json().congestion, {
+        zones: scenario,
+      });
+    });
+
+    it('leaves /verdict as it was', async () => {
+      await post('/fixture/live', { available: true });
+      await post('/fixture/congestion', { zones: scenario });
+      const body = (await post('/verdict', trip)).json();
+      assert.deepEqual(Object.keys(body).sort(), [
+        'slots',
+        'source',
+        'traffic',
+        'verdict',
+      ]);
+    });
   });
 });

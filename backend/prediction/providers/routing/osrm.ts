@@ -42,6 +42,8 @@ export class OsrmPathProvider implements RoutePathProvider {
       distanceMiles: metersToMiles(route.distance),
       freeFlowMinutes: route.duration / 60,
       source: 'osrm',
+      // OSRM knows nothing about traffic: unknown, never "clear".
+      congestion: null,
     };
   }
 }

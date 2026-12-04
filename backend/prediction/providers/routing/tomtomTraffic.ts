@@ -17,6 +17,7 @@ import {
   LiveAdjustment,
   Route,
 } from '../../types';
+import { RouteCongestion, routeCongestion } from '../../congestion';
 import { TrafficReading, trafficReading } from '../../traffic';
 import { BaselineProvider } from '../baseline';
 import { LiveConditionsProvider } from '../live';
@@ -205,6 +206,18 @@ export class TomTomTraffic
       : null;
   }
 
+  /**
+   * Where on a "now" route the traffic is, read at the same moment as its
+   * traffic level. Null when TomTom's answer said nothing about the
+   * stretches of the path, rather than a made-up "clear".
+   */
+  private congestionOf({
+    route,
+    fetchedAt,
+  }: LiveRoute): RouteCongestion | null {
+    return routeCongestion(route.points, route.sections, fetchedAt, 'tomtom');
+  }
+
   async getPath(route: Route): Promise<RoutePath> {
     const live = await this.liveRoute(route);
     const { points, distanceMiles, noTrafficMinutes } = live.route;
@@ -214,6 +227,7 @@ export class TomTomTraffic
       freeFlowMinutes: noTrafficMinutes,
       source: 'tomtom',
       traffic: this.trafficOf(live),
+      congestion: this.congestionOf(live),
     };
   }
 

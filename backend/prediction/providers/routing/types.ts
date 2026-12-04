@@ -1,5 +1,6 @@
 import { PemsStation } from '../pems/types';
 import { LatLng, Route } from '../../types';
+import type { RouteCongestion } from '../../congestion';
 import type { TrafficReading } from '../../traffic';
 
 export interface RoutePath {
@@ -18,6 +19,14 @@ export interface RoutePath {
    * for this path. Absent or null otherwise.
    */
   traffic?: TrafficReading | null;
+  /**
+   * Where on this path the traffic is right now, when the service read live
+   * traffic for it. Its offsets are in meters along `points` exactly as they
+   * are here, the full path: POST /route measures them again along the
+   * thinned points it sends. Absent or null means unknown, which is not the
+   * same as clear: a path with no traffic on it has an empty `zones`.
+   */
+  congestion?: RouteCongestion | null;
 }
 
 /** A routing service that returns the path a driver would take. */

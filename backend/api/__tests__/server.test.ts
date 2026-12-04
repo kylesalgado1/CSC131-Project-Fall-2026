@@ -2,7 +2,20 @@
 // Fastify depends on an ES-module-only package that Jest cannot load.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildServer, MAX_ROUTE_POINTS, samplePath } from '../server';
+import {
+  buildServer,
+  MAX_ROUTE_POINTS,
+  sampleIndices,
+  samplePath,
+} from '../server';
+import {
+  CongestionZone,
+  pathOffsets,
+  RouteCongestion,
+} from '../../prediction/congestion';
+import { FallbackPathProvider } from '../../prediction/providers/fallback';
+import { TomTomClient } from '../../prediction/providers/routing/tomtom';
+import { TomTomTraffic } from '../../prediction/providers/routing/tomtomTraffic';
 import { NoLiveConditions } from '../../prediction/providers/live';
 import {
   FakeBaselineProvider,
@@ -493,6 +506,7 @@ describe('POST /route', () => {
       source: 'tomtom',
       fallback: false,
       traffic: null,
+      congestion: null,
     });
   });
 
@@ -654,6 +668,713 @@ describe('POST /route', () => {
     assert.ok(!res.body.includes('secret-host'));
   });
 
+  describe('the congestion on the route', () => {
+    /** Congestion as a provider attaches it: measured along its full path. */
+    const congestionOn = (
+      points: LatLng[],
+      zones: CongestionZone[] = [],
+      roads: RouteCongestion['roads'] = [],
+    ): RouteCongestion => ({
+      checkedAt: NOW.toISOString(),
+      source: 'tomtom',
+      lengthMeters: pathOffsets(points)[points.length - 1],
+      zones,
+      roads,
+    });
+    const zone = (
+      id: string,
+      startMeters: number,
+      endMeters: number,
+      severity: CongestionZone['severity'],
+    ): CongestionZone => ({
+      id,
+      startMeters,
+      endMeters,
+      severity,
+      delaySeconds: severity === 'heavy' ? 1080 : 360,
+      roadName: severity === 'heavy' ? 'I-80 East' : 'US-50 East',
+      direction: 'east',
+      kind: 'jam',
+    });
+    const near = (actual: number, expected: number, within: number) =>
+      assert.ok(
+        Math.abs(actual - expected) <= within,
+        `${actual} is not within ${within} of ${expected}`,
+      );
+
+    it('sends the zones and roads the service read with the path', async () => {
+      const points = straight(5);
+      const offsets = pathOffsets(points);
+      const congestion = congestionOn(
+        points,
+        [
+          zone('TTL-42', offsets[1], offsets[2], 'moderate'),
+          zone('jam-48000-64000', offsets[3], offsets[4], 'heavy'),
+        ],
+        [
+          { startMeters: 0, endMeters: offsets[2], name: 'US-50 East' },
+          { startMeters: offsets[2], endMeters: offsets[4], name: 'I-80 East' },
+        ],
+      );
+      const res = await ask(
+        withPaths(
+          serving({
+            points,
+            distanceMiles: 41.5,
+            source: 'tomtom',
+            congestion,
+          }),
+        ),
+      );
+      assert.equal(res.statusCode, 200);
+      // Every point was sent, so every offset stands as the service gave it.
+      assert.deepEqual(res.json(), {
+        points,
+        distanceMiles: 41.5,
+        source: 'tomtom',
+        fallback: false,
+        traffic: null,
+        congestion: {
+          checkedAt: NOW.toISOString(),
+          source: 'tomtom',
+          lengthMeters: offsets[4],
+          zones: [
+            {
+              id: 'TTL-42',
+              startMeters: offsets[1],
+              endMeters: offsets[2],
+              severity: 'moderate',
+              delaySeconds: 360,
+              roadName: 'US-50 East',
+              direction: 'east',
+              kind: 'jam',
+            },
+            {
+              id: 'jam-48000-64000',
+              startMeters: offsets[3],
+              endMeters: offsets[4],
+              severity: 'heavy',
+              delaySeconds: 1080,
+              roadName: 'I-80 East',
+              direction: 'east',
+              kind: 'jam',
+            },
+          ],
+          roads: [
+            { startMeters: 0, endMeters: offsets[2], name: 'US-50 East' },
+            {
+              startMeters: offsets[2],
+              endMeters: offsets[4],
+              name: 'I-80 East',
+            },
+          ],
+        },
+      });
+      assert.ok(offsets[4] > 60_000);
+    });
+
+    it('sends what is not known as null: no delay, no road name, no direction', async () => {
+      const points = straight(3);
+      const offsets = pathOffsets(points);
+      const body = (
+        await ask(
+          withPaths(
+            serving({
+              points,
+              distanceMiles: 40,
+              source: 'tomtom',
+              congestion: congestionOn(points, [
+                {
+                  id: 'closure-0-32000',
+                  startMeters: 0,
+                  endMeters: offsets[1],
+                  severity: 'heavy',
+                  delaySeconds: null,
+                  roadName: null,
+                  direction: null,
+                  kind: 'closure',
+                },
+              ]),
+            }),
+          ),
+        )
+      ).json();
+      assert.deepEqual(body.congestion.zones, [
+        {
+          id: 'closure-0-32000',
+          startMeters: 0,
+          endMeters: offsets[1],
+          severity: 'heavy',
+          delaySeconds: null,
+          roadName: null,
+          direction: null,
+          kind: 'closure',
+        },
+      ]);
+    });
+
+    it('says a route is confirmed clear with an empty list, never with null', async () => {
+      const points = straight(3);
+      const body = (
+        await ask(
+          withPaths(
+            serving({
+              points,
+              distanceMiles: 40,
+              source: 'tomtom',
+              congestion: congestionOn(points),
+            }),
+          ),
+        )
+      ).json();
+      assert.deepEqual(body.congestion, {
+        checkedAt: NOW.toISOString(),
+        source: 'tomtom',
+        lengthMeters: pathOffsets(points)[2],
+        zones: [],
+        roads: [],
+      });
+    });
+
+    it('sends null, which is unknown, when the service read none', async () => {
+      const unknown: Array<[string, RoutePath]> = [
+        [
+          'a provider that does not have the member',
+          { points: straight(3), distanceMiles: 40, source: 'tomtom' },
+        ],
+        [
+          'a provider that says null',
+          {
+            points: straight(3),
+            distanceMiles: 40,
+            source: 'tomtom',
+            congestion: null,
+          },
+        ],
+        [
+          'a route from OSRM',
+          {
+            points: straight(3),
+            distanceMiles: 40,
+            source: 'osrm',
+            congestion: null,
+          },
+        ],
+        [
+          'a fallback route',
+          {
+            points: straight(3),
+            distanceMiles: 40,
+            source: 'osrm',
+            fallback: true,
+            congestion: null,
+          },
+        ],
+        [
+          'a provider that does not say where the path came from',
+          { points: straight(3), distanceMiles: 40 },
+        ],
+      ];
+      for (const [name, path] of unknown) {
+        const body = (await ask(withPaths(serving(path)))).json();
+        assert.ok('congestion' in body, name);
+        assert.equal(body.congestion, null, name);
+      }
+    });
+
+    it('sends null rather than leave out a zone that thinning leaves with no length', async () => {
+      // Out along the route and straight back, then on. The server sends
+      // every second point of a path this long, so the detour is not sent,
+      // and neither can a zone on it be.
+      const out = straight(2)[1];
+      const points = [trip.origin, out, ...straight(797)];
+      assert.equal(points.length, 799);
+      assert.deepEqual(sampleIndices(points.length).slice(0, 3), [0, 2, 4]);
+      const offsets = pathOffsets(points);
+      const answer = async (zones: CongestionZone[]) =>
+        (
+          await ask(
+            withPaths(
+              serving({
+                points,
+                distanceMiles: 120,
+                source: 'tomtom',
+                congestion: congestionOn(points, zones),
+              }),
+            ),
+          )
+        ).json();
+
+      const later = zone('later', offsets[400], offsets[500], 'moderate');
+      const kept = await answer([later]);
+      assert.equal(kept.points.length, MAX_ROUTE_POINTS);
+      assert.deepEqual(
+        kept.congestion.zones.map((z: CongestionZone) => z.id),
+        ['later'],
+      );
+
+      const lost = await answer([
+        zone('on the detour', 0, offsets[1], 'heavy'),
+        later,
+      ]);
+      assert.equal(lost.points.length, MAX_ROUTE_POINTS);
+      // Not a list without it, which would read as clear there.
+      assert.equal(lost.congestion, null);
+    });
+
+    it('labels fixture congestion as the fixture', async () => {
+      const points = straight(3);
+      const body = (
+        await ask(
+          withPaths(
+            serving({
+              points,
+              distanceMiles: 40,
+              source: 'fixture',
+              congestion: { ...congestionOn(points), source: 'fixture' },
+            }),
+          ),
+        )
+      ).json();
+      assert.equal(body.congestion.source, 'fixture');
+    });
+
+    // The trip's line with every point half a meter or so to one side and
+    // then the other: the full path is longer than the thinned one sent.
+    const zigzag = (count: number): LatLng[] =>
+      straight(count).map((p, i) => ({
+        lat: p.lat + (i % 2 === 0 ? 0.000005 : -0.000005),
+        lng: p.lng,
+      }));
+
+    it('measures zones along the thinned points it sends', async () => {
+      const points = zigzag(2500);
+      const full = pathOffsets(points);
+      const congestion = congestionOn(
+        points,
+        [
+          zone('a', full[1000], full[1500], 'moderate'),
+          zone('b', full[2000], full[2499], 'heavy'),
+        ],
+        [{ startMeters: 0, endMeters: full[2499], name: 'I-80 East' }],
+      );
+      const body = (
+        await ask(
+          withPaths(
+            serving({
+              points,
+              distanceMiles: 41.5,
+              source: 'tomtom',
+              congestion,
+            }),
+          ),
+        )
+      ).json();
+      assert.equal(body.points.length, 400);
+      const sent = pathOffsets(body.points);
+      const length = sent[399];
+
+      // The length is that of the points sent, not of the full path.
+      near(body.congestion.lengthMeters, length, 1e-6);
+      assert.ok(full[2499] - length > 30);
+
+      // Point 1000 of 2499 steps is that share of the way along the line,
+      // and that is where the zone starts on the points sent. Measured along
+      // the full path it would have been some 20 m further on.
+      const [a, b] = body.congestion.zones;
+      near(a.startMeters, (length * 1000) / 2499, 1.5);
+      near(a.endMeters, (length * 1500) / 2499, 1.5);
+      assert.ok(full[1000] - a.startMeters > 10);
+      near(b.startMeters, (length * 2000) / 2499, 1.5);
+      // What ran to the end of the path ends at the end of the points sent.
+      assert.equal(b.endMeters, body.congestion.lengthMeters);
+      assert.equal(body.congestion.roads[0].startMeters, 0);
+      assert.equal(
+        body.congestion.roads[0].endMeters,
+        body.congestion.lengthMeters,
+      );
+
+      // Still sorted, apart and inside the path, as the contract promises.
+      for (const z of body.congestion.zones) {
+        assert.ok(z.startMeters < z.endMeters);
+        assert.ok(z.endMeters <= body.congestion.lengthMeters);
+      }
+      assert.ok(a.endMeters <= b.startMeters);
+      // Nothing but the offsets changed.
+      assert.deepEqual(
+        { ...a, startMeters: 0, endMeters: 0 },
+        { ...zone('a', 0, 0, 'moderate') },
+      );
+      // distanceMiles is the routing service's figure, as before.
+      assert.equal(body.distanceMiles, 41.5);
+    });
+
+    it('sends only the fields of the contract, whatever else a service attached', async () => {
+      const points = straight(3);
+      const offsets = pathOffsets(points);
+      const congestion = {
+        ...congestionOn(
+          points,
+          [
+            {
+              ...zone('a', 0, offsets[1], 'moderate'),
+              tec: { effectCode: 4 },
+            } as CongestionZone,
+          ],
+          [
+            {
+              startMeters: 0,
+              endMeters: offsets[2],
+              name: 'US-50 East',
+              importance: 0,
+            } as RouteCongestion['roads'][number],
+          ],
+        ),
+        apiKey: 'SECRET',
+      };
+      const res = await ask(
+        withPaths(
+          serving({ points, distanceMiles: 40, source: 'tomtom', congestion }),
+        ),
+      );
+      const body = res.json();
+      assert.deepEqual(Object.keys(body).sort(), [
+        'congestion',
+        'distanceMiles',
+        'fallback',
+        'points',
+        'source',
+        'traffic',
+      ]);
+      assert.deepEqual(Object.keys(body.congestion).sort(), [
+        'checkedAt',
+        'lengthMeters',
+        'roads',
+        'source',
+        'zones',
+      ]);
+      assert.deepEqual(Object.keys(body.congestion.zones[0]).sort(), [
+        'delaySeconds',
+        'direction',
+        'endMeters',
+        'id',
+        'kind',
+        'roadName',
+        'severity',
+        'startMeters',
+      ]);
+      assert.deepEqual(Object.keys(body.congestion.roads[0]).sort(), [
+        'endMeters',
+        'name',
+        'startMeters',
+      ]);
+      assert.ok(!res.body.includes('SECRET'));
+    });
+
+    describe('from TomTom', () => {
+      // Eleven points in two legs, as TomTom sends a route.
+      const points = straight(11);
+      const tomtomRoute = (sections?: unknown) => ({
+        routes: [
+          {
+            summary: {
+              lengthInMeters: 66_800,
+              travelTimeInSeconds: 3600,
+              noTrafficTravelTimeInSeconds: 2880,
+            },
+            legs: [points.slice(0, 6), points.slice(6)].map(leg => ({
+              points: leg.map(p => ({ latitude: p.lat, longitude: p.lng })),
+            })),
+            ...(sections === undefined ? {} : { sections }),
+          },
+        ],
+      });
+      const osrm: RoutePathProvider = {
+        getPath: async () => ({
+          points: straight(4),
+          distanceMiles: 40,
+          source: 'osrm',
+          congestion: null,
+        }),
+      };
+      /** The server as serve.ts wires it, with TomTom answering as told. */
+      const tomtomServer = (answer: { status: number; body?: unknown }) => {
+        const asked: URL[] = [];
+        const client = new TomTomClient(
+          'KEY',
+          async url => {
+            asked.push(new URL(url));
+            return {
+              ok: answer.status < 400,
+              status: answer.status,
+              json: async () => answer.body,
+            };
+          },
+          { minIntervalMs: 0, maxRetries: 0 },
+        );
+        const paths = new FallbackPathProvider(
+          new TomTomTraffic(client, { now: () => NOW.getTime() }),
+          osrm,
+        );
+        return { app: withPaths(paths), asked };
+      };
+      const travelMode = {
+        startPointIndex: 0,
+        endPointIndex: 10,
+        sectionType: 'TRAVEL_MODE',
+        travelMode: 'car',
+      };
+
+      it('turns its traffic sections into zones on the route', async () => {
+        const { app, asked } = tomtomServer({
+          status: 200,
+          body: tomtomRoute([
+            travelMode,
+            {
+              // From the first leg into the second.
+              startPointIndex: 4,
+              endPointIndex: 8,
+              sectionType: 'TRAFFIC',
+              simpleCategory: 'JAM',
+              effectiveSpeedInKmh: 18,
+              delayInSeconds: 660,
+              magnitudeOfDelay: 3,
+              eventId: 'TTL-9',
+            },
+            {
+              startPointIndex: 0,
+              endPointIndex: 10,
+              sectionType: 'IMPORTANT_ROAD_STRETCH',
+              importantRoadStretchIndex: 0,
+              streetName: { text: 'Lincoln Highway' },
+              roadNumbers: [{ text: 'I-80 E' }],
+            },
+          ]),
+        });
+        const res = await ask(app);
+        assert.equal(res.statusCode, 200);
+        const body = res.json();
+        const offsets = pathOffsets(body.points);
+        assert.equal(body.points.length, 11);
+        assert.equal(body.source, 'tomtom');
+        assert.equal(body.fallback, false);
+        assert.equal(body.traffic.checkedAt, NOW.toISOString());
+        assert.deepEqual(body.congestion, {
+          checkedAt: NOW.toISOString(),
+          source: 'tomtom',
+          lengthMeters: offsets[10],
+          zones: [
+            {
+              id: 'TTL-9',
+              startMeters: offsets[4],
+              endMeters: offsets[8],
+              severity: 'heavy',
+              delaySeconds: 660,
+              roadName: 'I-80 East',
+              direction: 'east',
+              kind: 'jam',
+            },
+          ],
+          roads: [
+            { startMeters: 0, endMeters: offsets[10], name: 'I-80 East' },
+          ],
+        });
+        // One request to TomTom served it all.
+        assert.equal(asked.length, 1);
+        assert.deepEqual(asked[0].searchParams.getAll('sectionType'), [
+          'traffic',
+          'importantRoadStretch',
+          'travelMode',
+        ]);
+      });
+
+      const traffic = (
+        startPointIndex: unknown,
+        endPointIndex: unknown,
+        rest: object,
+      ) => ({
+        startPointIndex,
+        endPointIndex,
+        sectionType: 'TRAFFIC',
+        simpleCategory: 'JAM',
+        ...rest,
+      });
+      const congestionFor = async (...sections: object[]) => {
+        const { app, asked } = tomtomServer({
+          status: 200,
+          body: tomtomRoute([travelMode, ...sections]),
+        });
+        const body = (await ask(app)).json();
+        // Never more than the one request the path already cost.
+        assert.equal(asked.length, 1);
+        return body;
+      };
+
+      it('reports light stretches that add up to a real delay as a zone, not as clear', async () => {
+        const minor = { magnitudeOfDelay: 1, delayInSeconds: 210 };
+        const body = await congestionFor(
+          traffic(2, 4, minor),
+          traffic(4, 6, minor),
+          traffic(6, 8, minor),
+        );
+        const offsets = pathOffsets(body.points);
+        // The answer no longer says "clear" beside a slow whole-route level.
+        assert.equal(body.traffic.level, 'moderate');
+        assert.deepEqual(body.congestion.zones, [
+          {
+            id: `jam-${Math.round(offsets[2])}-${Math.round(offsets[4])}`,
+            startMeters: offsets[2],
+            endMeters: offsets[8],
+            severity: 'heavy',
+            delaySeconds: 630,
+            roadName: null,
+            direction: 'east',
+            kind: 'jam',
+          },
+        ]);
+
+        // One light stretch is still light traffic: known, and no zone.
+        const light = await congestionFor(traffic(2, 4, minor));
+        assert.deepEqual(light.congestion.zones, []);
+      });
+
+      it('grades two moderate stretches of one jam on their summed delay', async () => {
+        const moderate = { magnitudeOfDelay: 2, delayInSeconds: 360 };
+        const body = await congestionFor(
+          traffic(2, 4, moderate),
+          traffic(4, 6, moderate),
+        );
+        assert.equal(body.congestion.zones.length, 1);
+        assert.equal(body.congestion.zones[0].severity, 'heavy');
+        assert.equal(body.congestion.zones[0].delaySeconds, 720);
+      });
+
+      it('is unknown, never clear, when TomTom grades a stretch it cannot place', async () => {
+        const major = { magnitudeOfDelay: 3, delayInSeconds: 900 };
+        const closure = { simpleCategory: 'ROAD_CLOSURE', magnitudeOfDelay: 4 };
+        const unplaced: Array<[string, object]> = [
+          ['backwards', traffic(8, 4, major)],
+          ['wholly off the path', traffic(150, 180, closure)],
+          ['between points', traffic(2.5, 6.5, major)],
+          ['no length', traffic(5, 5, closure)],
+          ['no start', traffic(undefined, 6, major)],
+          ['indexes that are not numbers', traffic('2', '6', major)],
+        ];
+        for (const [name, section] of unplaced) {
+          const body = await congestionFor(
+            traffic(0, 2, { magnitudeOfDelay: 2 }),
+            section,
+          );
+          assert.equal(body.congestion, null, name);
+          // The path and the whole-route level never depended on it.
+          assert.equal(body.source, 'tomtom', name);
+          assert.equal(body.fallback, false, name);
+          assert.equal(body.points.length, 11, name);
+          assert.equal(body.traffic.level, 'moderate', name);
+        }
+      });
+
+      it('names a zone that runs onto the next road after its own road and direction', async () => {
+        // East along the route's first half, then due north.
+        const corner = [
+          ...points.slice(0, 6),
+          ...Array.from({ length: 5 }, (_, i) => ({
+            lat: points[5].lat + (i + 1) * 0.02,
+            lng: points[5].lng,
+          })),
+        ];
+        const client = new TomTomClient(
+          'KEY',
+          async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              routes: [
+                {
+                  summary: {
+                    lengthInMeters: 50_000,
+                    travelTimeInSeconds: 3600,
+                    noTrafficTravelTimeInSeconds: 2880,
+                  },
+                  legs: [
+                    {
+                      points: corner.map(p => ({
+                        latitude: p.lat,
+                        longitude: p.lng,
+                      })),
+                    },
+                  ],
+                  sections: [
+                    travelMode,
+                    traffic(4, 10, { magnitudeOfDelay: 2 }),
+                    {
+                      startPointIndex: 0,
+                      endPointIndex: 5,
+                      sectionType: 'IMPORTANT_ROAD_STRETCH',
+                      importantRoadStretchIndex: 0,
+                      roadNumbers: [{ text: 'US-50' }],
+                    },
+                    {
+                      startPointIndex: 5,
+                      endPointIndex: 10,
+                      sectionType: 'IMPORTANT_ROAD_STRETCH',
+                      importantRoadStretchIndex: 1,
+                      roadNumbers: [{ text: 'I-5' }],
+                    },
+                  ],
+                },
+              ],
+            }),
+          }),
+          { minIntervalMs: 0, maxRetries: 0 },
+        );
+        const app = withPaths(
+          new TomTomTraffic(client, { now: () => NOW.getTime() }),
+        );
+        const body = (await ask(app)).json();
+        assert.deepEqual(
+          body.congestion.roads.map((road: { name: string }) => road.name),
+          ['US-50 East', 'I-5 North'],
+        );
+        assert.equal(body.congestion.zones.length, 1);
+        // Mostly on I-5 heading north, but named after US-50, which it
+        // drives east: never "US-50 North".
+        assert.equal(body.congestion.zones[0].roadName, 'US-50 East');
+        assert.equal(body.congestion.zones[0].direction, 'east');
+      });
+
+      it('is confirmed clear when TomTom reports no traffic sections', async () => {
+        const { app } = tomtomServer({
+          status: 200,
+          body: tomtomRoute([travelMode]),
+        });
+        const body = (await ask(app)).json();
+        assert.deepEqual(body.congestion.zones, []);
+        assert.deepEqual(body.congestion.roads, []);
+        assert.equal(body.congestion.checkedAt, NOW.toISOString());
+        assert.ok(body.congestion.lengthMeters > 60_000);
+      });
+
+      it('is unknown when TomTom answers without sections', async () => {
+        const { app } = tomtomServer({ status: 200, body: tomtomRoute() });
+        const body = (await ask(app)).json();
+        assert.equal(body.source, 'tomtom');
+        assert.equal(body.congestion, null);
+        // The traffic level never depended on sections.
+        assert.equal(body.traffic.level, 'moderate');
+      });
+
+      it('is unknown when TomTom fails and OSRM draws the route', async () => {
+        const { app } = tomtomServer({ status: 503 });
+        const body = (await ask(app)).json();
+        assert.equal(body.source, 'osrm');
+        assert.equal(body.fallback, true);
+        assert.equal(body.traffic, null);
+        assert.equal(body.congestion, null);
+      });
+    });
+  });
+
   describe('validation', () => {
     const cases: Array<[string, unknown]> = [
       ['a missing origin', { destination: trip.destination }],
@@ -681,6 +1402,45 @@ describe('POST /route', () => {
         assert.equal(res.json().error, 'bad_request');
         assert.equal(called.length, 0);
       });
+    }
+  });
+});
+
+describe('sampleIndices', () => {
+  it('keeps every index of a path that is short enough', () => {
+    assert.deepEqual(sampleIndices(0), []);
+    assert.deepEqual(sampleIndices(1), [0]);
+    assert.deepEqual(sampleIndices(4, 4), [0, 1, 2, 3]);
+    assert.deepEqual(sampleIndices(3, 10), [0, 1, 2]);
+    assert.equal(sampleIndices(MAX_ROUTE_POINTS).length, MAX_ROUTE_POINTS);
+  });
+
+  it('keeps the first and last and strides evenly between', () => {
+    assert.deepEqual(sampleIndices(10, 4), [0, 3, 6, 9]);
+    assert.deepEqual(sampleIndices(101, 5), [0, 25, 50, 75, 100]);
+    assert.deepEqual(sampleIndices(8, 2), [0, 7]);
+    assert.deepEqual(sampleIndices(9, 1), [0, 8]);
+    assert.deepEqual(sampleIndices(9, 0), [0, 8]);
+  });
+
+  it('thins to the usual limit unless told another', () => {
+    const kept = sampleIndices(9999);
+    assert.equal(kept.length, MAX_ROUTE_POINTS);
+    assert.equal(kept[0], 0);
+    assert.equal(kept[kept.length - 1], 9998);
+    assert.ok(kept.every((at, i) => i === 0 || at > kept[i - 1]));
+  });
+
+  it('names exactly the points samplePath keeps', () => {
+    const numbered = Array.from({ length: 1234 }, (_, i) => ({
+      lat: i,
+      lng: -i,
+    }));
+    for (const max of [2, 7, 400, 1233, 1234, 5000]) {
+      assert.deepEqual(
+        samplePath(numbered, max),
+        sampleIndices(numbered.length, max).map(i => numbered[i]),
+      );
     }
   });
 });
