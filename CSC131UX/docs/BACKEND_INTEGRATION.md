@@ -53,6 +53,19 @@ code before the HTTP status. Bodies, coordinates, and credentials are never logg
 | `POST /trips/:id/departed` | "I've Left" | The arrival time the user meant | Ending the monitoring of that trip |
 | `DELETE /devices/me` | Reminders turned off, the Demo data mode chosen, or the server address changed, and only when this installation has a credential for that server | Nothing | Removing the installation and its trips from that server. If that fails, an empty `PUT /trips` under the same credential at least stops the alerts; that request never registers a device and reports no push token |
 
+**The traffic radar and `POST /route`.** The radar (opened from the Map; its contract is
+[`TRAFFIC_RADAR.md`](TRAFFIC_RADAR.md)) reads one more member of the same answer,
+`congestion`: the congested stretches of the route with their severity, delay, road name and
+direction, and when the traffic service was read. `null` or missing means unknown; an empty
+list of zones means confirmed clear. The radar makes no request of its own kind. Opening it
+asks for the route only when the last request is 5 minutes old, and while it is open it asks
+every 5 minutes; after a passing failure the next ask comes after 1 minute, then 2, then the
+usual 5. The body is the same home and campus coordinates the Map sends. The vehicle's
+position, which the radar reads on the device while it is open, is in no request. Congestion
+is shown for 10 minutes after the device received it (15 after the traffic service was read)
+and then reads "Traffic data is out of date". A server without `POST /route` reads "Traffic
+could not be loaded" in the radar and is asked again every 5 minutes while the radar is open.
+
 The device and trip requests carry `Authorization: Bearer <credential>`. `/verdict`,
 `/route`, and `/places` are unauthenticated. The app does not call the health endpoint. Home
 and campus are found through `/places` from the Map's From and To bar, or typed as
@@ -97,7 +110,7 @@ still stored for it.
   So that the server can reach the device, it also gets the push token, the push environment,
   and whether notifications are allowed. This is exactly what the server uses; the activity's
   start time and the destination's name, which the contract would accept, are not sent.
-- **Never:** the device's location (the app reads none), an account, a name, an e-mail
+- **Never:** the device's location (read only while the traffic radar is open, and kept on the device), an account, a name, an e-mail
   address, the saved schedule beyond the upcoming trips, or anything while the saved schedule
   cannot be read.
 

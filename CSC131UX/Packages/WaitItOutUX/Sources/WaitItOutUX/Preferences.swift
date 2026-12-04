@@ -58,6 +58,12 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var dataMode: DataMode
     /// The server address typed in Settings, or `nil` to use the host's default address.
     public var backendAddress: String?
+    /// How far ahead the Traffic Radar looks: Automatic, or one of its presets. Initially
+    /// Automatic. One setting for the real drive and the simulated drive alike.
+    public var radarRangePreference: RadarRangePreference
+    /// Whether the Traffic Radar speaks its alerts. Initially off: the radar never speaks
+    /// unless the driver turned this on.
+    public var radarVoiceAlerts: Bool
 
     public init(
         appearance: AppearancePreference = .system,
@@ -67,7 +73,9 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         leaveHomeRemindersEnabled: Bool = false,
         simulatesReminderFailure: Bool = false,
         dataMode: DataMode = .live,
-        backendAddress: String? = nil
+        backendAddress: String? = nil,
+        radarRangePreference: RadarRangePreference = .automatic,
+        radarVoiceAlerts: Bool = false
     ) {
         self.appearance = appearance
         self.testCommuteDuration = testCommuteDuration
@@ -77,6 +85,8 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         self.simulatesReminderFailure = simulatesReminderFailure
         self.dataMode = dataMode
         self.backendAddress = backendAddress
+        self.radarRangePreference = radarRangePreference
+        self.radarVoiceAlerts = radarVoiceAlerts
     }
 
     public static let `default` = UserPreferences()
@@ -90,13 +100,16 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         case simulatesReminderFailure
         case dataMode
         case backendAddress
+        case radarRangePreference
+        case radarVoiceAlerts
     }
 
     /// Missing values decode as their defaults. An unknown appearance falls back to System, an
     /// invalid stored commute (zero, negative, nonfinite, or too long) to 60 minutes, an unknown
     /// scenario to Normal, an unusable home or campus to its sample value, an unreadable
-    /// reminder flag to off, an unknown data mode to live, and an unreadable server address to
-    /// none, instead of failing the whole load.
+    /// reminder flag to off, an unknown data mode to live, an unreadable server address to
+    /// none, a radar range that is no preset to Automatic, and an unreadable voice alert flag
+    /// to off, instead of failing the whole load.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         appearance = (try? container.decodeIfPresent(AppearancePreference.self, forKey: .appearance)) ?? .system
@@ -107,10 +120,13 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         simulatesReminderFailure = (try? container.decodeIfPresent(Bool.self, forKey: .simulatesReminderFailure)) ?? false
         dataMode = (try? container.decodeIfPresent(DataMode.self, forKey: .dataMode)) ?? .live
         backendAddress = (try? container.decodeIfPresent(String.self, forKey: .backendAddress)) ?? nil
+        radarRangePreference = (try? container.decodeIfPresent(RadarRangePreference.self, forKey: .radarRangePreference)) ?? .automatic
+        radarVoiceAlerts = (try? container.decodeIfPresent(Bool.self, forKey: .radarVoiceAlerts)) ?? false
     }
 
-    /// The two backend fields are written only when they differ from their defaults, so a
-    /// settings file that never used them keeps exactly the keys it always had.
+    /// The two backend fields and the two radar fields are written only when they differ from
+    /// their defaults, so a settings file that never used them keeps exactly the keys it
+    /// always had.
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(appearance, forKey: .appearance)
@@ -123,6 +139,12 @@ public struct UserPreferences: Codable, Equatable, Sendable {
             try container.encode(dataMode, forKey: .dataMode)
         }
         try container.encodeIfPresent(backendAddress, forKey: .backendAddress)
+        if !radarRangePreference.isAutomatic {
+            try container.encode(radarRangePreference, forKey: .radarRangePreference)
+        }
+        if radarVoiceAlerts {
+            try container.encode(radarVoiceAlerts, forKey: .radarVoiceAlerts)
+        }
     }
 }
 

@@ -44,15 +44,21 @@ public struct TrafficReading: Equatable, Sendable {
     }
 }
 
-/// What a route provider answered: the geometry and, when the backend had one, a traffic
-/// reading. `traffic` is `nil` for a server without traffic levels.
+/// What a route provider answered: the geometry and, when the backend had them, a traffic
+/// reading and the congestion along the route. `traffic` is `nil` for a server without traffic
+/// levels. `congestion` is `nil` when traffic along the route is not reported, which the
+/// Traffic Radar states in words and never shows as clear; a value with no zones means the
+/// traffic service was asked and reported none. The congestion is measured along this answer's
+/// own `geometry` and is never paired with another answer's.
 public struct RouteAnswer: Equatable, Sendable {
     public let geometry: RouteGeometry
     public let traffic: TrafficReading?
+    public let congestion: RouteCongestion?
 
-    public init(geometry: RouteGeometry, traffic: TrafficReading?) {
+    public init(geometry: RouteGeometry, traffic: TrafficReading?, congestion: RouteCongestion? = nil) {
         self.geometry = geometry
         self.traffic = traffic
+        self.congestion = congestion
     }
 }
 

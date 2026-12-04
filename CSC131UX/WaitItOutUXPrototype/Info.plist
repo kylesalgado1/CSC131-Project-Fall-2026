@@ -7,6 +7,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>The traffic radar shows congestion ahead on your planned route while you drive. Your position stays on this device and is never sent to the backend.</string>
 	<key>WaitItOutBackendURL</key>
 	<string>http://localhost:3000</string>
 </dict>

@@ -14,18 +14,28 @@ struct RouteTracking {
     var token: UInt64 = 0
     /// When the route on screen arrived.
     var loadedAt: Date?
-    /// When the last request started.
+    /// When the last request started, or when it failed.
     var attemptedAt: Date?
     /// Consecutive failed attempts for `pair`.
     var failedAttempts = 0
     /// True when the last failure can clear on its own, so the minute ticks retry it.
     var lastFailureIsTransient = false
-    /// True when the server has no route feature: not asked again until the server address or
-    /// the data mode changes.
+    /// True when the server has no route feature: the Map does not ask again until the server
+    /// address or the data mode changes. Only an open Traffic Radar asks such a server again,
+    /// at its own five minutes, and an answer clears this.
     var isUnsupported = false
+    /// When the last "not found" for a route on screen arrived. The foreground refresh then
+    /// waits one `routeLifetime` before asking again, so a stray answer does not cost a request
+    /// on every return to the app; the Traffic Radar's own re-asks are not held back by it.
+    var unsupportedAt: Date?
     /// True while the running request is a traffic re-ask. A forced route request (the
     /// foreground's, or a retry) replaces it instead of being dropped behind it.
     var runningIsTrafficOnly = false
+    /// Passing failures in a row for this trip's asks: the Traffic Radar's shorter waits follow
+    /// only these (`RadarAskPolicy`).
+    var passingFailureStreak = 0
+    /// How the last ask for this trip ended, or nil before any ask.
+    var lastAskOutcome: RadarAskOutcome?
 }
 
 /// The Map's driving route (live backend only). The model asks the injected `RouteProviding`
@@ -52,7 +62,9 @@ extension WaitItOutModel {
     /// the route already on screen stays visible. Without the live backend or a route provider
     /// the state is `.schematic` and nothing is asked. With `trafficOnly`, an answer for the
     /// same pair while a route is shown updates only the traffic reading (see the type note).
-    func refreshRoute(force: Bool = false, trafficOnly: Bool = false) {
+    /// `retriesUnsupported` lets a forced request through to a server that answered it has no
+    /// route feature; only the open Traffic Radar passes it, so the Map itself never does.
+    func refreshRoute(force: Bool = false, trafficOnly: Bool = false, retriesUnsupported: Bool = false) {
         guard usesLiveBackend, let provider = liveBackend?.routeProvider else {
             clearRoute()
             return
@@ -63,7 +75,8 @@ extension WaitItOutModel {
             // Already loading, unsupported by this server, or nothing new to ask. A running
             // traffic re-ask does not hold back a forced route request.
             let replacesTrafficReask = force && !trafficOnly && routeTracking.runningIsTrafficOnly
-            if (routeTask != nil && !replacesTrafficReask) || routeTracking.isUnsupported || !force { return }
+            let isHeldBack = routeTracking.isUnsupported && !retriesUnsupported
+            if (routeTask != nil && !replacesTrafficReask) || isHeldBack || !force { return }
         }
         routeTask?.cancel()
         routeTracking.token &+= 1
@@ -71,6 +84,8 @@ extension WaitItOutModel {
         if !samePair {
             routeTracking.failedAttempts = 0
             routeTracking.lastFailureIsTransient = false
+            routeTracking.passingFailureStreak = 0
+            routeTracking.lastAskOutcome = nil
             routeTracking.isUnsupported = false
             routeTracking.loadedAt = nil
             // A reading for other places is never shown between the new pins.
@@ -84,6 +99,9 @@ extension WaitItOutModel {
         }
         let updatesTrafficOnly = trafficOnly && keepsRoute
         routeTracking.runningIsTrafficOnly = updatesTrafficOnly
+        if !samePair {
+            radarRouteDidReset()
+        }
         routeTask = Task { [weak self] in
             let outcome = await WaitItOutModel.resolveRoute(pair, using: provider)
             guard !Task.isCancelled else { return }
@@ -103,8 +121,12 @@ extension WaitItOutModel {
         let isDue: Bool
         switch routeState {
         case .route:
+            let now = currentDate()
             let loadedAt = routeTracking.loadedAt ?? .distantPast
-            isDue = currentDate().timeIntervalSince(loadedAt) >= Self.routeLifetime
+            let routeIsOld = now.timeIntervalSince(loadedAt) >= Self.routeLifetime
+            // A "not found" answered within the last lifetime waits for the next one.
+            let recentlyUnsupported = routeTracking.unsupportedAt.map { now.timeIntervalSince($0) < Self.routeLifetime } ?? false
+            isDue = routeIsOld && !recentlyUnsupported
         case .unavailable:
             isDue = true
         case .schematic, .loading:
@@ -166,6 +188,7 @@ extension WaitItOutModel {
             routeState = .schematic
         }
         setRouteTraffic(nil, receivedAt: nil)
+        radarRouteDidReset()
     }
 
     /// Publishes the traffic reading only when something changed.
@@ -184,9 +207,22 @@ extension WaitItOutModel {
         routeTracking.runningIsTrafficOnly = false
         switch outcome {
         case .route(let answer):
+            // An answer that cannot be used as a route, while the radar has one on hand, is a
+            // failed re-ask (contract section 4.4): the route on hand stays until it is out of date.
+            if radarTracking.snapshot?.route != nil, RadarRoute(geometry: answer.geometry) == nil {
+                applyRoute(.failed(isTransient: false, isUnsupported: false), token: token, trafficOnly: trafficOnly)
+                return
+            }
             let receivedAt = currentDate()
             routeTracking.failedAttempts = 0
             routeTracking.lastFailureIsTransient = false
+            routeTracking.passingFailureStreak = 0
+            routeTracking.lastAskOutcome = .success
+            // A server that answers with a route has the route feature after all.
+            routeTracking.isUnsupported = false
+            routeTracking.unsupportedAt = nil
+            // The Traffic Radar takes the whole answer, also for a traffic re-ask.
+            radarDidReceive(answer, receivedAt: receivedAt)
             if trafficOnly, routeState.geometry != nil {
                 // A traffic re-ask: the route on screen, its age, and so the camera stay as
                 // they are, even for different geometry or a fallback answer. A fallback's
@@ -204,12 +240,24 @@ extension WaitItOutModel {
         case .failed(let isTransient, let isUnsupported):
             routeTracking.failedAttempts += 1
             routeTracking.lastFailureIsTransient = isTransient
-            routeTracking.isUnsupported = isUnsupported
+            // The retry wait counts from the failure, not from when the ask began (contract section 4.4).
+            routeTracking.attemptedAt = currentDate()
+            let askOutcome: RadarAskOutcome = isTransient ? .passingFailure : .otherFailure
+            routeTracking.passingFailureStreak = RadarAskPolicy.failureStreak(
+                after: routeTracking.passingFailureStreak,
+                outcome: askOutcome
+            )
+            routeTracking.lastAskOutcome = askOutcome
+            // A server that already gave this route has the route feature: one "not found"
+            // from something between the app and the server is then an ordinary failure.
+            routeTracking.isUnsupported = isUnsupported && routeState.geometry == nil
+            routeTracking.unsupportedAt = isUnsupported ? currentDate() : nil
             // A route already on screen for this pair is still a route; only a missing one
             // falls back to the schematic line.
             if routeState.geometry == nil, routeState != .unavailable {
                 routeState = .unavailable
             }
+            radarRouteDidFail()
         }
     }
 

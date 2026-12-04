@@ -60,7 +60,7 @@ struct PlaceEditorView: View {
                 } header: {
                     Text("Coordinates")
                 } footer: {
-                    Text("Decimal degrees (WGS-84): latitude from -90 to 90, longitude from -180 to 180, such as 38.5610 and -121.4237. Copy them from any map app. \(DataSourceWording.coordinateEntryNote(usesLiveBackend: model.usesLiveBackend, searchesPlaces: model.canSearchPlaces))")
+                    Text("Decimal degrees (WGS-84): latitude from -90 to 90, longitude from -180 to 180, such as 38.5610 and -121.4237. Copy them from any map app. \(DataSourceWording.coordinateEntryNote(usesLiveBackend: model.usesLiveBackend, searchesPlaces: model.canSearchPlaces, locatesVehicle: model.radarLocatesVehicle))")
                 }
 
                 Section {

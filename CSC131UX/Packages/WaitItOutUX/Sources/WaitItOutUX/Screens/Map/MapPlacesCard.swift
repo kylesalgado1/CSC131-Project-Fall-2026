@@ -81,7 +81,7 @@ struct MapPlacesCard: View {
     }
 
     private var statusText: String {
-        MapRouteText.status(showsBothPlaces: showsBothPlaces, usesLiveBackend: model.usesLiveBackend, route: model.routeState)
+        MapRouteText.status(showsBothPlaces: showsBothPlaces, usesLiveBackend: model.usesLiveBackend, route: model.routeState, locatesVehicle: model.radarLocatesVehicle)
     }
 }
 

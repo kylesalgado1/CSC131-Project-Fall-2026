@@ -79,6 +79,10 @@ public final class WaitItOutModel {
     /// When the device received the last route answer, which `routeTraffic` came with. Expiry
     /// (`TrafficReading.isExpired`) is judged from this, never from the server's stamp.
     public internal(set) var routeTrafficReceivedAt: Date?
+    /// What the Traffic Radar shows, or `nil` while it is closed. One value built from the
+    /// route answer and the vehicle's position on a real drive, or from the simulated drive in
+    /// the Demo data mode. Never stored. See `Radar/WaitItOutModel+Radar.swift`.
+    public internal(set) var radarPresentation: RadarPresentation?
     /// Where the Map's place search for its From and To fields stands (live backend only).
     /// Never stored. See `Places/WaitItOutModel+PlaceSearch.swift`.
     public internal(set) var placeSearch: PlaceSearchState = .idle
@@ -149,6 +153,14 @@ public final class WaitItOutModel {
     /// The team backend, when the host supplies one. `nil` in the standalone prototype, in
     /// previews, and in most tests: the model then behaves exactly as it did without it.
     let liveBackend: LiveBackend?
+    /// The device's location source for the Traffic Radar, when the host supplies one. The
+    /// position it reports is used only on the device.
+    let vehicleLocator: (any VehicleLocating)?
+    /// The device's speech output for the Traffic Radar's voice alerts, when the host
+    /// supplies one.
+    let radarSpeaker: (any RadarSpeaking)?
+    /// Keeps the display awake while the Traffic Radar is open, when the host supplies one.
+    let radarDisplayWaker: (any RadarDisplayWaking)?
     private var pendingWrites = 0
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored var departureTasks: [OccurrenceID: Task<Void, Never>] = [:]
@@ -164,6 +176,7 @@ public final class WaitItOutModel {
     @ObservationIgnored var placeSearchTask: Task<Void, Never>?
     @ObservationIgnored var placeSearchTracking = PlaceSearchTracking()
     @ObservationIgnored var monitoringTracking = MonitoringTracking()
+    @ObservationIgnored var radarTracking = RadarTracking()
     /// A trip a notification named before the schedule had loaded; opened right after the load.
     @ObservationIgnored var pendingTripToOpen: OccurrenceID?
     /// The one running launch load, so a notification response never starts a second one.
@@ -176,7 +189,10 @@ public final class WaitItOutModel {
     /// injects explicitly; the team passes its own implementations. Home and campus start as
     /// the labeled samples until stored preferences load. `liveBackend` makes the team backend
     /// the normal flow; `commuteEstimator` and `reminderScheduler` then serve only the explicit
-    /// Demo data mode.
+    /// Demo data mode. `vehicleLocator`, `radarSpeaker` and `radarDisplayWaker` serve the
+    /// Traffic Radar; each defaults to the one in `liveBackend`. Without a locator the radar is
+    /// unavailable on the team backend, without a speaker it is silent, and without a waker
+    /// the display dims and locks by the system's own timer.
     public init(
         clock: any WallClock,
         preferencesStore: any PreferencesStoring,
@@ -188,7 +204,10 @@ public final class WaitItOutModel {
         sampleHome: SampleLocation = .demoHome,
         prototypeInfo: PrototypeInfo,
         liveBackend: LiveBackend? = nil,
-        initialTab: PrototypeTab = .map
+        initialTab: PrototypeTab = .map,
+        vehicleLocator: (any VehicleLocating)? = nil,
+        radarSpeaker: (any RadarSpeaking)? = nil,
+        radarDisplayWaker: (any RadarDisplayWaking)? = nil
     ) {
         self.clock = clock
         self.preferencesStore = preferencesStore
@@ -202,6 +221,9 @@ public final class WaitItOutModel {
         self.reminderScheduler = scheduler
         previewReminderScheduler = previewScheduler
         self.liveBackend = liveBackend
+        self.vehicleLocator = vehicleLocator ?? liveBackend?.vehicleLocator
+        self.radarSpeaker = radarSpeaker ?? liveBackend?.radarSpeaker
+        self.radarDisplayWaker = radarDisplayWaker ?? liveBackend?.radarDisplayWaker
         self.weekCalculator = weekCalculator
         self.sampleCampus = sampleCampus
         self.sampleHome = sampleHome

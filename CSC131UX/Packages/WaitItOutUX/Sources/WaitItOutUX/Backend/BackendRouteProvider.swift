@@ -13,10 +13,24 @@ public struct BackendRouteProvider: RouteProviding {
         return try Self.geometry(from: response)
     }
 
-    /// The route and the traffic reading the backend sent with it, if any.
+    /// The route with the traffic reading and the congestion the backend sent with it, if any.
+    /// Only the geometry can fail the answer; an unusable reading or congestion is `nil`.
     public func routeAnswer(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteAnswer {
         let response = try await client.route(origin: origin, destination: destination)
-        return RouteAnswer(geometry: try Self.geometry(from: response), traffic: Self.traffic(from: response.traffic))
+        return try Self.answer(from: response)
+    }
+
+    /// Maps one whole wire answer. The congestion is read only when the answer itself says
+    /// the route is not a fallback route (`fallback: false`). A missing `fallback` leaves that
+    /// unsaid, as an older server does, and traffic is then not reported; the Map's own
+    /// reading of the geometry (`isFallback`) is not changed by this.
+    static func answer(from response: WireRouteResponse) throws -> RouteAnswer {
+        let geometry = try geometry(from: response)
+        return RouteAnswer(
+            geometry: geometry,
+            traffic: traffic(from: response.traffic),
+            congestion: response.fallback == false ? congestion(from: response.congestion, geometry: geometry) : nil
+        )
     }
 
     /// Maps the wire answer. Points that are missing a component or out of range are dropped;
@@ -73,6 +87,147 @@ public struct BackendRouteProvider: RouteProviding {
         case "heavy": return .heavy
         default: return nil
         }
+    }
+
+    // MARK: Congestion (Traffic Radar contract, section 2)
+
+    /// Maps the optional congestion into route miles of the same answer's geometry. `nil`
+    /// means traffic is not reported, which the radar states in words and never shows as
+    /// clear; it is never an error, so a malformed `congestion` cannot cost the route.
+    ///
+    /// `nil` for: no `congestion` (missing, `null`, or not an object), a fallback route, a
+    /// `checkedAt` that is not a time, a source other than "tomtom" and "fixture", a length or
+    /// a driving distance that is not a finite number above zero, geometry that cannot be
+    /// measured, `zones` that is missing or not a list, or **any zone in it that cannot be
+    /// read**: one that is not an object, whose severity is not "moderate" or "heavy" (the app
+    /// never guesses a severity), whose offsets are not finite numbers, or whose stretch is
+    /// empty or reversed once it is kept inside the route, which includes one wholly outside
+    /// it. A zone is never dropped on its own, because the stretch it covered would then be
+    /// drawn as clear. An empty `zones` list is a statement, confirmed clear, and stays a value.
+    ///
+    /// The other members are read leniently. Offsets are kept inside the route, so a zone
+    /// that runs past the end is kept up to the end. A delay that is not a finite number above
+    /// zero is no delay, a blank road name is no name, an unknown direction is no direction,
+    /// an unknown kind is `.other`, and a zone without an id is named after its offsets. A
+    /// road that cannot be read is left out, and missing `roads` is no road names.
+    static func congestion(from wire: WireCongestion?, geometry: RouteGeometry) -> RouteCongestion? {
+        guard let wire, !geometry.isFallback,
+              let text = wire.checkedAt, let checkedAt = BackendDate.parse(text),
+              let origin = congestionOrigin(for: wire.source),
+              let length = wire.lengthMeters, length.isFinite, length > 0,
+              let wireZones = wire.zones,
+              let route = RadarRoute(geometry: geometry) else {
+            return nil
+        }
+        var zones: [CongestionZone] = []
+        for zone in wireZones {
+            guard let severity = congestionSeverity(for: zone.severity),
+                  let stretch = stretch(from: zone.startMeters, to: zone.endMeters, lengthMeters: length, on: route) else {
+                return nil
+            }
+            zones.append(CongestionZone(
+                id: displayName(zone.id) ?? "zone-\(wholeNumber(stretch.startMeters))-\(wholeNumber(stretch.endMeters))",
+                startMiles: stretch.startMiles,
+                endMiles: stretch.endMiles,
+                severity: severity,
+                delayMinutes: zone.delaySeconds.flatMap { $0.isFinite && $0 > 0 ? $0 / 60 : nil },
+                roadName: displayName(zone.roadName),
+                direction: compassDirection(for: zone.direction),
+                kind: congestionKind(for: zone.kind)
+            ))
+        }
+        let roads = (wire.roads ?? []).compactMap { road -> RoadStretch? in
+            guard let name = displayName(road.name),
+                  let stretch = stretch(from: road.startMeters, to: road.endMeters, lengthMeters: length, on: route) else {
+                return nil
+            }
+            return RoadStretch(startMiles: stretch.startMiles, endMiles: stretch.endMiles, name: name)
+        }
+        return RouteCongestion(
+            zones: zones.sorted { ($0.startMiles, $0.endMiles) < ($1.startMiles, $1.endMiles) },
+            roads: roads.sorted { ($0.startMiles, $0.endMiles) < ($1.startMiles, $1.endMiles) },
+            checkedAt: checkedAt,
+            origin: origin
+        )
+    }
+
+    /// A stretch's offsets kept inside the route, in metres and in route miles.
+    struct Stretch: Equatable {
+        let startMeters: Double
+        let endMeters: Double
+        let startMiles: Double
+        let endMiles: Double
+    }
+
+    /// Offsets the server measured along its points, kept between 0 and `lengthMeters`, with
+    /// their route miles. `nil` when an offset is missing or not a finite number, and when the
+    /// stretch is empty or reversed once it is kept on the route.
+    static func stretch(from startMeters: Double?, to endMeters: Double?, lengthMeters: Double, on route: RadarRoute) -> Stretch? {
+        guard let startMeters, let endMeters, startMeters.isFinite, endMeters.isFinite else { return nil }
+        let start = min(max(startMeters, 0), lengthMeters)
+        let end = min(max(endMeters, 0), lengthMeters)
+        guard start < end,
+              let startMiles = route.routeMiles(ofMeters: start, lengthMeters: lengthMeters),
+              let endMiles = route.routeMiles(ofMeters: end, lengthMeters: lengthMeters),
+              startMiles < endMiles else {
+            return nil
+        }
+        return Stretch(startMeters: start, endMeters: end, startMiles: startMiles, endMiles: endMiles)
+    }
+
+    /// The wire's congestion source, by its exact spelling. Anything else is no source, and
+    /// congestion without a named source is never shown.
+    static func congestionOrigin(for source: String?) -> RouteCongestion.Origin? {
+        switch source {
+        case "tomtom": return .tomTom
+        case "fixture": return .fixture
+        default: return nil
+        }
+    }
+
+    /// The wire's severity, by its exact spelling. Anything else is no severity.
+    static func congestionSeverity(for spelling: String?) -> CongestionSeverity? {
+        switch spelling {
+        case "moderate": return .moderate
+        case "heavy": return .heavy
+        default: return nil
+        }
+    }
+
+    /// The wire's direction of travel, by its exact spelling. Anything else is no direction.
+    static func compassDirection(for spelling: String?) -> CompassDirection? {
+        switch spelling {
+        case "north": return .north
+        case "east": return .east
+        case "south": return .south
+        case "west": return .west
+        default: return nil
+        }
+    }
+
+    /// The wire's kind of congestion, by its exact spelling. Anything else is `.other`.
+    static func congestionKind(for spelling: String?) -> CongestionKind {
+        switch spelling {
+        case "jam": return .jam
+        case "road_work": return .roadWork
+        case "closure": return .closure
+        default: return .other
+        }
+    }
+
+    /// A name with something in it, trimmed; `nil` for a missing or blank one.
+    static func displayName(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    /// A number of metres rounded to a whole number, as text for a generated zone id.
+    static func wholeNumber(_ value: Double) -> String {
+        let rounded = value.rounded()
+        if let whole = Int(exactly: rounded) {
+            return String(whole)
+        }
+        return String(rounded)
     }
 
     /// The wire's route source spelled for people. An unknown or missing source is not a failure.

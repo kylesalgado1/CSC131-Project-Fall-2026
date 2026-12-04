@@ -29,12 +29,23 @@ public struct PrototypeInfo: Equatable, Sendable {
     /// The data disclosure for the data mode in use. The demo text is the prototype's own;
     /// with the live backend nothing claims "no network", "no live traffic", or "no
     /// notification permission", and the Map's place search is mentioned only when the host
-    /// composed one (`searchesPlaces`).
-    public func dataDisclosure(usesLiveBackend: Bool, searchesPlaces: Bool = false) -> String {
+    /// composed one (`searchesPlaces`). When the Traffic Radar would read the device's
+    /// position (`locatesVehicle`, the model's `radarLocatesVehicle`), nothing claims "no
+    /// device location" either: the disclosure says when the location is used, where it
+    /// stays, and that it is not sent.
+    public func dataDisclosure(usesLiveBackend: Bool, searchesPlaces: Bool = false, locatesVehicle: Bool = false) -> String {
         guard usesLiveBackend else { return dataDisclosure }
-        let places = searchesPlaces
-            ? "Home and campus are set from the Map: picked from the team backend's place search, which receives the text typed there, or typed as coordinates; no device location or account is used."
-            : "Home and campus are coordinates typed from the Map; no device location, address lookup, or account is used."
+        let places: String
+        switch (searchesPlaces, locatesVehicle) {
+        case (true, false):
+            places = "Home and campus are set from the Map: picked from the team backend's place search, which receives the text typed there, or typed as coordinates; no device location or account is used."
+        case (false, false):
+            places = "Home and campus are coordinates typed from the Map; no device location, address lookup, or account is used."
+        case (true, true):
+            places = "Home and campus are set from the Map: picked from the team backend's place search, which receives the text typed there, or typed as coordinates; no account is used. " + DataSourceWording.vehicleLocationSentence
+        case (false, true):
+            places = "Home and campus are coordinates typed from the Map; no address lookup or account is used. " + DataSourceWording.vehicleLocationSentence
+        }
         return "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. " + places + " Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE."
     }
 

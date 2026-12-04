@@ -145,6 +145,49 @@ private actor PreviewTripMonitor: TripMonitoring {
     }
 }
 
+/// The four states the Traffic Radar's previews and rendered-image tests show, each a moment of
+/// the simulated drive. Preview and test use only; never used by the host.
+enum RadarPreviewState: String, CaseIterable, Identifiable {
+    /// Mile 0: moderate congestion ahead, the yellow lamp.
+    case yellow
+    /// Mile 19: inside the heavy zone, the red lamp.
+    case red
+    /// Mile 21.5: past both zones, the green lamp.
+    case green
+    /// Mile 3 with the traffic data unavailable: no lamp, a gray route.
+    case unknown
+
+    var id: String { rawValue }
+
+    /// Where the simulated vehicle is, in route miles.
+    var miles: Double {
+        switch self {
+        case .yellow: return 0
+        case .red: return 19
+        case .green: return 21.5
+        case .unknown: return 3
+        }
+    }
+
+    /// False for the state that plays "traffic data unavailable".
+    var isTrafficAvailable: Bool {
+        self != .unknown
+    }
+}
+
+extension RadarPresentation {
+    /// The simulated drive's presentation in one of the four preview states, paused, with the
+    /// range given or Automatic. Every value is labeled "Simulated drive, not live traffic".
+    /// Preview and test use only.
+    static func preview(_ state: RadarPreviewState, range: RadarRangePreference = .automatic, canSpeakAlerts: Bool = false) -> RadarPresentation {
+        var simulation = RadarSimulation()
+        simulation.setRangePreference(range)
+        simulation.scrub(toMiles: state.miles)
+        simulation.setTrafficAvailable(state.isTrafficAvailable)
+        return .simulation(simulation, autoRange: nil, voiceAlertsEnabled: false, canSpeakAlerts: canSpeakAlerts)
+    }
+}
+
 extension WaitItOutModel {
     /// Fixture for SwiftUI previews and screenshots. Time is pinned so previews are stable,
     /// and preferences and activities live in memory. Never used by the app host.
@@ -312,6 +355,16 @@ extension WaitItOutModel {
             ))
         ))
         return (now, states)
+    }
+
+    /// A demo model with the Traffic Radar open on the simulated drive, paused in one of the
+    /// four preview states. Preview use only.
+    static func previewRadar(_ state: RadarPreviewState) -> WaitItOutModel {
+        let model = preview()
+        model.openRadar()
+        model.scrubRadarSimulation(toMiles: state.miles)
+        model.setRadarSimulationTrafficAvailable(state.isTrafficAvailable)
+        return model
     }
 
     /// Every traffic indicator state for the lighting gallery, judged at the preview clock:

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// A small lit indicator: static artwork drawn in code plus one dynamic light. It takes ONE
-/// `LightingStyle` and draws, all from that style's single tint, the outer glow, the outer
-/// ring, a faint inner illumination, and its glyph (which receives the tint and must colour
+/// `LightingStyle` and draws, all from that style's single tint, the outer glow (a soft halo
+/// around the ring), the outer ring, a faint inner illumination, and its glyph (which receives the tint and must colour
 /// every lit part with it). Neutral styles are gray and still.
 ///
 /// Only brightness animates: a single `isBright` flag moves the glow's opacity and the ring's
@@ -50,28 +50,39 @@ private struct LitIndicatorLayers<Outline: InsettableShape, Glyph: View>: View {
 
     @State private var isBright = false
 
+    /// How strongly the face is washed with the tint, as a share of the glow's opacity.
+    static var innerIllumination: Double { 0.12 }
+    /// The halo's stroke width before blurring, in points.
+    static var haloWidth: CGFloat { 4 }
+    /// How strong the halo is, as a share of the glow's opacity. Below 1 so the ring and the
+    /// glyph, not the bloom around them, carry the colour.
+    static var haloStrength: Double { 0.7 }
+    /// The opacity of the tint in the ring's shadow. Below 1 for the same reason.
+    static var shadowStrength: Double { 0.5 }
+
     var body: some View {
         let tint = style.tint
         let glow = style.glowOpacity(isBright: isBright, reduceMotion: reduceMotion)
         glyph(tint)
             .padding(inset)
-            // Inner illumination.
+            // Inner illumination: a faint wash, so the glyph stays the brightest part of the face.
             .background {
-                outline.fill(tint).opacity(0.2 * glow)
+                outline.fill(tint).opacity(Self.innerIllumination * glow)
             }
             // Outer ring, with a soft shadow whose radius breathes.
             .overlay {
                 outline
                     .strokeBorder(tint, lineWidth: 1.5)
-                    .shadow(color: tint, radius: shadowRadius)
+                    .shadow(color: tint.opacity(Self.shadowStrength), radius: shadowRadius)
             }
-            // Outer glow.
+            // Outer glow: a blurred halo around the ring, not a filled shape behind the glyph,
+            // so the face shows the card through it instead of a solid block of colour.
             .background {
                 outline
-                    .fill(tint)
-                    .padding(-2)
+                    .strokeBorder(tint, lineWidth: Self.haloWidth)
+                    .padding(-Self.haloWidth / 2)
                     .blur(radius: 4)
-                    .opacity(glow)
+                    .opacity(Self.haloStrength * glow)
             }
             .onAppear(perform: startLoop)
             .onDisappear(perform: resetBrightness)

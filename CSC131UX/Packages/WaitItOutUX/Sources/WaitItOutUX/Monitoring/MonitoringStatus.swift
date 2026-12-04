@@ -481,13 +481,17 @@ public enum MonitoringText {
     }
 
     /// What is sent to the backend, for the Settings "Data source" footer: every field, and
-    /// nothing that is not sent.
-    public static func dataSentFooter(remindersEnabled: Bool) -> String {
+    /// nothing that is not sent. With `locatesVehicle` (`radarLocatesVehicle`) the location is
+    /// no longer "never read": the Traffic Radar reads it, and the footer says how.
+    public static func dataSentFooter(remindersEnabled: Bool, locatesVehicle: Bool = false) -> String {
         var text = "For a recommendation the app sends the home and campus coordinates and your ideal arrival to the team backend."
         if remindersEnabled {
             text += " With leave-home alerts on it also sends, for each upcoming trip, an id the app makes up, the title, the home and destination coordinates, the ideal arrival, and the time zone, together with an anonymous installation id and this device's push token."
         }
-        return text + " There is no account, and your location is never read."
+        guard locatesVehicle else {
+            return text + " There is no account, and your location is never read."
+        }
+        return text + " There is no account. " + DataSourceWording.vehicleLocationSentence
     }
 
     /// "2 hours", "90 minutes", "5 minutes", "1 hour 30 minutes" would read oddly for a lead,

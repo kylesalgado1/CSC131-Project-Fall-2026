@@ -24,6 +24,11 @@ public enum DataSourceWording {
         }
     }
 
+    /// How the device's location is used, for every sentence that would otherwise say it is
+    /// not: only by the Traffic Radar, only while it is open, only on this device, and never
+    /// sent. Shown only when the radar would read a position (`radarLocatesVehicle`).
+    public static let vehicleLocationSentence = "Device location is used only while the traffic radar is open, and only on this device, to place the vehicle on the planned route; it is never sent to the team backend."
+
     /// The host's default address, which an empty field uses, or an example.
     public static func addressPlaceholder(defaultAddress: URL?) -> String {
         defaultAddress?.absoluteString ?? exampleAddress
@@ -43,7 +48,9 @@ public enum DataSourceWording {
     /// is no account. In the Demo data mode: that nothing is sent for the simulated values.
     /// `monitorsTrips` is false when the host composed no monitoring service, and
     /// `searchesPlaces` (`canSearchPlaces`) is true when the Map's place search asks the backend.
-    public static func footer(usesLiveBackend: Bool, remindersEnabled: Bool, monitorsTrips: Bool, hasDefaultAddress: Bool, searchesPlaces: Bool = false) -> String {
+    /// `locatesVehicle` (`radarLocatesVehicle`) is true when the Traffic Radar would read the
+    /// device's position; the footer then says so, and that the position is not sent.
+    public static func footer(usesLiveBackend: Bool, remindersEnabled: Bool, monitorsTrips: Bool, hasDefaultAddress: Bool, searchesPlaces: Bool = false, locatesVehicle: Bool = false) -> String {
         let address = hasDefaultAddress
             ? "Leave the server address empty to use this app's built-in address."
             : "This build has no built-in server address, so live data needs one here."
@@ -51,7 +58,7 @@ public enum DataSourceWording {
             return "In the Demo data mode leave-home times are simulated on this device and reminders are in-app previews, so no trip is sent to the team backend. Choose Live to get the backend's traffic-based recommendations. \(address)"
         }
         let alertsOn = remindersEnabled && monitorsTrips
-        var text = MonitoringText.dataSentFooter(remindersEnabled: alertsOn)
+        var text = MonitoringText.dataSentFooter(remindersEnabled: alertsOn, locatesVehicle: locatesVehicle)
         text += " The Map's driving route is requested with the same two coordinates."
         if searchesPlaces {
             text += " Searching for a place from the Map's From and To bar sends the text typed there, cut to 100 characters, and the coordinates of the trip's other end, so nearby places come first."
@@ -92,13 +99,18 @@ public enum DataSourceWording {
         return MonitoringText.remindersFooter(limits: limits)
     }
 
-    /// The closing sentence of the place editor's coordinates footer.
-    public static func coordinateEntryNote(usesLiveBackend: Bool, searchesPlaces: Bool) -> String {
+    /// The closing sentence of the place editor's coordinates footer. With `locatesVehicle`
+    /// (`radarLocatesVehicle`) it no longer says that no location permission is used, because
+    /// the Traffic Radar asks for one; a place is still never taken from the device's location.
+    public static func coordinateEntryNote(usesLiveBackend: Bool, searchesPlaces: Bool, locatesVehicle: Bool = false) -> String {
         guard usesLiveBackend else {
             return "No location permission, address search, or network lookup is used."
         }
+        let location = locatesVehicle
+            ? "A place is never taken from your location. Only the traffic radar uses it, while it is open and only on this device."
+            : "No location permission is used."
         return searchesPlaces
-            ? "No location permission is used. To find a place by name or address instead, cancel to go back to the place search. With live data the coordinates are sent to the team backend to plan your trips."
-            : "No location permission is used. With live data the coordinates are sent to the team backend to plan your trips."
+            ? location + " To find a place by name or address instead, cancel to go back to the place search. With live data the coordinates are sent to the team backend to plan your trips."
+            : location + " With live data the coordinates are sent to the team backend to plan your trips."
     }
 }

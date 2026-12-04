@@ -233,4 +233,57 @@ public enum AccessibilityID {
     public static let settingsSampleMessage = "settings.sampleMessage"
     public static let settingsLoadSamplesButton = "settings.loadSamplesButton"
     public static let settingsClearSamplesButton = "settings.clearSamplesButton"
+
+    // Traffic Radar: the button on the Map that opens it, the screen and its parts.
+    // `TrafficRadarUITests` repeats these strings.
+    public static let mapOpenRadar = "map.openRadar"
+    public static let radarScreen = "radar.screen"
+    public static let radarClose = "radar.close"
+    /// The app name beside the close button.
+    public static let radarAppTitle = "radar.appTitle"
+    /// The line pinned under the header that says the traffic on show is simulated or test
+    /// data. Absent on a real drive with live traffic.
+    public static let radarDataLabel = "radar.dataLabel"
+    /// The traffic light. Its label says in words which lamp it draws lit, or that none is.
+    public static let radarLight = "radar.light"
+    /// The four lines of words as one element, which is how VoiceOver reads them.
+    public static let radarReading = "radar.reading"
+    public static let radarHeading = "radar.heading"
+    public static let radarTitle = "radar.title"
+    public static let radarDistance = "radar.distance"
+    public static let radarDetail = "radar.detail"
+    public static let radarRangeLabel = "radar.rangeLabel"
+    public static let radarSourceNote = "radar.sourceNote"
+    public static let radarScope = "radar.scope"
+    public static let radarRangePicker = "radar.rangePicker"
+    public static let radarRangeLockNote = "radar.rangeLockNote"
+    public static let radarVoiceToggle = "radar.voiceToggle"
+
+    /// The simulated drive's panel, development builds only: `radar.sim.<part>`.
+    public static func radarSimulation(_ part: RadarSimulationPart) -> String {
+        "radar.sim." + part.rawValue
+    }
+
+    /// `radar.sim.zone.<zone id>`: the button that cycles one simulated zone's severity.
+    public static func radarSimulationZone(_ zoneID: String) -> String {
+        "radar.sim.zone." + zoneID
+    }
+
+    public enum RadarSimulationPart: String, Sendable, CaseIterable {
+        case panel
+        /// Shows or hides the controls under the panel's title.
+        case toggle
+        case start
+        case pause
+        case reset
+        case step
+        case scrubber
+        case progress
+        case speed
+        case timeScale
+        case range
+        case congestion
+        case trafficAvailable
+        case recalculate
+    }
 }

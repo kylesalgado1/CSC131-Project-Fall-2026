@@ -1,0 +1,20 @@
+asset              canvas pt   1x         2x         3x         kind
+RadarLightHousing  240 x 72    240 x 72   480 x 144  720 x 216  full colour
+RadarLens          44 x 44     44 x 44    88 x 88    132 x 132  template (black, art in alpha)
+RadarLensGloss     44 x 44     44 x 44    88 x 88    132 x 132  full colour (white, art in alpha)
+RadarLensGlow      72 x 72     72 x 72    144 x 144  216 x 216  template (black, art in alpha)
+RadarArrow         36 x 36     36 x 36    72 x 72    108 x 108  full colour
+RadarDiamond       20 x 20     20 x 20    40 x 40    60 x 60    template (black, art in alpha)
+
+Measured from the exported PNGs, in points from each canvas's top-left corner.
+well centres at 1x: (47.943, 35.943)  (119.943, 35.943)  (191.943, 35.943)  floor radius 22.89
+well centres at 2x: (47.967, 35.967)  (119.967, 35.967)  (191.967, 35.967)  floor radius 23.06
+well centres at 3x: (47.984, 35.986)  (119.984, 35.986)  (191.984, 35.986)  floor radius 23.12
+well centres in RadarLightLayout: (48, 36)  (120, 36)  (192, 36)  tolerance 0.167
+lens face at 3x: radius 21.21 (limit 22), centre alpha 255
+lens gloss at 3x: peak alpha 0.298, centre of mass (22.00, 13.50)
+lens glow at 1x: strongest at radius 21.5 (alpha 0.984), last trace at radius 32.53, most alpha at radius 34 or beyond 0.000
+lens glow at 2x: strongest at radius 21.5 (alpha 0.987), last trace at radius 32.47, most alpha at radius 34 or beyond 0.000
+lens glow at 3x: strongest at radius 21.5 (alpha 0.988), last trace at radius 32.47, most alpha at radius 34 or beyond 0.000
+RadarArrow at 3x: ink x 7.33 to 28.67, y 2.00 to 29.00, centre of mass (18.00, 18.00)
+RadarDiamond at 3x: ink x 2.33 to 17.67, y 2.33 to 17.67, centre of mass (10.00, 10.00)

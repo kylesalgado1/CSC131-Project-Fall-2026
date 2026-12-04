@@ -37,6 +37,8 @@ public struct MapScreen: View {
     @State private var searchingRole: PlaceRole?
     /// The From or To row whose coordinate editor is open (Demo data mode).
     @State private var editingRole: PlaceRole?
+    /// True while the Traffic Radar covers the screen.
+    @State private var showsRadar = false
     /// The map camera's heading in degrees, so the route's vehicle keeps pointing along the
     /// road when the map is rotated.
     @State private var cameraHeading: Double = 0
@@ -103,6 +105,10 @@ public struct MapScreen: View {
             .sheet(item: $editingRole, onDismiss: fitAfterSheet) { role in
                 PlaceEditorView(model: model, role: role)
             }
+            // The Traffic Radar covers the whole screen, tab bar included. It is not a tab.
+            .fullScreenCover(isPresented: $showsRadar) {
+                TrafficRadarScreen(model: model)
+            }
             .task {
                 await runClock()
             }
@@ -154,6 +160,13 @@ public struct MapScreen: View {
         } else {
             editingRole = role
         }
+    }
+
+    /// Opens the Traffic Radar: the session first, so the screen has something to show in its
+    /// first frame, then the cover. The screen closes the session when it goes away.
+    private func openRadar() {
+        model.openRadar()
+        showsRadar = true
     }
 
     private var map: some View {
@@ -223,7 +236,7 @@ public struct MapScreen: View {
     }
 
     private var tripBar: some View {
-        MapTripBar(model: model, styleChoice: $styleChoice) { role in
+        MapTripBar(model: model, styleChoice: $styleChoice, onOpenRadar: model.radarAvailability.canOpen ? { openRadar() } : nil) { role in
             edit(role)
         }
     }

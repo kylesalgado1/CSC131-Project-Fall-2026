@@ -47,7 +47,7 @@ scheme that lists them as testables, with an iOS simulator destination.
 | Language mode | Swift 5 | Package default for tools 5.9 |
 | Apple frameworks used | SwiftUI, Observation, MapKit, CoreLocation (coordinate types only), CoreGraphics (`CGFloat` geometry in the pure `Calendar/` layout code), Foundation, `os` (`OSAllocatedUnfairLock`), Accessibility, Security (the Keychain credential store), CryptoKit (a digest of the trips last sent), UIKit (only `UIApplication.openSettingsURLString` for the "Open Settings" button) | `import` lines in the sources |
 | Third-party dependencies | None | `Package.swift` |
-| Permissions requested | The package itself asks for nothing and names no notification API. With a `LiveBackend` in Live mode it asks the host's `PushRegistering` adapter for notification permission, only when the user turns leave-home reminders on or taps Allow Notifications. No location or calendar permission, and no privacy usage strings | Checked by `scripts/check_project_structure.py` |
+| Permissions requested | The package itself asks for nothing and names no notification API. With a `LiveBackend` in Live mode it asks the host's `PushRegistering` adapter for notification permission, only when the user turns leave-home reminders on or taps Allow Notifications. With a `VehicleLocating` adapter composed (the host's `SystemVehicleLocator`), opening the traffic radar in Live mode asks for location access while the app is in use, and the host's Info.plist carries the one usage string for it; the position stays on the device. An access given once that has run out is asked for again when the app is active with the radar still open, and access to an approximate location only is said in words ("Precise Location is off for this app"). With a `RadarDisplayWaking` adapter composed (the host's `SystemRadarDisplayWaker`, in both data modes), the display is kept awake while the radar is open and the app is active; that needs no permission. No calendar permission | Checked by `scripts/check_project_structure.py` |
 | Host capabilities for Live mode | Push Notifications (the `aps-environment` entitlement), outgoing network access to the backend (https, or plain http only on the local network through `NSAllowsLocalNetworking`), the Keychain. No background mode | The host's entitlements and Info.plist; see [`BACKEND_INTEGRATION.md`](BACKEND_INTEGRATION.md) |
 
 An app whose deployment target is below iOS 17 cannot link the package as it is; the package
@@ -308,6 +308,30 @@ the Demo data mode the dashed line and every schematic label stay, so a straight
 presented as a route. The cards and the leave-home rows need no change. Turn-by-turn navigation is out of scope; to hand a trip to the
 team's navigation, read `NextTrip.occurrence` and `model.places` and call the team's own
 navigation from a new button.
+
+### The traffic radar
+
+`TrafficRadarScreen(model:)` is the public full-screen radar; the Map presents it from its
+"Traffic radar" button when `model.radarAvailability.canOpen`. A team that wants its own entry
+point presents the same view and nothing else: the screen calls `model.openRadar()` when it
+appears and `model.closeRadar()` when it goes away, runs the clock that calls
+`model.radarTick(at:)`, and reads only `model.radarPresentation`. The rules it follows are in
+[`TRAFFIC_RADAR.md`](TRAFFIC_RADAR.md).
+
+What the host supplies, all optional and all through `LiveBackend` (or the model's
+initializer):
+
+| Boundary | The prototype's adapter | Without it |
+| --- | --- | --- |
+| `RouteProviding.routeAnswer(from:to:)` returning `RouteAnswer.congestion` | `BackendRouteProvider` | The radar cannot open in Live mode |
+| `VehicleLocating` | `SystemVehicleLocator` (when-in-use location, only while the radar is open) | The radar cannot open in Live mode, and every sentence about location keeps saying none is used |
+| `RadarSpeaking` | `SystemRadarSpeaker` | The voice switch is not offered |
+| `RadarDisplayWaking` | `SystemRadarDisplayWaker` | The display dims and locks on its own timer during a drive |
+
+The host's `Info.plist` needs `NSLocationWhenInUseUsageDescription`. Preferences gained two
+optional members, `radarRangePreference` and `radarVoiceAlerts`, written only when they differ
+from the defaults (Automatic, off). In the Demo data mode the radar is a simulated drive and
+needs none of the adapters above except, optionally, the display one.
 
 ## 7. Activities and settings storage
 

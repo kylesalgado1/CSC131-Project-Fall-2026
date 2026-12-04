@@ -10,6 +10,9 @@ import SwiftUI
 struct MapTripBar: View {
     let model: WaitItOutModel
     @Binding var styleChoice: MapStyleChoice
+    /// Opens the Traffic Radar, or `nil` while the radar cannot be opened, in which case no
+    /// button is shown.
+    var onOpenRadar: (() -> Void)?
     /// Opens the search or the editor for a row.
     let onEdit: (PlaceRole) -> Void
 
@@ -32,12 +35,16 @@ struct MapTripBar: View {
                 HStack(alignment: .center, spacing: Spacing.sm) {
                     sourceLabel
                     Spacer(minLength: 0)
+                    radarButton
                     styleMenu
                 }
             } else {
                 HStack(alignment: .center, spacing: Spacing.sm) {
                     rows
-                    styleMenu
+                    VStack(spacing: 0) {
+                        styleMenu
+                        radarButton
+                    }
                 }
                 sourceLabel
             }
@@ -165,6 +172,27 @@ struct MapTripBar: View {
         }
         .accessibilityLabel("Map style, \(styleChoice.title)")
         .accessibilityIdentifier(AccessibilityID.mapStylePicker)
+    }
+
+    /// Opens the Traffic Radar. Shown only while the model says the radar can be opened: the
+    /// simulated drive in the Demo data mode, a real drive when the host supplies a position.
+    @ViewBuilder
+    private var radarButton: some View {
+        if let onOpenRadar {
+            Button(action: onOpenRadar) {
+                VStack(spacing: 1) {
+                    Image(systemName: "dot.radiowaves.up.forward")
+                        .font(.body.weight(.medium))
+                    Text("Radar")
+                        .font(.caption2.weight(.semibold))
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(RadarScreenText.openLabel)
+            .accessibilityHint(RadarScreenText.openHint(for: model.radarAvailability))
+            .accessibilityIdentifier(AccessibilityID.mapOpenRadar)
+        }
     }
 
     @ViewBuilder

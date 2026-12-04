@@ -14,6 +14,16 @@ public struct LiveBackend: Sendable {
     public let placeSearch: (any PlaceSearching)?
     /// Synchronizes trips for server-side monitoring; `nil` when monitoring is not composed.
     public let tripMonitor: (any TripMonitoring)?
+    /// The device's location source for the Traffic Radar; `nil` when the host has none, and
+    /// the radar is then unavailable on the team backend. The position it reports stays on
+    /// the device.
+    public let vehicleLocator: (any VehicleLocating)?
+    /// The device's speech output for the Traffic Radar's voice alerts; `nil` leaves the
+    /// radar silent.
+    public let radarSpeaker: (any RadarSpeaking)?
+    /// Keeps the display awake while the Traffic Radar is open; `nil` leaves the display to
+    /// the system's own timer.
+    public let radarDisplayWaker: (any RadarDisplayWaking)?
     /// The server address in use, shared with the backend client.
     public let configuration: BackendConfiguration
 
@@ -22,12 +32,18 @@ public struct LiveBackend: Sendable {
         routeProvider: (any RouteProviding)? = nil,
         placeSearch: (any PlaceSearching)? = nil,
         tripMonitor: (any TripMonitoring)? = nil,
-        configuration: BackendConfiguration
+        configuration: BackendConfiguration,
+        vehicleLocator: (any VehicleLocating)? = nil,
+        radarSpeaker: (any RadarSpeaking)? = nil,
+        radarDisplayWaker: (any RadarDisplayWaking)? = nil
     ) {
         self.commuteEstimator = commuteEstimator
         self.routeProvider = routeProvider
         self.placeSearch = placeSearch
         self.tripMonitor = tripMonitor
         self.configuration = configuration
+        self.vehicleLocator = vehicleLocator
+        self.radarSpeaker = radarSpeaker
+        self.radarDisplayWaker = radarDisplayWaker
     }
 }

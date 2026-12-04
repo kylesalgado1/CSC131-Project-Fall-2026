@@ -160,7 +160,9 @@ public struct CalendarScreen: View {
             .navigationTitle("Calendar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                // Today and Add sit on opposite sides of the title, each in its own button,
+                // instead of a text button and an icon crowded into one capsule.
+                ToolbarItem(placement: .topBarLeading) {
                     Button("Today") {
                         withAnimation(reduceMotion ? nil : .default) {
                             model.showCurrentWeek()
@@ -169,7 +171,8 @@ public struct CalendarScreen: View {
                     }
                     .accessibilityIdentifier(AccessibilityID.calendarToday)
                     .accessibilityHint("Shows the current week and day and scrolls to the current time")
-
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         _ = model.beginNewActivity()
                     } label: {

@@ -119,8 +119,10 @@ public enum MapRouteText {
 
     /// The route section's status line. In the demo it says that nothing is looked up; with the
     /// live backend it says what comes from the backend and what the dashed line means while no
-    /// route is shown.
-    public static func status(showsBothPlaces: Bool, usesLiveBackend: Bool, route: RouteState) -> String {
+    /// route is shown. With `locatesVehicle` (`radarLocatesVehicle`) it no longer says that no
+    /// device location is used: the pins are still not a position, and the Traffic Radar's
+    /// use of the location is stated instead.
+    public static func status(showsBothPlaces: Bool, usesLiveBackend: Bool, route: RouteState, locatesVehicle: Bool = false) -> String {
         let position = showsBothPlaces
             ? "Home and campus are both in view."
             : "Panned away from home and campus."
@@ -138,6 +140,9 @@ public enum MapRouteText {
         case .schematic:
             line = "Leave-home times come from the team backend over the network. This server setup provides no driving route, so the dashed line is only a schematic connection."
         }
-        return position + " Pins are the home and campus shown in the From and To bar; no device location is used. " + line + " Map tiles need a network connection too."
+        let pins = locatesVehicle
+            ? " Pins are the home and campus shown in the From and To bar, not your position. " + DataSourceWording.vehicleLocationSentence + " "
+            : " Pins are the home and campus shown in the From and To bar; no device location is used. "
+        return position + pins + line + " Map tiles need a network connection too."
     }
 }

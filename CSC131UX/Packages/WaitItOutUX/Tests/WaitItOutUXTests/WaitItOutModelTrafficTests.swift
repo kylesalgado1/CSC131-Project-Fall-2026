@@ -181,6 +181,32 @@ final class WaitItOutModelTrafficTests: XCTestCase {
         XCTAssertEqual(status.neutralReason, .notReported)
     }
 
+    func testAnAnswerWithNoDrivingRouteIsAFailedReaskWhileARouteIsOnHand() async throws {
+        let start = self.start
+        let clock = ManualWallClock(start)
+        let routes = ScriptedTrafficRouteProvider { _, _ in Self.answer(.light, at: start) }
+        let model = await liveModel(clock: clock, routes: routes)
+        XCTAssertNotNil(model.radarTracking.snapshot?.route)
+
+        // Zero miles: no driving route. It is not taken as the route the radar shows.
+        let noRoute = RouteGeometry(
+            points: [CommutePlaces.sample.home.coordinate, CommutePlaces.sample.campus.coordinate],
+            distanceMiles: 0,
+            sourceLabel: "OSRM",
+            isFallback: false,
+            isFixture: false
+        )
+        await routes.setResponder { _, _ in Self.answer(.moderate, at: start, geometry: noRoute) }
+        let later = start.addingTimeInterval(TrafficReading.lifetime)
+        clock.set(later)
+        model.refreshTrafficIfDue(at: later)
+        await model.waitForRoute()
+
+        XCTAssertNotNil(model.radarTracking.snapshot?.route, "The route on hand stays on the radar")
+        XCTAssertEqual(model.routeState, .route(TestBackend.route()))
+        XCTAssertEqual(model.routeTraffic?.level, .light, "The traffic on hand is not replaced by the unusable answer")
+    }
+
     func testTrafficReasksDoNotPostponeTheRoutesOwnLifetime() async throws {
         let start = self.start
         let clock = ManualWallClock(start)
@@ -205,6 +231,38 @@ final class WaitItOutModelTrafficTests: XCTestCase {
         count = await routes.requestCount()
         XCTAssertEqual(count, 4)
         XCTAssertEqual(model.routeState, .route(newer), "The foreground refresh still replaces the route")
+    }
+
+    func testAStrayNotFoundOnARouteOnScreenIsNotRepeatedOnEveryReturn() async throws {
+        let start = self.start
+        let clock = ManualWallClock(start)
+        let routes = ScriptedTrafficRouteProvider { _, _ in Self.answer(.light, at: start) }
+        let model = await liveModel(clock: clock, routes: routes)
+        XCTAssertEqual(model.routeState, .route(TestBackend.route()))
+        await routes.setResponder { _, _ in throw RouteProviderFailure.notSupported }
+
+        // The route's lifetime passes; the return to the app asks, and the server says "not found".
+        clock.set(start.addingTimeInterval(WaitItOutModel.routeLifetime))
+        model.refreshRouteOnForeground()
+        await model.waitForRoute()
+        var count = await routes.requestCount()
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(model.routeState, .route(TestBackend.route()), "The route on screen is kept")
+
+        // Returning again at once, or a minute later, does not ask again.
+        model.refreshRouteOnForeground()
+        clock.advance(by: 60)
+        model.refreshRouteOnForeground()
+        await model.waitForRoute()
+        count = await routes.requestCount()
+        XCTAssertEqual(count, 2, "A stray not-found waits one route lifetime before the next foreground ask")
+
+        // After a full lifetime from the not-found, the foreground asks again.
+        clock.advance(by: WaitItOutModel.routeLifetime)
+        model.refreshRouteOnForeground()
+        await model.waitForRoute()
+        count = await routes.requestCount()
+        XCTAssertEqual(count, 3)
     }
 
     func testAForegroundRefreshReplacesARunningTrafficReask() async throws {

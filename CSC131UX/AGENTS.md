@@ -12,8 +12,9 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Reusable code goes in `Packages/WaitItOutUX/Sources/WaitItOutUX/`; tests in
   `Packages/WaitItOutUX/Tests/WaitItOutUXTests/`. Membership is by folder.
 - The host (`WaitItOutUXPrototype/`) stays thin: the entry point, `AppDependencies` (with
-  `AppComposition`), `AppDelegate`, `SystemPushRegistrar`, the partial `Info.plist`, and the
-  entitlements file. New services are composed in `AppDependencies` and injected into
+  `AppComposition`), `AppDelegate`, `SystemPushRegistrar`, `SystemVehicleLocator`,
+  `SystemRadarSpeaker` and `SystemRadarDisplayWaker` (the traffic radar's position, voice and
+  kept-awake display), the partial `Info.plist`, and the entitlements file. New services are composed in `AppDependencies` and injected into
   `WaitItOutModel`; decisions belong in the package, where they are tested (see "Host rules").
 - Any new host or UI-test Swift file must be added to `project.pbxproj`; run
   `python3 scripts/check_project_structure.py` afterwards (0 errors required).
@@ -151,7 +152,8 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Home and campus are `CommutePlace` values (valid by construction) in `UserPreferences.places`.
   Parse typed text only through `PlaceInput` (strict decimal degrees) and change places only
   through the model's `applyPlaceInput(_:for:)`, `setPlace(_:for:)`, and `resetPlacesToSample()`,
-  which persist the preferences and recalculate. No location permission. The only lookup is the
+  which persist the preferences and recalculate. A place never comes from the device's location
+  (only the traffic radar reads it, while it is open in Live mode). The only lookup is the
   team backend's place search from the Map's From and To bar (see "Place search rules").
 - Since 2026-12-03 home and campus are set only from the Map's From and To bar: Settings has no
   places section. A row opens the place search (team backend) or the coordinate editor (Demo);
@@ -344,8 +346,9 @@ in `docs/BACKEND_INTEGRATION.md`.
   only, never a team API or a backend endpoint; the endpoints the backend adapter calls are
   listed in one place, `docs/BACKEND_INTEGRATION.md`.
 - `scripts/check_project_structure.py` also enforces the product contract (tab order, no
-  departure property, no location or calendar permission APIs, network and notification APIs
-  only in their allow-listed files, no Calculate control, no privacy strings, Swift-only
+  departure property, no calendar permission APIs, network, notification and location APIs
+  only in their allow-listed files, no Calculate control, no privacy string but the one for
+  location while the app is in use, Swift-only
   sources, the storage folder and the data mode for every application a UI test creates,
   hygiene in package tests). Keep 0 errors. The allow-lists are exact repo-relative files, and
   the checker fails when an allow-listed file is missing or when any other host or package
@@ -356,8 +359,17 @@ in `docs/BACKEND_INTEGRATION.md`.
   - the system notification center, its framework import, and the authorization request: only
     `WaitItOutUXPrototype/AppDelegate.swift` and `WaitItOutUXPrototype/SystemPushRegistrar.swift`
     (stage S3);
-  - the application singleton, and in the host any call that registers with the push
-    service: only `WaitItOutUXPrototype/SystemPushRegistrar.swift`;
+  - the application singleton: only `WaitItOutUXPrototype/SystemPushRegistrar.swift` and
+    `WaitItOutUXPrototype/SystemRadarDisplayWaker.swift`; in the host any call that registers
+    with the push service: only the first; the display's idle timer: only the second, which
+    does nothing else;
+  - the location manager and the request for location access while the app is in use: only
+    `WaitItOutUXPrototype/SystemVehicleLocator.swift`. A fixed list of other location APIs is
+    refused everywhere, that file included: access at all times, background updates, region,
+    significant-change, visit and beacon monitoring, the newer update, session and monitor
+    types, the map's own user location (shown, followed or read) and the system's location
+    button. The checker matches those names and nothing else, so when a new way to a position
+    is needed or appears in the SDK, add its name to `other_location` in the script;
   - loading the contents of a URL (`Data(contentsOf:)` and its relatives): only
     `Packages/WaitItOutUX/Sources/WaitItOutUX/Persistence/FileAccessing.swift`, for files;
   - the other ways onto the network (the Network framework, web views, `AsyncImage`, raw
@@ -368,7 +380,8 @@ in `docs/BACKEND_INTEGRATION.md`.
   `HTTPTransport` and `BackendClient`, and new notification code through `PushRegistering` and
   the model.
 - The checker also reads the host's `Info.plist` and entitlements (stage S3): no
-  `*UsageDescription` key, no `UIBackgroundModes`, `NSAppTransportSecurity` with nothing but
+  `*UsageDescription` key except `NSLocationWhenInUseUsageDescription` (a non-empty string,
+  required exactly when `SystemVehicleLocator.swift` exists), no `UIBackgroundModes`, `NSAppTransportSecurity` with nothing but
   `NSAllowsLocalNetworking`, a default server address that is https or on this machine, no
   entitlement other than `aps-environment`, and `SystemPushRegistrar.apnsEnvironment` agreeing
   with that entitlement. Every build configuration of the app target has to name both files.
@@ -650,7 +663,8 @@ in `docs/BACKEND_INTEGRATION.md`.
   `"sandbox"` for Debug and Release alike. Change both together for a distribution build (the
   checker compares them).
 - `Info.plist` is partial (`GENERATE_INFOPLIST_FILE` stays `YES`): it holds only the default
-  server address and `NSAllowsLocalNetworking`, which lets a development server on this
+  server address, the sentence the system shows when the traffic radar asks for location access
+  while the app is in use, and `NSAllowsLocalNetworking`, which lets a development server on this
   machine or the local network answer over plain http. Real deployments use https; do not add
   `NSAllowsArbitraryLoads` or exception domains.
 
@@ -685,6 +699,61 @@ in `docs/BACKEND_INTEGRATION.md`.
   never a promise to check again. Do not add timers. An unusable reading on the wire is `nil`,
   never an error that costs the route.
 - Keep the identifiers `map.nextTripSignal` and `map.traffic`.
+
+## Traffic radar rules (2026-12-04)
+- `docs/TRAFFIC_RADAR.md` is the contract for the backend's `congestion`, the SwiftUI radar, the
+  React Native radar and the Blender art. Change a rule there first, then on both platforms;
+  its scenario table (section 7) and tracker sequences (section 7.2) are run by both test
+  suites, so a rule changed on one side fails there.
+- The backend decides what is congested; the device decides only where the vehicle is and what
+  is in range. Never compute a severity on the device, and never show unknown as clear: a
+  missing, unreadable, fallback or out-of-date answer lights no lamp and says why in words.
+  An unreadable zone makes the whole answer "not reported"; never drop one zone and draw the
+  rest.
+- The engine in `Radar/` is pure (`RadarRoute`, `VehicleTracker`, `RadarTraffic`,
+  `RadarReading`, `RadarScene`, `RadarRange`, `RadarAnnouncer`, `RadarText`,
+  `RadarPresentation`) and takes every time as an argument. The model's part is
+  `Radar/WaitItOutModel+Radar.swift`; views read only `model.radarPresentation` and call the
+  model's entry points. Geometry and zones always come from the same answer (one snapshot).
+- The radar's clock is the one documented exception to "do not add timers": a view-owned
+  `Task` loop in `TrafficRadarScreen.runClock` that calls `model.radarTick(at:)` once a second
+  (ten times a second for the simulated drive) and ends when the screen goes away or the app
+  is no longer active. Do not add another loop, and never a `Timer`.
+- Requests: the radar reuses the Map's route request. Opening asks only when the last request
+  is 5 minutes old; while open it asks every 5 minutes, sooner only after a passing failure
+  (1 minute, then 2). Never ask per fix, per tick or per mile. The vehicle's position is never
+  put in a request.
+- Location, speech and the display: the package names no system API for them. The host's
+  adapters are `SystemVehicleLocator` (`VehicleLocating`), `SystemRadarSpeaker`
+  (`RadarSpeaking`) and `SystemRadarDisplayWaker` (`RadarDisplayWaking`), each allowed by
+  exact file in `scripts/check_project_structure.py`. Location is asked for only when the
+  radar opens in Live mode, while the app is in use, and released when it closes. With only
+  approximate location no position is read.
+- The traffic light is the Blender housing with one lens image tinted in code
+  (`RadarTrafficLight`, `RadarPalette`, `RadarLightLayout`). This is not the departure
+  signal: the "never swap state images" rule of the lighting section holds here as well,
+  because no image exists per state. Exactly one lamp is lit for known traffic and none for
+  unknown; a lamp change fades over 0.35 seconds; nothing flashes, sweeps or loops; Reduce
+  Motion applies every change at once. Never bake text, a distance, a route or a state into
+  an asset, and never edit an exported PNG by hand: change
+  `scripts/blender/build_radar_assets.py` and run it.
+- The scope shows a new picture at once when there was none, the route or the kind of session
+  changed, or the progress jumped more than 0.25 mile (`RadarPresentation.replacesPicture`);
+  otherwise it moves linearly between updates.
+- The simulated drive is the Demo data mode's radar. Its controls (`RadarSimulationPanel`)
+  exist only inside `#if DEBUG`; a Release build runs the drive by itself with no controls.
+  Everything simulated or from the fixture says so in the line pinned under the header
+  (`radar.dataLabel`), which must stay outside every scroll view, and in the source note.
+- The range and the voice switch change only while the vehicle is stopped; never require a
+  touch while driving. Voice alerts are off by default, once per zone and phase, 30 seconds
+  apart, and dropped (not queued) inside that gap.
+- Wording: the radar reports congestion a traffic service reported for the route. Never
+  write that it detects vehicles, obstacles or hazards, avoids collisions or keeps anyone
+  safe.
+- Keep the identifiers `map.openRadar`, `radar.screen`, `radar.close`, `radar.appTitle`,
+  `radar.dataLabel`, `radar.light`, `radar.reading`, `radar.heading`, `radar.title`,
+  `radar.distance`, `radar.detail`, `radar.rangeLabel`, `radar.sourceNote`, `radar.scope`,
+  `radar.rangePicker`, `radar.rangeLockNote`, `radar.voiceToggle` and `radar.sim.*`.
 
 ## Reporting rules
 - This repository may be worked on from a Linux host without Xcode. Record `xcodebuild`
