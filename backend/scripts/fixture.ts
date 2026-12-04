@@ -13,6 +13,13 @@ import {
   RouteCongestion,
   zoneId,
 } from '../prediction/congestion';
+import {
+  GUIDANCE_MANEUVERS,
+  GuidanceManeuver,
+  guidanceOn,
+  roadLabel,
+  RouteGuidance,
+} from '../prediction/guidance';
 import { PredictionProviders } from '../prediction/predict';
 import { FakeBaselineProvider } from '../prediction/providers/fake';
 import { liveUnavailable } from '../prediction/providers/live';
@@ -45,6 +52,9 @@ export const MAX_TICKED_MINUTES = 24 * 60;
 
 /** The most congested stretches the fixture's route can be given at once. */
 export const MAX_FIXTURE_ZONES = 20;
+
+/** The most made-up turn-by-turn steps the fixture's route can be given. */
+export const MAX_FIXTURE_STEPS = 50;
 
 const PATH_POINTS = 9;
 
@@ -82,6 +92,18 @@ export interface FixtureCongestionZone {
   delayMinutes?: number;
   /** The display name to report, exactly as given. Left out, it has none. */
   roadName?: string;
+}
+
+/**
+ * One made-up turn-by-turn step of the fixture's route, as POST
+ * /fixture/guidance takes it.
+ */
+export interface FixtureGuidanceStep {
+  /** Where the maneuver happens, as a share of the route from 0 to 1. */
+  atFraction: number;
+  maneuver: GuidanceManeuver;
+  /** The road taken from there. Null (or blank) when unknown. */
+  road: string | null;
 }
 
 /** What the fixture is doing, for GET /fixture/state. */
@@ -154,6 +176,7 @@ class FixturePathProvider implements RoutePathProvider {
   constructor(
     private readonly trafficNow: () => TrafficReading | null,
     private readonly congestionOn: (points: LatLng[]) => RouteCongestion | null,
+    private readonly guidanceFor: (points: LatLng[]) => RouteGuidance | null,
   ) {}
 
   async getPath({ origin, destination }: Route): Promise<RoutePath> {
@@ -170,6 +193,7 @@ class FixturePathProvider implements RoutePathProvider {
       source: 'fixture',
       traffic: this.trafficNow(),
       congestion: this.congestionOn(points),
+      guidance: this.guidanceFor(points),
     };
   }
 }
@@ -241,6 +265,32 @@ const congestionSchema = {
   },
 } as const;
 
+const guidanceSchema = {
+  body: {
+    type: 'object',
+    required: ['steps'],
+    additionalProperties: false,
+    properties: {
+      steps: {
+        type: 'array',
+        maxItems: MAX_FIXTURE_STEPS,
+        items: {
+          type: 'object',
+          required: ['atFraction', 'maneuver', 'road'],
+          additionalProperties: false,
+          properties: {
+            atFraction: { type: 'number', minimum: 0, maximum: 1 },
+            maneuver: { enum: GUIDANCE_MANEUVERS },
+            road: {
+              anyOf: [{ type: 'string', maxLength: 80 }, { type: 'null' }],
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
 const NO_TICKS: TickReport = {
   evaluated: 0,
   queued: 0,
@@ -273,13 +323,19 @@ const add = (a: TickReport, b: TickReport): TickReport => ({
  *                          congested stretches of every route, as shares of
  *                          its length. They replace the ones before; an
  *                          empty list clears them.
+ * - POST /fixture/guidance { steps: [{ atFraction, maneuver, road }] }: the
+ *                          made-up turn-by-turn steps of every route, at
+ *                          shares of its length. They replace the ones
+ *                          before; an empty list restores the default, a
+ *                          depart at the start and an arrive at the end.
  * - POST /fixture/tick     one monitoring tick, answering its report
  * - GET  /fixture/pushes   every alert "sent" so far
  *
  * A route carries congestion only while live conditions are available: the
  * zones given, or none, which reads as confirmed clear. With live conditions
  * unavailable its congestion is null, which reads as unknown. It is always
- * labelled 'fixture'.
+ * labelled 'fixture'. Every route carries guidance, labelled 'fixture',
+ * whatever the live conditions: directions are not traffic.
  *
  * The clock starts at the given time (the real time, to the minute, unless
  * told) and only moves when told to. Nothing ticks by itself. Refuses to be
@@ -354,6 +410,28 @@ export async function buildFixture(
     };
   };
 
+  // Made-up directions; none set means a depart and an arrive.
+  const guidance: { steps: FixtureGuidanceStep[] } = { steps: [] };
+  const fixtureGuidance = (points: LatLng[]): RouteGuidance | null => {
+    const lengthMeters = pathOffsets(points)[points.length - 1];
+    const steps: FixtureGuidanceStep[] =
+      guidance.steps.length > 0
+        ? guidance.steps
+        : [
+            { atFraction: 0, maneuver: 'depart', road: null },
+            { atFraction: 1, maneuver: 'arrive', road: null },
+          ];
+    return guidanceOn(
+      points,
+      'fixture',
+      steps.map(step => ({
+        atMeters: step.atFraction * lengthMeters,
+        maneuver: step.maneuver,
+        road: step.road,
+      })),
+    );
+  };
+
   const providers: PredictionProviders = {
     baseline: new FakeBaselineProvider(
       () => traffic.driveMinutes,
@@ -389,7 +467,11 @@ export async function buildFixture(
     providers,
     // Known names such as "sac state" resolve; nothing is looked up online.
     places: new CompositePlaceSearch([]),
-    paths: new FixturePathProvider(fixtureTraffic, fixtureCongestion),
+    paths: new FixturePathProvider(
+      fixtureTraffic,
+      fixtureCongestion,
+      fixtureGuidance,
+    ),
     now,
     trips,
     // The fixture's clock stands still until it is told to move, so an
@@ -539,6 +621,24 @@ export async function buildFixture(
       }));
       return {
         congestion: { zones: congestion.zones.map(zone => ({ ...zone })) },
+      };
+    },
+  );
+
+  app.post<{ Body: { steps: FixtureGuidanceStep[] } }>(
+    '/fixture/guidance',
+    { schema: guidanceSchema },
+    async request => {
+      // Sorted by where they are; steps at the same place keep their order.
+      guidance.steps = request.body.steps
+        .map(step => ({
+          atFraction: step.atFraction,
+          maneuver: step.maneuver,
+          road: roadLabel(step.road),
+        }))
+        .sort((a, b) => a.atFraction - b.atFraction);
+      return {
+        guidance: { steps: guidance.steps.map(step => ({ ...step })) },
       };
     },
   );

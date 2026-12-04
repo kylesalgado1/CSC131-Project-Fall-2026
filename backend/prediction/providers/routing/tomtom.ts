@@ -1,7 +1,20 @@
 import { FetchLike } from '../../../util/http';
 import { metersToMiles } from '../../../util/geo';
 import { formatWithOffset } from '../../calendar';
-import { RoadSection, RouteSections, TrafficSection } from '../../congestion';
+import {
+  pathOffsets,
+  RoadSection,
+  RouteSections,
+  TrafficSection,
+} from '../../congestion';
+import {
+  GuidanceStep,
+  guidanceOn,
+  roadLabel,
+  RouteGuidance,
+  SKIP_STEP,
+  tomTomManeuver,
+} from '../../guidance';
 import { LatLng, Route } from '../../types';
 import { RoutePath, RoutePathProvider, RoutingError } from './types';
 
@@ -18,6 +31,8 @@ interface TomTomResponse {
     legs: Array<{ points: Array<{ latitude: number; longitude: number }> }>;
     /** Nothing about this is taken on trust: see parseSections. */
     sections?: unknown;
+    /** Nor this: see parseGuidance. */
+    guidance?: unknown;
   }>;
 }
 
@@ -106,6 +121,13 @@ export interface TomTomRoute {
    * with no traffic, which has `sections` with an empty `traffic`.
    */
   sections?: RouteSections;
+  /**
+   * TomTom's turn-by-turn directions, measured along `points`. Only a route
+   * asked for without a departure time has them. Absent when TomTom's answer
+   * carried none, or any it could not read: never a list with a turn left
+   * out.
+   */
+  guidance?: RouteGuidance;
 }
 
 /**
@@ -157,7 +179,8 @@ export class TomTomClient {
   /**
    * Route with traffic. Pass `departAt` for a prediction for that time.
    * Without one the route is for right now, and only then is TomTom asked
-   * where on the path the traffic is: a prediction has no use for it.
+   * where on the path the traffic is and for turn-by-turn directions: a
+   * prediction has no use for either.
    */
   route({ origin, destination }: Route, departAt?: Date): Promise<TomTomRoute> {
     const params = new URLSearchParams({
@@ -173,6 +196,8 @@ export class TomTomClient {
       for (const type of NOW_SECTION_TYPES) {
         params.append('sectionType', type);
       }
+      // Maneuver codes without spoken text: the app words them itself.
+      params.set('instructionsType', 'coded');
     }
     const where = `${origin.lat},${origin.lng}:${destination.lat},${destination.lng}`;
     const url = `${this.baseUrl}/routing/1/calculateRoute/${where}/json?${params}`;
@@ -330,16 +355,95 @@ function parseSections(raw: unknown): RouteSections | undefined {
   return { traffic, roads };
 }
 
+/**
+ * TomTom's turn-by-turn directions for a route, measured along `points`, or
+ * undefined when its answer has none it can fully read.
+ *
+ * - Each instruction is placed at its `pointIndex` on the path, measured
+ *   with pathOffsets, which is exact on the drawn path. Without a usable
+ *   index its `routeOffsetInMeters` is scaled from TomTom's length onto the
+ *   path's. With neither, the whole answer is undefined.
+ * - Waypoint instructions are left out. A maneuver code not known here, an
+ *   instruction that is not an object, or one without a code makes the whole
+ *   answer undefined, so a turn is never silently missing.
+ * - The road is the first non-blank road number, else the street.
+ */
+function parseGuidance(
+  raw: unknown,
+  points: LatLng[],
+  routeLengthMeters: number,
+): RouteGuidance | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.instructions)) {
+    return undefined;
+  }
+  const instructions: unknown[] = raw.instructions;
+  if (instructions.length === 0 || points.length < 2) {
+    return undefined;
+  }
+  const offsets = pathOffsets(points);
+  const pathLength = offsets[offsets.length - 1];
+  if (!(pathLength > 0)) {
+    return undefined;
+  }
+  const steps: GuidanceStep[] = [];
+  for (const instruction of instructions) {
+    if (!isRecord(instruction) || typeof instruction.maneuver !== 'string') {
+      return undefined;
+    }
+    const maneuver = tomTomManeuver(
+      instruction.maneuver.trim().toUpperCase(),
+      numberOf(instruction.turnAngleInDecimalDegrees),
+      textOf(instruction.drivingSide),
+    );
+    if (maneuver === undefined) {
+      return undefined;
+    }
+    if (maneuver === SKIP_STEP) {
+      continue;
+    }
+    const index = numberOf(instruction.pointIndex);
+    const routeOffset = numberOf(instruction.routeOffsetInMeters);
+    let atMeters: number;
+    if (
+      index !== undefined &&
+      Number.isInteger(index) &&
+      index >= 0 &&
+      index < points.length
+    ) {
+      atMeters = offsets[index];
+    } else if (routeOffset !== undefined && routeLengthMeters > 0) {
+      atMeters = (routeOffset / routeLengthMeters) * pathLength;
+    } else {
+      return undefined;
+    }
+    steps.push({
+      atMeters,
+      maneuver,
+      road: roadLabel(
+        ...(Array.isArray(instruction.roadNumbers)
+          ? instruction.roadNumbers
+          : []),
+        instruction.street,
+      ),
+    });
+  }
+  return guidanceOn(points, 'tomtom', steps) ?? undefined;
+}
+
 function parseRoute(body: TomTomResponse, withSections: boolean): TomTomRoute {
   const route = body.routes?.[0];
   if (!route) {
     throw new RoutingError('TomTom found no route');
   }
   const { summary } = route;
+  const points = route.legs.flatMap(leg =>
+    leg.points.map(p => ({ lat: p.latitude, lng: p.longitude })),
+  );
+  const guidance = withSections
+    ? parseGuidance(route.guidance, points, summary.lengthInMeters)
+    : undefined;
   return {
-    points: route.legs.flatMap(leg =>
-      leg.points.map(p => ({ lat: p.latitude, lng: p.longitude })),
-    ),
+    points,
     distanceMiles: metersToMiles(summary.lengthInMeters),
     noTrafficMinutes:
       (summary.noTrafficTravelTimeInSeconds ?? summary.travelTimeInSeconds) /
@@ -353,6 +457,8 @@ function parseRoute(body: TomTomResponse, withSections: boolean): TomTomRoute {
     // A prediction's answer may carry the travel-mode sections TomTom sends
     // unasked; they say nothing about traffic, so they are not read.
     sections: withSections ? parseSections(route.sections) : undefined,
+    // Left out when there is none, as sections are.
+    ...(guidance ? { guidance } : {}),
   };
 }
 
@@ -409,14 +515,14 @@ export class TomTomPathProvider implements RoutePathProvider {
   constructor(private readonly client: TomTomClient) {}
 
   async getPath(route: Route): Promise<RoutePath> {
-    const { points, distanceMiles, noTrafficMinutes } = await this.client.route(
-      route,
-    );
+    const { points, distanceMiles, noTrafficMinutes, guidance } =
+      await this.client.route(route);
     return {
       points,
       distanceMiles,
       freeFlowMinutes: noTrafficMinutes,
       source: 'tomtom',
+      guidance: guidance ?? null,
     };
   }
 }

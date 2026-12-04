@@ -6,6 +6,7 @@ import Fastify, {
 import { getVerdict } from '../prediction';
 import { PlaceSearch, SearchError } from '../places/types';
 import { remeasureCongestion } from '../prediction/congestion';
+import { remeasureGuidance } from '../prediction/guidance';
 import { PredictionProviders } from '../prediction/predict';
 import { NoBaselineCoverageError } from '../prediction/providers/pems/provider';
 import {
@@ -345,6 +346,12 @@ export function buildServer({
         // client draws it. Null is "unknown", which is not "clear".
         congestion: path.congestion
           ? remeasureCongestion(path.congestion, path.points, kept)
+          : null,
+        // Turn-by-turn directions, measured again through the same kept
+        // points, so a turn lands on the same measure as the congestion.
+        // Null when the router gave none. Independent of traffic.
+        guidance: path.guidance
+          ? remeasureGuidance(path.guidance, path.points, kept)
           : null,
       };
     },

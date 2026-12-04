@@ -228,6 +228,7 @@ export class TomTomTraffic
       source: 'tomtom',
       traffic: this.trafficOf(live),
       congestion: this.congestionOf(live),
+      guidance: live.route.guidance ?? null,
     };
   }
 

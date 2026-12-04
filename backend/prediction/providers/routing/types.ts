@@ -1,6 +1,7 @@
 import { PemsStation } from '../pems/types';
 import { LatLng, Route } from '../../types';
 import type { RouteCongestion } from '../../congestion';
+import type { RouteGuidance } from '../../guidance';
 import type { TrafficReading } from '../../traffic';
 
 export interface RoutePath {
@@ -27,6 +28,14 @@ export interface RoutePath {
    * same as clear: a path with no traffic on it has an empty `zones`.
    */
   congestion?: RouteCongestion | null;
+  /**
+   * Turn-by-turn directions from the router that drew this path. Its offsets
+   * are in meters along `points` exactly as they are here, the full path, on
+   * the same measure as `congestion`: POST /route measures them again along
+   * the thinned points it sends. Absent or null when the router gave none.
+   * Independent of traffic: a fallback path keeps its own router's guidance.
+   */
+  guidance?: RouteGuidance | null;
 }
 
 /** A routing service that returns the path a driver would take. */

@@ -507,6 +507,7 @@ describe('POST /route', () => {
       fallback: false,
       traffic: null,
       congestion: null,
+      guidance: null,
     });
   });
 
@@ -769,6 +770,7 @@ describe('POST /route', () => {
             },
           ],
         },
+        guidance: null,
       });
       assert.ok(offsets[4] > 60_000);
     });
@@ -1042,6 +1044,7 @@ describe('POST /route', () => {
         'congestion',
         'distanceMiles',
         'fallback',
+        'guidance',
         'points',
         'source',
         'traffic',
