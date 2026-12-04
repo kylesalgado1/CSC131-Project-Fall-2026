@@ -9,6 +9,7 @@ import {
   WeatherProvider,
   weatherAt,
 } from './providers/weather';
+import { TrafficReading } from './traffic';
 import {
   LatLng,
   PredictionSource,
@@ -96,7 +97,11 @@ const midpointOf = ({ origin, destination }: Route): LatLng => ({
 export async function predict(
   request: TripRequest,
   { baseline, live: liveSource, weather, campusBreaks }: PredictionProviders,
-): Promise<{ slots: SlotPrediction[]; source: PredictionSource }> {
+): Promise<{
+  slots: SlotPrediction[];
+  source: PredictionSource;
+  traffic: TrafficReading | null;
+}> {
   const { route, now } = request;
   const departures = slotTimesFor(request);
   const weatherHours =
@@ -147,6 +152,7 @@ export async function predict(
       fallback: bases.some(base => base.fallback === true),
       live: live.available,
     },
+    traffic: live.traffic ?? null,
   };
 }
 

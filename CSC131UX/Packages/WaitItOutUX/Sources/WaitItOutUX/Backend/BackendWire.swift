@@ -125,6 +125,63 @@ struct WireRouteResponse: Decodable, Sendable {
     let distanceMiles: Double?
     let source: String?
     let fallback: Bool?
+    /// Optional traffic level (absent on older servers, `null` without one). Decoded leniently:
+    /// a malformed value reads as no traffic and never breaks the route.
+    let traffic: WireTraffic?
+
+    private enum CodingKeys: String, CodingKey {
+        case points, distanceMiles, source, fallback, traffic
+    }
+
+    init(points: [Point], distanceMiles: Double?, source: String?, fallback: Bool?, traffic: WireTraffic? = nil) {
+        self.points = points
+        self.distanceMiles = distanceMiles
+        self.source = source
+        self.fallback = fallback
+        self.traffic = traffic
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        points = try container.decode([Point].self, forKey: .points)
+        distanceMiles = try container.decodeIfPresent(Double.self, forKey: .distanceMiles)
+        source = try container.decodeIfPresent(String.self, forKey: .source)
+        fallback = try container.decodeIfPresent(Bool.self, forKey: .fallback)
+        traffic = try? container.decodeIfPresent(WireTraffic.self, forKey: .traffic)
+    }
+}
+
+/// `traffic` on POST /route and POST /verdict: `{ level, liveMinutes, freeFlowMinutes,
+/// checkedAt, source }` or `null`. Every field is optional and read without throwing; the
+/// mapper decides whether the whole reading is usable. `checkedAt` stays text here because the
+/// decoder's date strategy throws on a malformed date.
+struct WireTraffic: Decodable, Sendable {
+    let level: String?
+    let liveMinutes: Double?
+    let freeFlowMinutes: Double?
+    let checkedAt: String?
+    let source: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case level, liveMinutes, freeFlowMinutes, checkedAt, source
+    }
+
+    init(level: String?, liveMinutes: Double?, freeFlowMinutes: Double?, checkedAt: String?, source: String?) {
+        self.level = level
+        self.liveMinutes = liveMinutes
+        self.freeFlowMinutes = freeFlowMinutes
+        self.checkedAt = checkedAt
+        self.source = source
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        level = try? container.decodeIfPresent(String.self, forKey: .level)
+        liveMinutes = try? container.decodeIfPresent(Double.self, forKey: .liveMinutes)
+        freeFlowMinutes = try? container.decodeIfPresent(Double.self, forKey: .freeFlowMinutes)
+        checkedAt = try? container.decodeIfPresent(String.self, forKey: .checkedAt)
+        source = try? container.decodeIfPresent(String.self, forKey: .source)
+    }
 }
 
 /// Every backend error: `{ "error": "snake_code", "message": "Human sentence." }`.

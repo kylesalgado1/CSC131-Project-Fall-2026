@@ -3,6 +3,7 @@ import { predict, PredictionProviders } from './predict';
 import {
   PredictionSource,
   SlotPrediction,
+  TrafficReading,
   TripRequest,
   Verdict,
 } from './types';
@@ -19,6 +20,8 @@ export interface PredictionResult {
   verdict: Verdict;
   /** Where the figures came from, and whether live conditions were used. */
   source: PredictionSource;
+  /** How congested the road is right now; null when live data cannot say. */
+  traffic: TrafficReading | null;
 }
 
 /** Entry point for the backend: predict every slot, then decide. */
@@ -26,6 +29,6 @@ export async function getVerdict(
   request: TripRequest,
   providers: PredictionProviders,
 ): Promise<PredictionResult> {
-  const { slots, source } = await predict(request, providers);
-  return { slots, verdict: decide(slots, request), source };
+  const { slots, source, traffic } = await predict(request, providers);
+  return { slots, verdict: decide(slots, request), source, traffic };
 }

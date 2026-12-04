@@ -406,6 +406,9 @@ describe('predict', () => {
 });
 
 describe('getVerdict', () => {
+  const fixture = () =>
+    new FakeBaselineProvider(() => 30, 100, undefined, 'fixture');
+
   it('passes the source on with the slots and the verdict', async () => {
     const result = await getVerdict(request, {
       baseline: new FallbackBaselineProvider(
@@ -421,5 +424,50 @@ describe('getVerdict', () => {
     });
     expect(result.slots).toHaveLength(13);
     expect(result.verdict.action).toBe('leave_now');
+    // No live feed, so no traffic level.
+    expect(result.traffic).toBeNull();
+  });
+
+  it("passes on the live feed's traffic level", async () => {
+    const traffic = new TomTomTraffic(tomtomClient(), {
+      now: () => NOW.getTime(),
+    });
+    const result = await getVerdict(request, {
+      baseline: traffic,
+      live: traffic,
+    });
+    // 60 minutes now against 50 with no traffic.
+    expect(result.traffic).toEqual({
+      level: 'moderate',
+      liveMinutes: 60,
+      freeFlowMinutes: 50,
+      checkedAt: NOW.toISOString(),
+      source: 'tomtom',
+    });
+  });
+
+  it('has no traffic level when TomTom is down and PeMS answers', async () => {
+    const tomtomDown = new TomTomTraffic(tomtomClient(true));
+    const result = await getVerdict(request, {
+      baseline: new FallbackBaselineProvider(tomtomDown, pemsProvider()),
+      live: tomtomDown,
+    });
+    expect(result.source.live).toBe(false);
+    expect(result.traffic).toBeNull();
+  });
+
+  it('has no traffic level when the live feed fails or gives none', async () => {
+    const failing: LiveConditionsProvider = {
+      getAdjustment: () => Promise.reject(new Error('feed down')),
+    };
+    const silent = new FakeLiveProvider({
+      available: true,
+      extraMinutes: 3,
+      incidents: [],
+    });
+    for (const live of [failing, silent]) {
+      const result = await getVerdict(request, { baseline: fixture(), live });
+      expect(result.traffic).toBeNull();
+    }
   });
 });

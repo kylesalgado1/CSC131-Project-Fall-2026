@@ -11,6 +11,7 @@ import {
   RoutePath,
   RoutePathProvider,
 } from '../prediction/providers/routing/types';
+import { TrafficReading, trafficReading } from '../prediction/traffic';
 import { Route } from '../prediction/types';
 import { PushMessage, PushResult, PushSender } from '../push/apns';
 import { BadRequestError } from '../trips/errors';
@@ -105,8 +106,13 @@ class RecordingPushSender implements PushSender {
   }
 }
 
-/** A straight line from start to end, in a few points, tagged as made up. */
+/**
+ * A straight line from start to end, in a few points, tagged as made up.
+ * It carries the fixture's traffic level, if any, as a live route would.
+ */
 class FixturePathProvider implements RoutePathProvider {
+  constructor(private readonly trafficNow: () => TrafficReading | null) {}
+
   async getPath({ origin, destination }: Route): Promise<RoutePath> {
     const points = Array.from({ length: PATH_POINTS }, (_, i) => {
       const along = i / (PATH_POINTS - 1);
@@ -119,6 +125,7 @@ class FixturePathProvider implements RoutePathProvider {
       points,
       distanceMiles: metersToMiles(distanceMeters(origin, destination)),
       source: 'fixture',
+      traffic: this.trafficNow(),
     };
   }
 }
@@ -218,6 +225,17 @@ export async function buildFixture(
   const now = (): Date => clock;
   const traffic = { driveMinutes: FIXTURE_DRIVE_MINUTES };
   const live = { available: false, extraMinutes: 0 };
+  // With live conditions on, the typical drive stands in for no traffic and
+  // the live delay comes on top. Labelled 'fixture', never live data.
+  const fixtureTraffic = (): TrafficReading | null =>
+    live.available
+      ? trafficReading(
+          traffic.driveMinutes + live.extraMinutes,
+          traffic.driveMinutes,
+          now(),
+          'fixture',
+        )
+      : null;
 
   const providers: PredictionProviders = {
     baseline: new FakeBaselineProvider(
@@ -229,7 +247,12 @@ export async function buildFixture(
     live: {
       getAdjustment: async () =>
         live.available
-          ? { available: true, extraMinutes: live.extraMinutes, incidents: [] }
+          ? {
+              available: true,
+              extraMinutes: live.extraMinutes,
+              incidents: [],
+              traffic: fixtureTraffic(),
+            }
           : liveUnavailable(),
     },
   };
@@ -249,7 +272,7 @@ export async function buildFixture(
     providers,
     // Known names such as "sac state" resolve; nothing is looked up online.
     places: new CompositePlaceSearch([]),
-    paths: new FixturePathProvider(),
+    paths: new FixturePathProvider(fixtureTraffic),
     now,
     trips,
     // The fixture's clock stands still until it is told to move, so an

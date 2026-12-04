@@ -286,8 +286,14 @@ labeled "Schematic line, not a route". Since stage S1 there is a route boundary:
 ```swift
 public protocol RouteProviding: Sendable {
     func route(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteGeometry
+    // Defaulted: the plain route with no traffic reading.
+    func routeAnswer(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteAnswer
 }
 ```
+
+`routeAnswer(from:to:)` adds an optional `TrafficReading` to the route. The model asks through it
+and publishes the reading as `routeTraffic` (with `routeTrafficReceivedAt`) apart from
+`routeState`; an implementation without traffic needs only `route(from:to:)`.
 
 Pass an implementation as `LiveBackend.routeProvider` (the package's is `BackendRouteProvider`).
 The model asks it for home to campus and publishes `routeState`; only `.route(RouteGeometry)`

@@ -66,7 +66,23 @@ describe('TomTomClient', () => {
     ]);
     expect(result.distanceMiles).toBeCloseTo(50);
     expect(result.noTrafficMinutes).toBe(53);
+    expect(result.noTrafficReported).toBe(true);
     expect(result.travelMinutes).toBe(59);
+  });
+
+  it('says when TomTom left out the no-traffic time', async () => {
+    const [only] = body.routes;
+    const summary = {
+      lengthInMeters: only.summary.lengthInMeters,
+      travelTimeInSeconds: only.summary.travelTimeInSeconds,
+    };
+    const { fetchFn, options } = fakeEnv([
+      { status: 200, body: { routes: [{ ...only, summary }] } },
+    ]);
+    const result = await new TomTomClient(KEY, fetchFn, options).route(route);
+    // Unchanged for existing callers: the travel time stands in.
+    expect(result.noTrafficMinutes).toBe(59);
+    expect(result.noTrafficReported).toBe(false);
   });
 
   it('asks for traffic and puts a departure time on the local clock', async () => {

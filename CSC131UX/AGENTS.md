@@ -551,6 +551,38 @@ in `docs/BACKEND_INTEGRATION.md`.
   machine or the local network answer over plain http. Real deployments use https; do not add
   `NSAllowsArbitraryLoads` or exception domains.
 
+## Lighting rules (submission polish)
+- The departure signal (`DepartureSignal.make(state:now:)`) and the traffic status
+  (`TrafficStatus.make`) are pure and tested; views only place them through
+  `DepartureSignalRow` and `TrafficStatusRow` (`Design/LitIndicator.swift`). The signal presents
+  the existing forecast and is never derived from the traffic colour. `prepareLead` is 10
+  minutes (the React Native app's reminder lead). A wait or leave-later recommendation whose
+  time passed stays "prepare" until the backend says leave now; never turn green locally on a
+  backend answer. Only the Demo data mode uses the local leave-home time.
+- One tint per indicator: every lit part reads `LightingStyle.tint`, and the colours, motions,
+  periods, and glow ranges are `LightingStyle`'s table (pinned by `DepartureSignalTests`).
+  Animate brightness only (glow opacity, shadow radius) from a single flag; never animate or
+  crossfade the colour, and never swap state images for an indicator. A state change replaces
+  the animated subtree (`.id` on the style and Reduce Motion, `.transition(.identity)`, the
+  animation cleared for that change); `LitIndicatorPixelTests` checks that no yellow pixel
+  remains in a green state. Reduce Motion means no loop, steady at the top of the range.
+- Neutral (gray, still, readable words) for loading, refreshing, stale, errors, unavailable,
+  the Demo data mode's traffic, and no route. The departure signal row appears only with a
+  next trip; without one the card shows no signal row at all (there is nothing to signal).
+  Fixture traffic says "(test data)" and is never called live.
+- Traffic comes only with the route (`RouteProviding.routeAnswer(from:to:)`, defaulted for
+  implementations without traffic) and is published apart from `routeState` as `routeTraffic`
+  and `routeTrafficReceivedAt`. It is cleared with the route and shown for
+  `TrafficReading.lifetime` (10 minutes) after the device received it; the Map's existing
+  minute tick asks again through `refreshTrafficIfDue(at:)` (after a transient failure only
+  with the `DepartureRetry` backoff, after any other failure not at all until a trigger).
+  That traffic re-ask updates only the reading: the route on screen is never replaced, even
+  when the answer's geometry differs or is a fallback, so the camera never refits for traffic,
+  and the route keeps its own 30-minute foreground lifetime. Expired reads "Out of date",
+  never a promise to check again. Do not add timers. An unusable reading on the wire is `nil`,
+  never an error that costs the route.
+- Keep the identifiers `map.nextTripSignal` and `map.traffic`.
+
 ## Reporting rules
 - This repository may be worked on from a Linux host without Xcode. Record `xcodebuild`
   and XCTest checks as NOT RUN there; only the structural checker and `xmllint` execute.

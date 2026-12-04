@@ -41,6 +41,8 @@ interface FakeOptions {
   live?: number;
   /** Typical minutes right now. Null leaves the figure out of the response. */
   historicNow?: number | null;
+  /** Minutes with no traffic. Null leaves the figure out of the response. */
+  noTraffic?: number | null;
   incidents?: FakeIncident[];
   failIncidents?: boolean;
   failRoute?: boolean;
@@ -53,6 +55,7 @@ function fakeTomTom(options: FakeOptions = {}) {
     typical = m => 60 + (m - 420) / 3,
     live = 60,
     historicNow = 60,
+    noTraffic = 50,
     incidents = [],
     failIncidents = false,
     failRoute = false,
@@ -84,7 +87,9 @@ function fakeTomTom(options: FakeOptions = {}) {
               summary: {
                 lengthInMeters: 16093.44,
                 travelTimeInSeconds: travel * 60,
-                noTrafficTravelTimeInSeconds: 50 * 60,
+                ...(noTraffic === null
+                  ? {}
+                  : { noTrafficTravelTimeInSeconds: noTraffic * 60 }),
                 ...(historic === null
                   ? {}
                   : { historicTrafficTravelTimeInSeconds: historic * 60 }),
@@ -145,7 +150,7 @@ function fakeTomTom(options: FakeOptions = {}) {
     minIntervalMs: 0,
     sleep: async () => undefined,
   });
-  return { client, calls };
+  return { client, calls, fetchFn };
 }
 
 const slots = (start: Date, count = 13) =>
@@ -167,6 +172,119 @@ describe('TomTomTraffic path', () => {
     await traffic.getAdjustment(route);
     await traffic.getPath(route);
     expect(calls.routing).toBe(1);
+  });
+});
+
+describe('TomTomTraffic traffic level', () => {
+  it('reads the live and no-traffic times of the "now" route onto the path', async () => {
+    const { client } = fakeTomTom({ live: 80, noTraffic: 50 });
+    const path = await new TomTomTraffic(client, {
+      now: () => NOW.getTime(),
+    }).getPath(route);
+    expect(path.traffic).toEqual({
+      level: 'heavy',
+      liveMinutes: 80,
+      freeFlowMinutes: 50,
+      checkedAt: NOW.toISOString(),
+      source: 'tomtom',
+    });
+  });
+
+  it('gives the live adjustment the same reading', async () => {
+    const { client } = fakeTomTom({ live: 60, noTraffic: 50 });
+    const live = await new TomTomTraffic(client, {
+      now: () => NOW.getTime(),
+    }).getAdjustment(route);
+    expect(live.traffic).toEqual({
+      level: 'moderate',
+      liveMinutes: 60,
+      freeFlowMinutes: 50,
+      checkedAt: NOW.toISOString(),
+      source: 'tomtom',
+    });
+  });
+
+  it('is light when the road is clear', async () => {
+    const { client } = fakeTomTom({ live: 52, noTraffic: 50 });
+    const traffic = new TomTomTraffic(client);
+    expect((await traffic.getPath(route)).traffic?.level).toBe('light');
+    expect((await traffic.getAdjustment(route)).traffic?.level).toBe('light');
+  });
+
+  it('is null, not light, when TomTom leaves out the no-traffic time', async () => {
+    const { client } = fakeTomTom({ live: 80, noTraffic: null });
+    const traffic = new TomTomTraffic(client);
+    const path = await traffic.getPath(route);
+    expect(path.traffic).toBeNull();
+    // The free-flow time still falls back as it always has.
+    expect(path.freeFlowMinutes).toBe(80);
+    expect((await traffic.getAdjustment(route)).traffic).toBeNull();
+  });
+
+  it('is null when TomTom reports a time of zero', async () => {
+    const { client } = fakeTomTom({ live: 80, noTraffic: 0 });
+    expect((await new TomTomTraffic(client).getPath(route)).traffic).toBeNull();
+  });
+
+  it('says when the route was fetched, not when it was served from the cache', async () => {
+    let clock = NOW.getTime();
+    const { client, calls } = fakeTomTom({ live: 80 });
+    const traffic = new TomTomTraffic(client, {
+      liveTtlMs: 5 * 60_000,
+      now: () => clock,
+    });
+    const first = await traffic.getPath(route);
+    expect(first.traffic?.checkedAt).toBe(NOW.toISOString());
+
+    clock = NOW.getTime() + 2 * 60_000;
+    const cachedPath = await traffic.getPath(route);
+    const cachedLive = await traffic.getAdjustment(route);
+    expect(calls.routing).toBe(1);
+    expect(cachedPath.traffic?.checkedAt).toBe(NOW.toISOString());
+    expect(cachedLive.traffic?.checkedAt).toBe(NOW.toISOString());
+
+    clock = NOW.getTime() + 6 * 60_000;
+    const refreshed = await traffic.getAdjustment(route);
+    expect(calls.routing).toBe(2);
+    expect(refreshed.traffic?.checkedAt).toBe(
+      new Date(NOW.getTime() + 6 * 60_000).toISOString(),
+    );
+  });
+
+  it('stamps the time TomTom answered, not the time it was asked', async () => {
+    let clock = NOW.getTime();
+    const { fetchFn } = fakeTomTom({ live: 80 });
+    const slow = new TomTomClient(
+      'KEY',
+      async url => {
+        clock += 3000; // the answer takes three seconds
+        return fetchFn(url);
+      },
+      { minIntervalMs: 0, sleep: async () => undefined },
+    );
+    const path = await new TomTomTraffic(slow, {
+      now: () => clock,
+    }).getPath(route);
+    expect(path.traffic?.checkedAt).toBe(
+      new Date(NOW.getTime() + 3000).toISOString(),
+    );
+  });
+
+  it('has no reading when TomTom fails and the fallback draws the path', async () => {
+    const { client } = fakeTomTom({ failRoute: true });
+    const osrm: RoutePathProvider = {
+      getPath: async () => ({
+        points: line(route.origin, route.destination),
+        distanceMiles: 10,
+        source: 'osrm',
+      }),
+    };
+    const path = await new FallbackPathProvider(
+      new TomTomTraffic(client),
+      osrm,
+    ).getPath(route);
+    expect(path.fallback).toBe(true);
+    expect(path.traffic ?? null).toBeNull();
   });
 });
 

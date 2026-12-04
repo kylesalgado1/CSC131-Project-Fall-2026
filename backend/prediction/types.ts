@@ -1,3 +1,7 @@
+import type { TrafficReading } from './traffic';
+
+export type { TrafficLevel, TrafficReading } from './traffic';
+
 export interface LatLng {
   lat: number;
   lng: number;
@@ -84,6 +88,11 @@ export interface LiveAdjustment {
   /** Extra minutes of drive time right now, on top of the baseline. */
   extraMinutes: number;
   incidents: Incident[];
+  /**
+   * How congested the road is right now, from the live route. Absent or null
+   * when the source cannot say.
+   */
+  traffic?: TrafficReading | null;
 }
 
 /** Predicted drive for one possible departure time. */

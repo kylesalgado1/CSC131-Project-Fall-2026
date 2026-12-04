@@ -72,6 +72,13 @@ public final class WaitItOutModel {
     /// What the Map draws between home and campus: the schematic line, or the live backend's
     /// driving route when one arrived. Never stored. See `WaitItOutModel+Route.swift`.
     public internal(set) var routeState: RouteState = .schematic
+    /// The traffic reading that came with the route on screen, or `nil` when the backend sent
+    /// none. Kept apart from `routeState`, so a changed reading never redraws the route or moves
+    /// the camera. Cleared with the route. Never stored. See `WaitItOutModel+Route.swift`.
+    public internal(set) var routeTraffic: TrafficReading?
+    /// When the device received the last route answer, which `routeTraffic` came with. Expiry
+    /// (`TrafficReading.isExpired`) is judged from this, never from the server's stamp.
+    public internal(set) var routeTrafficReceivedAt: Date?
     /// Where server-side trip monitoring stands (stage S2). Never stored. `.active` only after
     /// the server acknowledged the current trips. See `WaitItOutModel+Monitoring.swift`.
     public internal(set) var monitoringStatus: MonitoringStatus = .off

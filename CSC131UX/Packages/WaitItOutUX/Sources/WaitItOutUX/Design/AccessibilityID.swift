@@ -85,6 +85,11 @@ public enum AccessibilityID {
     public static let mapNextTripDeparture = "map.nextTripDeparture"
     public static let mapNextTripAddActivity = "map.nextTripAddActivity"
     public static let mapNextTripOpenCalendar = "map.nextTripOpenCalendar"
+    /// The next-trip card's lit departure signal (wait, prepare, leave, or neutral), a combined
+    /// element placed just before the departure rows.
+    public static let mapNextTripSignal = "map.nextTripSignal"
+    /// The places card's lit traffic level, a combined element.
+    public static let mapTraffic = "map.traffic"
     public static let settingsTestCommuteField = "settings.testCommuteField"
     public static let settingsTestCommuteStepper = "settings.testCommuteStepper"
     public static let settingsTestCommuteIssue = "settings.testCommuteIssue"

@@ -62,6 +62,13 @@ struct NextTripCard: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            // The departure signal presents the forecast below it; it is never derived from
+            // the traffic colour.
+            DepartureSignalRow(
+                signal: DepartureSignal.make(state: trip.state, now: now),
+                isSimulated: trip.state.calculation?.isSimulated ?? false,
+                identifier: AccessibilityID.mapNextTripSignal
+            )
             DepartureRows(
                 state: trip.state,
                 formatter: formatter,

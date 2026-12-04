@@ -2346,6 +2346,7 @@ describe('the routes that were there before', () => {
     assert.deepEqual(Object.keys(verdict.json()).sort(), [
       'slots',
       'source',
+      'traffic',
       'verdict',
     ]);
 

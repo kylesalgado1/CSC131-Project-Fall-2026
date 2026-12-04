@@ -45,8 +45,19 @@ public enum RouteProviderFailure: Error, Equatable, Sendable {
 /// Throw `RouteProviderFailure.notSupported` when the server cannot provide routes at all, a
 /// `CommuteProviderFailure` for network and service failures (the model retries the transient
 /// kinds), and honor task cancellation.
+///
+/// `routeAnswer(from:to:)` adds the traffic reading the backend may send with the route. It has
+/// a default that answers the plain route with no reading, so an implementation without
+/// traffic needs only `route(from:to:)`. The model asks through `routeAnswer(from:to:)`.
 public protocol RouteProviding: Sendable {
     func route(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteGeometry
+    func routeAnswer(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteAnswer
+}
+
+extension RouteProviding {
+    public func routeAnswer(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteAnswer {
+        RouteAnswer(geometry: try await route(from: origin, to: destination), traffic: nil)
+    }
 }
 
 /// What the Map shows between home and campus.

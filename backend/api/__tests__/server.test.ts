@@ -256,6 +256,52 @@ describe('POST /verdict', () => {
     });
   });
 
+  describe('the traffic level', () => {
+    it('is null with no live data', async () => {
+      const body = (await post(serverWith(), trip)).json();
+      assert.ok('traffic' in body);
+      assert.equal(body.traffic, null);
+    });
+
+    it('is null when the live feed gives none', async () => {
+      const app = buildServer({
+        providers: {
+          baseline: clearing,
+          live: new FakeLiveProvider({
+            available: true,
+            extraMinutes: 5,
+            incidents: [],
+          }),
+        },
+        now: () => NOW,
+      });
+      assert.equal((await post(app, trip)).json().traffic, null);
+    });
+
+    it("is the live feed's reading when it has one", async () => {
+      const traffic = {
+        level: 'moderate' as const,
+        liveMinutes: 60,
+        freeFlowMinutes: 48,
+        checkedAt: '2026-10-21T14:58:00.000Z',
+        source: 'tomtom' as const,
+      };
+      const app = buildServer({
+        providers: {
+          baseline: clearing,
+          live: new FakeLiveProvider({
+            available: true,
+            extraMinutes: 5,
+            incidents: [],
+            traffic,
+          }),
+        },
+        now: () => NOW,
+      });
+      assert.deepEqual((await post(app, trip)).json().traffic, traffic);
+    });
+  });
+
   describe('validation', () => {
     const cases: Array<[string, unknown]> = [
       ['a missing destination', { origin: trip.origin }],
@@ -446,7 +492,51 @@ describe('POST /route', () => {
       distanceMiles: 41.5,
       source: 'tomtom',
       fallback: false,
+      traffic: null,
     });
+  });
+
+  it('sends the traffic level the service read with the path', async () => {
+    const traffic = {
+      level: 'heavy' as const,
+      liveMinutes: 75,
+      freeFlowMinutes: 48,
+      checkedAt: NOW.toISOString(),
+      source: 'tomtom' as const,
+    };
+    const body = (
+      await ask(
+        withPaths(
+          serving({
+            points: straight(3),
+            distanceMiles: 41.5,
+            source: 'tomtom',
+            traffic,
+          }),
+        ),
+      )
+    ).json();
+    assert.deepEqual(body.traffic, traffic);
+  });
+
+  it('sends a null traffic level when the service read none', async () => {
+    for (const traffic of [undefined, null]) {
+      const body = (
+        await ask(
+          withPaths(
+            serving({
+              points: straight(3),
+              distanceMiles: 40,
+              source: 'osrm',
+              fallback: true,
+              traffic,
+            }),
+          ),
+        )
+      ).json();
+      assert.ok('traffic' in body);
+      assert.equal(body.traffic, null);
+    }
   });
 
   it('asks for the trip it was given', async () => {

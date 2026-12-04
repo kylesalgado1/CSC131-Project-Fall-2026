@@ -21,6 +21,13 @@ public struct MapScreen: View {
     @State private var cameraPosition: MapCameraPosition
     @State private var styleChoice: MapStyleChoice = .standard
     @State private var showsBothPlaces = true
+    /// The map camera's heading in degrees, so the route's vehicle keeps pointing along the
+    /// road when the map is rotated.
+    @State private var cameraHeading: Double = 0
+    /// The route vehicle's side. With the `Spacing.xs` padding and its circle it is about 22
+    /// points across at the default text size, the old circled car glyph's footprint, and it
+    /// grows with Dynamic Type like that caption glyph did.
+    @ScaledMetric(relativeTo: .caption) private var vehicleSide: CGFloat = 14
     /// Current instant from the injected clock, refreshed at each whole minute while the Map
     /// tab is on screen. `nil` until the first tick.
     @State private var now: Date?
@@ -95,8 +102,13 @@ public struct MapScreen: View {
                 MapPolyline(coordinates: route.points.map(\.locationCoordinate))
                     .stroke(Color.accentColor, lineWidth: 4)
                 Annotation(MapRouteText.annotation(for: route), coordinate: (route.middlePoint ?? home.coordinate.midpoint(to: campus.coordinate)).locationCoordinate, anchor: .center) {
-                    Image(systemName: "car.fill")
-                        .font(.caption.weight(.bold))
+                    // The supplied vehicle art faces north; it is turned to the road's
+                    // direction at the middle point, less the camera's own rotation.
+                    Image("Vehicle", bundle: .module)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: vehicleSide, height: vehicleSide)
+                        .rotationEffect(.degrees(RouteHeading.screenRotation(bearing: RouteHeading.middleBearing(of: route.points), cameraHeading: cameraHeading)))
                         .padding(Spacing.xs)
                         .background(.thinMaterial, in: Circle())
                         .accessibilityHidden(true)
@@ -121,6 +133,7 @@ public struct MapScreen: View {
         .onMapCameraChange(frequency: .onEnd) { context in
             let visible = Self.coordinateRegion(context.region)
             showsBothPlaces = visible.contains(home.coordinate) && visible.contains(campus.coordinate)
+            cameraHeading = context.camera.heading
         }
         .accessibilityIdentifier(AccessibilityID.mapView)
         .accessibilityLabel("Map with \(PlaceRole.home.title.lowercased()) \(home.name) and \(PlaceRole.campus.title.lowercased()) \(campus.name), \(MapRouteText.mapLineDescription(for: model.routeState))")
@@ -147,7 +160,7 @@ public struct MapScreen: View {
                 now: now ?? model.currentDate(),
                 formatter: OccurrenceFormatter(calculator: model.weekCalculator, locale: locale)
             )
-            MapPlacesCard(model: model, showsBothPlaces: showsBothPlaces) {
+            MapPlacesCard(model: model, showsBothPlaces: showsBothPlaces, now: now ?? model.currentDate()) {
                 fit(model.places)
             }
         }
@@ -162,6 +175,8 @@ public struct MapScreen: View {
 
     /// Refreshes `now` at each whole minute and re-plans leave-home times, which starts a
     /// calculation for any occurrence that entered the horizon and refreshes stale estimates.
+    /// It also asks for the route again once its traffic reading is older than
+    /// `TrafficReading.lifetime` (`refreshTrafficIfDue(at:)`).
     /// Cancelled when the tab is hidden, so nothing ticks in the background.
     @MainActor
     private func runClock() async {
@@ -169,6 +184,7 @@ public struct MapScreen: View {
             let instant = model.currentDate()
             now = instant
             model.refreshDepartures()
+            model.refreshTrafficIfDue(at: instant)
             let second = model.weekCalculator.calendar.component(.second, from: instant)
             do {
                 try await Task.sleep(for: .seconds(max(1, 60 - second)))

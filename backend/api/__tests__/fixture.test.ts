@@ -144,6 +144,43 @@ describe('the fixture server', () => {
     assert.equal(body.verdict.action, 'leave_later');
     assert.equal(body.verdict.recommended.driveMinutes, 25);
     assert.equal(body.verdict.generatedAt, START.toISOString());
+    // Live conditions start off, so there is no traffic level.
+    assert.ok('traffic' in body);
+    assert.equal(body.traffic, null);
+  });
+
+  it('reads a traffic level, labelled as fixture data, only while live is on', async () => {
+    const trip = { origin: ORIGIN, destination: DESTINATION };
+    assert.equal((await post('/route', trip)).json().traffic, null);
+
+    await post('/fixture/traffic', { driveMinutes: 20 });
+    await post('/fixture/live', { available: true, extraMinutes: 10 });
+    const heavy = {
+      level: 'heavy',
+      liveMinutes: 30,
+      freeFlowMinutes: 20,
+      checkedAt: START.toISOString(),
+      source: 'fixture',
+    };
+    assert.deepEqual((await post('/verdict', trip)).json().traffic, heavy);
+    assert.deepEqual((await post('/route', trip)).json().traffic, heavy);
+
+    // It follows the fixture's clock and live delay.
+    await post('/fixture/clock', { advanceMinutes: 5 });
+    await post('/fixture/live', { available: true, extraMinutes: 4 });
+    assert.deepEqual((await post('/verdict', trip)).json().traffic, {
+      level: 'moderate',
+      liveMinutes: 24,
+      freeFlowMinutes: 20,
+      checkedAt: at(5),
+      source: 'fixture',
+    });
+    await post('/fixture/live', { available: true });
+    assert.equal((await post('/route', trip)).json().traffic.level, 'light');
+
+    await post('/fixture/live', { available: false });
+    assert.equal((await post('/verdict', trip)).json().traffic, null);
+    assert.equal((await post('/route', trip)).json().traffic, null);
   });
 
   it('follows the traffic and the live conditions it is given', async () => {

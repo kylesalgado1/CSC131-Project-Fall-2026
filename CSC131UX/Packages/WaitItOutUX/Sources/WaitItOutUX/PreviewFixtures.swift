@@ -314,6 +314,50 @@ extension WaitItOutModel {
         return (now, states)
     }
 
+    /// Every traffic indicator state for the lighting gallery, judged at the preview clock:
+    /// the three live levels, a fixture reading, and the neutral cases (a reading past its
+    /// lifetime, none reported, no route, the demo). Preview use only; nothing here talks to a
+    /// backend.
+    static func previewTrafficStatuses(now: Date = PreviewClock.now) -> [(title: String, status: TrafficStatus)] {
+        let route = RouteState.route(RouteGeometry(
+            points: [CommutePlaces.sample.home.coordinate, CommutePlaces.sample.campus.coordinate],
+            distanceMiles: 12.4,
+            sourceLabel: "TomTom",
+            isFallback: false,
+            isFixture: false
+        ))
+        let checked = now.addingTimeInterval(-2 * 60)
+        let timeStyle = Date.FormatStyle(timeZone: PreviewClock.zone).hour().minute()
+        func status(_ reading: TrafficReading?, receivedAt: Date? = now, live: Bool = true, state: RouteState = route) -> TrafficStatus {
+            TrafficStatus.make(reading: reading, receivedAt: receivedAt, now: now, usesLiveBackend: live, routeState: state, timeText: { timeStyle.format($0) })
+        }
+        func reading(_ level: TrafficLevel, _ live: Double, fixture: Bool = false) -> TrafficReading {
+            TrafficReading(level: level, liveMinutes: live, freeFlowMinutes: 30, checkedAt: checked, isFixture: fixture)
+        }
+        return [
+            ("Light", status(reading(.light, 32))),
+            ("Moderate", status(reading(.moderate, 38))),
+            ("Heavy", status(reading(.heavy, 48))),
+            ("Fixture", status(reading(.moderate, 38, fixture: true))),
+            ("Out of date", status(reading(.heavy, 48), receivedAt: now.addingTimeInterval(-TrafficReading.lifetime))),
+            ("None reported", status(nil)),
+            ("No route", status(reading(.light, 32), state: .loading)),
+            ("Demo", status(nil, live: false, state: .schematic))
+        ]
+    }
+
+    /// Every departure signal for the lighting gallery, with what produces it. Preview use only.
+    static func previewDepartureSignals() -> [(title: String, signal: DepartureSignal)] {
+        [
+            ("Wait (more than 10 min before)", .wait),
+            ("Prepare (10 min before, held after)", .prepare),
+            ("Leave (backend says leave now)", .leave),
+            ("Loading or refreshing", .neutral(.checking)),
+            ("Kept after a failed refresh", .neutral(.outOfDate)),
+            ("Error, unavailable, not yet plannable", .neutral(.unavailable))
+        ]
+    }
+
     /// The preview week: Sun 2026-10-25 to Sat 2026-10-31, Pacific.
     static func previewWeek(now: Date = PreviewClock.now, timeZone: TimeZone = PreviewClock.zone) -> WeekInterval {
         WeekCalculator(timeZone: timeZone).week(containing: now)

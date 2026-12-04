@@ -9,6 +9,8 @@ struct MapPlacesCard: View {
     let model: WaitItOutModel
     /// True when the last camera position showed both pins.
     let showsBothPlaces: Bool
+    /// Instant from the Map's minute tick, so an old traffic reading turns neutral on time.
+    let now: Date
     let onFit: () -> Void
 
     @Environment(\.locale) private var locale
@@ -25,6 +27,7 @@ struct MapPlacesCard: View {
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(AccessibilityID.mapSchematicNote)
+            TrafficStatusRow(status: trafficStatus, identifier: AccessibilityID.mapTraffic)
             Text(statusText)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -93,6 +96,21 @@ struct MapPlacesCard: View {
         let distance = Measurement(value: meters, unit: UnitLength.meters)
             .formatted(.measurement(width: .abbreviated, usage: .road).locale(locale))
         return MapRouteText.schematicNote(distance: distance)
+    }
+
+    /// The traffic level that came with the route, neutral whenever there is no current one.
+    private var trafficStatus: TrafficStatus {
+        let timeStyle = Date.FormatStyle(locale: locale, calendar: model.weekCalculator.calendar, timeZone: model.weekCalculator.timeZone)
+            .hour()
+            .minute()
+        return TrafficStatus.make(
+            reading: model.routeTraffic,
+            receivedAt: model.routeTrafficReceivedAt,
+            now: now,
+            usesLiveBackend: model.usesLiveBackend,
+            routeState: model.routeState,
+            timeText: { timeStyle.format($0) }
+        )
     }
 
     private var statusText: String {

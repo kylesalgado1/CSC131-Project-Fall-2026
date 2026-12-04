@@ -323,6 +323,7 @@ export function buildServer({
         distanceMiles: path.distanceMiles,
         source: path.source ?? 'unknown',
         fallback: path.fallback === true,
+        traffic: path.traffic ?? null,
       };
     },
   );

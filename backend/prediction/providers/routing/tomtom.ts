@@ -78,6 +78,12 @@ export interface TomTomRoute {
   /** Travel time with no traffic at all. */
   noTrafficMinutes: number;
   /**
+   * True when TomTom itself gave the no-traffic time. When it did not,
+   * `noTrafficMinutes` repeats `travelMinutes`, which is no basis for a
+   * traffic level.
+   */
+  noTrafficReported?: boolean;
+  /**
    * With a departure time: the typical time for that day and hour, from
    * historical traffic. Without one: the time with traffic right now.
    */
@@ -228,6 +234,7 @@ function parseRoute(body: TomTomResponse): TomTomRoute {
     noTrafficMinutes:
       (summary.noTrafficTravelTimeInSeconds ?? summary.travelTimeInSeconds) /
       60,
+    noTrafficReported: typeof summary.noTrafficTravelTimeInSeconds === 'number',
     travelMinutes: summary.travelTimeInSeconds / 60,
     historicMinutes:
       summary.historicTrafficTravelTimeInSeconds === undefined
