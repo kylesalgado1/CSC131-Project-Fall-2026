@@ -365,3 +365,71 @@ struct WireDepartedResponse: Decodable, Sendable {
 struct WireRevisionConflict: Decodable, Sendable {
     let revision: Int?
 }
+
+/// GET /places response: `{ places: [{ id, name, address, lat, lng }] }`. Every field is
+/// optional here; `BackendPlaceSearch` drops an entry it cannot use instead of failing the
+/// whole answer.
+struct WirePlacesResponse: Decodable, Sendable {
+    struct Place: Decodable, Sendable {
+        let id: String?
+        let name: String?
+        let address: String?
+        let lat: Double?
+        let lng: Double?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, address, lat, lng
+        }
+
+        init(id: String?, name: String?, address: String?, lat: Double?, lng: Double?) {
+            self.id = id
+            self.name = name
+            self.address = address
+            self.lat = lat
+            self.lng = lng
+        }
+
+        /// Lenient per field: a value of the wrong type reads as missing.
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try? container.decodeIfPresent(String.self, forKey: .id)
+            name = try? container.decodeIfPresent(String.self, forKey: .name)
+            address = try? container.decodeIfPresent(String.self, forKey: .address)
+            lat = try? container.decodeIfPresent(Double.self, forKey: .lat)
+            lng = try? container.decodeIfPresent(Double.self, forKey: .lng)
+        }
+    }
+
+    let places: [Place]
+
+    private enum CodingKeys: String, CodingKey {
+        case places
+    }
+
+    init(places: [Place]) {
+        self.places = places
+    }
+
+    /// The list is required; an entry that is not an object reads as an empty entry, which the
+    /// mapper drops.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var list = try container.nestedUnkeyedContainer(forKey: .places)
+        var places: [Place] = []
+        while !list.isAtEnd {
+            if let place = try? list.decode(Place.self) {
+                places.append(place)
+            } else {
+                // Skips the unreadable entry so the next one can be read.
+                _ = try? list.decode(SkippedValue.self)
+                places.append(Place(id: nil, name: nil, address: nil, lat: nil, lng: nil))
+            }
+        }
+        self.places = places
+    }
+
+    /// Decodes and discards any one JSON value.
+    private struct SkippedValue: Decodable {
+        init(from decoder: any Decoder) throws {}
+    }
+}

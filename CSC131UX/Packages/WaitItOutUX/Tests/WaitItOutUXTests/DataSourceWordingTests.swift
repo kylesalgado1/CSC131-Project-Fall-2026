@@ -50,6 +50,15 @@ final class DataSourceWordingTests: XCTestCase {
 
         let withoutService = DataSourceWording.footer(usesLiveBackend: true, remindersEnabled: true, monitorsTrips: false, hasDefaultAddress: true)
         XCTAssertEqual(withoutService, recommendations, "Without a monitoring service no trip and no push token is sent")
+
+        // The Map's place search sends what is typed and the trip's other end, so the list says so.
+        let searching = DataSourceWording.footer(usesLiveBackend: true, remindersEnabled: false, monitorsTrips: true, hasDefaultAddress: true, searchesPlaces: true)
+        XCTAssertEqual(searching, "For a recommendation the app sends the home and campus coordinates and your ideal arrival to the team backend. There is no account, and your location is never read. The Map's driving route is requested with the same two coordinates. Searching for a place from the Map's From and To bar sends the text typed there, cut to 100 characters, and the coordinates of the trip's other end, so nearby places come first. Leave the server address empty to use this app's built-in address.")
+        XCTAssertEqual(
+            DataSourceWording.footer(usesLiveBackend: false, remindersEnabled: false, monitorsTrips: true, hasDefaultAddress: true, searchesPlaces: true),
+            DataSourceWording.footer(usesLiveBackend: false, remindersEnabled: false, monitorsTrips: true, hasDefaultAddress: true),
+            "The demo sends nothing and searches nothing"
+        )
     }
 
     func testTheDemoFooterSaysNothingIsSent() {
@@ -73,11 +82,7 @@ final class DataSourceWordingTests: XCTestCase {
             "Each reminder is due at the calculated leave-home time of a saved trip in the next 7 days and follows every change to activities, estimates, and settings. This prototype shows reminders only as previews inside the app: it asks for no notification permission and delivers nothing in the background. The team's notification service will be integrated later."
         )
         XCTAssertEqual(
-            DataSourceWording.placesNote(usesLiveBackend: false),
-            "Coordinates are typed in decimal degrees; no location permission, address search, or network lookup is used. A change recalculates every leave-home time."
-        )
-        XCTAssertEqual(
-            DataSourceWording.coordinateEntryNote(usesLiveBackend: false),
+            DataSourceWording.coordinateEntryNote(usesLiveBackend: false, searchesPlaces: false),
             "No location permission, address search, or network lookup is used."
         )
     }
@@ -90,18 +95,29 @@ final class DataSourceWordingTests: XCTestCase {
             "Asks the team backend to watch your upcoming trips and to try to alert you when it is time to leave"
         )
         XCTAssertEqual(
-            DataSourceWording.placesNote(usesLiveBackend: true),
-            "Coordinates are typed in decimal degrees; no location permission or address search is used. Both coordinates are sent to the team backend to plan each trip, and a change asks it for every leave-home time again."
+            DataSourceWording.coordinateEntryNote(usesLiveBackend: true, searchesPlaces: true),
+            "No location permission is used. To find a place by name or address instead, cancel to go back to the place search. With live data the coordinates are sent to the team backend to plan your trips."
         )
         XCTAssertEqual(
-            DataSourceWording.coordinateEntryNote(usesLiveBackend: true),
-            "No location permission or address search is used. With live data the coordinates are sent to the team backend to plan your trips."
+            DataSourceWording.coordinateEntryNote(usesLiveBackend: true, searchesPlaces: false),
+            "No location permission is used. With live data the coordinates are sent to the team backend to plan your trips."
+        )
+        XCTAssertEqual(
+            DataSourceWording.coordinateEntryNote(usesLiveBackend: false, searchesPlaces: true),
+            DataSourceWording.coordinateEntryNote(usesLiveBackend: false, searchesPlaces: false),
+            "The demo never searches"
+        )
+        XCTAssertEqual(
+            PlaceSearchText.sourceNote,
+            "Places come from the team backend's place search, which receives the text typed here. Both places' coordinates are sent to the team backend to plan each trip, and a change asks it for every leave-home time again."
         )
         let live = [
             saved,
+            DataSourceWording.coordinateEntryNote(usesLiveBackend: true, searchesPlaces: false),
+            info.dataDisclosure(usesLiveBackend: true, searchesPlaces: true),
             DataSourceWording.remindersToggleHint(usesLiveBackend: true),
-            DataSourceWording.placesNote(usesLiveBackend: true),
-            DataSourceWording.coordinateEntryNote(usesLiveBackend: true),
+            PlaceSearchText.sourceNote,
+            DataSourceWording.coordinateEntryNote(usesLiveBackend: true, searchesPlaces: true),
             DataSourceWording.remindersFooter(usesLiveBackend: true, monitorsTrips: true, limits: .fallback),
             DataSourceWording.remindersFooter(usesLiveBackend: true, monitorsTrips: false, limits: .fallback),
             info.stepDescription(usesLiveBackend: true),
@@ -150,8 +166,12 @@ final class DataSourceWordingTests: XCTestCase {
         let step = info.stepDescription(usesLiveBackend: true)
         XCTAssertEqual(step, "Live data mode: activities and settings are saved on this device; each leave-home time is the team backend's traffic-based recommendation for your ideal arrival; with leave-home reminders on, the server monitors your upcoming trips and tries to alert you. The Demo data mode under Data source brings back the standalone demo.")
         let disclosure = info.dataDisclosure(usesLiveBackend: true)
-        XCTAssertEqual(disclosure, "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. Home and campus are the coordinates set in Settings; no device location, address lookup, or account is used. Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE.")
-        for sentence in [step, disclosure] {
+        XCTAssertEqual(disclosure, "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. Home and campus are coordinates typed from the Map; no device location, address lookup, or account is used. Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE.")
+        let searching = info.dataDisclosure(usesLiveBackend: true, searchesPlaces: true)
+        XCTAssertEqual(searching, "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. Home and campus are set from the Map: picked from the team backend's place search, which receives the text typed there, or typed as coordinates; no device location or account is used. Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE.")
+        XCTAssertFalse(searching.contains("address lookup"), "The place search is an address lookup")
+        XCTAssertEqual(info.dataDisclosure(usesLiveBackend: false, searchesPlaces: true), info.dataDisclosure)
+        for sentence in [step, disclosure, searching] {
             XCTAssertFalse(sentence.contains("demo content"), sentence)
             XCTAssertFalse(sentence.contains("No live traffic"), sentence)
             XCTAssertFalse(sentence.contains("no notification permission"), sentence)

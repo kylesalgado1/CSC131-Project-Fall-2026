@@ -28,10 +28,14 @@ public struct PrototypeInfo: Equatable, Sendable {
 
     /// The data disclosure for the data mode in use. The demo text is the prototype's own;
     /// with the live backend nothing claims "no network", "no live traffic", or "no
-    /// notification permission".
-    public func dataDisclosure(usesLiveBackend: Bool) -> String {
+    /// notification permission", and the Map's place search is mentioned only when the host
+    /// composed one (`searchesPlaces`).
+    public func dataDisclosure(usesLiveBackend: Bool, searchesPlaces: Bool = false) -> String {
         guard usesLiveBackend else { return dataDisclosure }
-        return "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. Home and campus are the coordinates set in Settings; no device location, address lookup, or account is used. Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE."
+        let places = searchesPlaces
+            ? "Home and campus are set from the Map: picked from the team backend's place search, which receives the text typed there, or typed as coordinates; no device location or account is used."
+            : "Home and campus are coordinates typed from the Map; no device location, address lookup, or account is used."
+        return "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. " + places + " Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE."
     }
 
     /// Reads the display name and version from an app bundle's Info dictionary, with safe

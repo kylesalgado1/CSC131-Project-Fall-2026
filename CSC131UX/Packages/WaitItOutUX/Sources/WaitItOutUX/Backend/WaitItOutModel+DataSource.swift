@@ -134,5 +134,7 @@ extension WaitItOutModel {
         syncDraftDeparture()
         reconcileReminders(force: true)
         restartRoute()
+        // A search running against the old source is never answered under the new one.
+        cancelPlaceSearch()
     }
 }

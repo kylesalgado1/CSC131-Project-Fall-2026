@@ -1,24 +1,25 @@
 import Foundation
 
-/// Home and campus (step 0006). Both are typed `CommutePlace` values in `UserPreferences`,
-/// entered in Settings without location permission, geocoding, or network access.
+/// Home and campus (step 0006). Both are `CommutePlace` values in `UserPreferences`, typed as
+/// coordinates from the Map's From and To bar or, in Live mode, picked from the team backend's
+/// place search (`choosePlace`); no location permission is used.
 ///
 /// Every trip goes from home to campus. Activities store a copy of their destination; one
 /// whose destination id is the campus id (`sampleCampus.destinationID`) always resolves to
 /// the campus currently set, so editing the campus re-points every campus activity without
 /// rewriting storage. Any change recalculates every leave-home time and the editor's preview.
 extension WaitItOutModel {
-    /// Home and campus as set in Settings.
+    /// Home and campus as last set on the Map.
     public var places: CommutePlaces {
         preferences.places
     }
 
-    /// The labeled sample pair "Reset to sample locations" restores.
+    /// The labeled sample pair `resetPlacesToSample()` restores.
     public var samplePlaces: CommutePlaces {
         CommutePlaces.sample(home: sampleHome, campus: sampleCampus)
     }
 
-    /// True when `role` still holds its labeled sample value, so Settings and the Map mark it SAMPLE.
+    /// True when `role` still holds its labeled sample value, so the Map marks it SAMPLE.
     public func isSamplePlace(_ role: PlaceRole) -> Bool {
         places[role] == samplePlaces[role]
     }
@@ -26,6 +27,17 @@ extension WaitItOutModel {
     /// True when both places are the labeled samples.
     public var usesSamplePlaces: Bool {
         places == samplePlaces
+    }
+
+    /// Settings' Prototype information value for home and campus: which of the two are still
+    /// the labeled samples, so one changed place is not reported as both.
+    public var placesSummary: String {
+        switch (isSamplePlace(.home), isSamplePlace(.campus)) {
+        case (true, true): return "Sample locations"
+        case (false, false): return "Your own places"
+        case (false, true): return "Your own home, sample campus"
+        case (true, false): return "Sample home, your own campus"
+        }
     }
 
     /// The campus every activity goes to, as currently set.
@@ -39,7 +51,7 @@ extension WaitItOutModel {
         destination.id == sampleCampus.destinationID ? campusDestination : destination
     }
 
-    /// Settings place editor: validates the typed name and coordinates and applies them.
+    /// Place editor: validates the typed name and coordinates and applies them.
     /// Returns every issue and changes nothing when the input is unusable.
     @discardableResult
     public func applyPlaceInput(_ input: PlaceInput, for role: PlaceRole) -> [PlaceIssue] {

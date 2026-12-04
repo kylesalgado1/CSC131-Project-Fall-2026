@@ -108,6 +108,30 @@ final class LiveModeUITests: XCTestCase {
         }
     }
 
+    /// The To row opens the backend's place search. With the server unreachable the search
+    /// says so and offers Try Again, nothing is listed, and the coordinate editor stays offered.
+    func testPlaceSearchSaysWhenTheBackendCannotBeReached() throws {
+        let campusRow = element("map.place.campus")
+        XCTAssertTrue(campusRow.waitForExistence(timeout: 10), "The To row is at the top of the Map")
+        XCTAssertTrue(campusRow.label.hasPrefix("To, Campus:"), campusRow.label)
+        campusRow.tap()
+
+        let field = element("placeSearch.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "The place search opens")
+        field.tap()
+        field.typeText("sac state")
+
+        let failed = element("placeSearch.status", where: NSPredicate(format: "label CONTAINS %@", "could not be reached"))
+        XCTAssertTrue(failed.waitForExistence(timeout: 15), "The search says the backend could not be reached")
+        XCTAssertTrue(app.buttons["placeSearch.retry"].exists, "A failed search offers Try Again")
+        XCTAssertFalse(element("placeSearch.result.0").exists, "Nothing is listed without an answer")
+        XCTAssertTrue(app.buttons["placeSearch.coordinates"].exists, "Coordinates can still be entered")
+
+        app.buttons["placeSearch.cancel"].tap()
+        XCTAssertTrue(campusRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(campusRow.label.contains("Sample campus"), "Nothing changed: \(campusRow.label)")
+    }
+
     // MARK: - Navigation
 
     private func openTab(_ name: String) {
@@ -180,7 +204,8 @@ final class LiveModeUITests: XCTestCase {
 /// that server does not answer, so the ordinary UI test run never needs it and never touches a
 /// network beyond this machine.
 ///
-/// These two tests are the documented exception to two rules the other UI tests follow (see
+/// The two alert tests (the recommendation test and the closed-app test; not the place search
+/// test) are the documented exception to two rules the other UI tests follow (see
 /// AGENTS.md, "Host rules"):
 /// - They turn leave-home alerts on, because registering with the server and sending the trips
 ///   is what they check. Allowing notifications makes the app register with the system's push
@@ -428,6 +453,44 @@ final class FixtureBackendEndToEndUITests: XCTestCase {
             address.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
             address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count) + "\n")
         }
+    }
+
+    /// Searching the fixture server's place search and picking a result makes it the
+    /// destination. The fixture knows only the short names in `backend/places/aliases.ts`.
+    func testSearchingTheBackendSetsTheDestination() throws {
+        let campusRow = element("map.place.campus")
+        XCTAssertTrue(campusRow.waitForExistence(timeout: 15))
+        campusRow.tap()
+
+        let field = element("placeSearch.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("sac state")
+
+        let result = element("placeSearch.result.0")
+        XCTAssertTrue(result.waitForExistence(timeout: 15), "The backend's result is listed")
+        XCTAssertTrue(result.label.contains("Sacramento State"), result.label)
+        result.tap()
+
+        let chosen = element("map.place.campus", where: NSPredicate(format: "label CONTAINS %@", "Sacramento State"))
+        XCTAssertTrue(chosen.waitForExistence(timeout: 10), "The To row shows the chosen place")
+        XCTAssertFalse(element("placeSearch.sheet").exists, "Choosing closes the search")
+        XCTAssertFalse(chosen.label.contains("sample location"), "A chosen place is not labeled SAMPLE")
+
+        // Settings has no places section, so the same search puts the sample back.
+        chosen.tap()
+        let current = element("placeSearch.current", where: NSPredicate(format: "label CONTAINS %@", "Sacramento State"))
+        XCTAssertTrue(current.waitForExistence(timeout: 10), "The search names the current destination")
+        let useSample = element("placeSearch.useSample")
+        XCTAssertTrue(useSample.waitForExistence(timeout: 10), "A chosen place can be put back to the sample")
+        if !useSample.isHittable {
+            // The keyboard covers the lower rows until the list is scrolled.
+            element("placeSearch.sheet").swipeUp()
+        }
+        useSample.tap()
+        let restored = element("map.place.campus", where: NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Sample campus", "sample location"))
+        XCTAssertTrue(restored.waitForExistence(timeout: 10), "The To row shows the labeled sample campus again")
+        XCTAssertFalse(element("placeSearch.sheet").exists, "Use Sample closes the search")
     }
 
     // MARK: - Navigation

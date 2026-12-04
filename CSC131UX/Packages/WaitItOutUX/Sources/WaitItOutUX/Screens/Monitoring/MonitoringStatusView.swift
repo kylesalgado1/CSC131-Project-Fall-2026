@@ -93,6 +93,7 @@ struct MonitoringStatusView: View {
                 .font(.footnote)
                 .foregroundStyle(Self.isQuiet(presentation.kind) ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabelElement(presentation.status)
                 .accessibilityIdentifier(AccessibilityID.monitoring(identifierPrefix, .status))
         }
     }

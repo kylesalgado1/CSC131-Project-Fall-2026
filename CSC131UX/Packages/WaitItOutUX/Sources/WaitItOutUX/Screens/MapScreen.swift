@@ -1,26 +1,42 @@
 import MapKit
 import SwiftUI
 
-/// Map tab (step 0006). Built around the saved next campus trip: the next-trip card shows the
+/// Map tab (step 0006). The From and To bar across the top shows the trip's start (home) and
+/// destination (campus); with the team backend each row opens the backend's place search, so
+/// both ends can be typed and picked. Built around the saved next campus trip: the next-trip card shows the
 /// event, the ideal arrival, the read-only leave-home time, the test drive duration, and the
-/// estimate's source and age. Home and campus from Settings appear as pins joined by a dashed
+/// estimate's source and age. Home and campus appear as pins joined by a dashed
 /// line labeled as a schematic connection, never a driving route, and the camera fits both.
-/// An always-visible "Demo estimate" label sits in the navigation bar while the test provider
+/// An always-visible "Demo estimate" label sits in the From and To bar while the test provider
 /// is in use, and a plain "Team backend" label takes its place while the team backend is (stage
 /// S3). In the demo no location permission, routing, geocoding, or traffic data is
 /// involved. With the live backend, a driving route the backend supplied replaces the dashed
 /// line, drawn solid and labeled with its source; until one arrives, and whenever it cannot be
 /// loaded, the dashed line and its schematic labels stay. The cards are plain SwiftUI, so the
-/// trip summary stays when map tiles cannot load without a network connection.
+/// trip summary stays when map tiles cannot load without a network connection. On an iPhone
+/// in landscape, too short for a bar above and a panel below, both move into one scrolling
+/// column beside the map.
 @MainActor
 public struct MapScreen: View {
     let model: WaitItOutModel
 
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var cameraPosition: MapCameraPosition
     @State private var styleChoice: MapStyleChoice = .standard
     @State private var showsBothPlaces = true
+    /// Where the user left the map after moving it, or `nil` while the camera is the app's own
+    /// fit. While it is set no automatic fit runs. A turn between portrait and landscape builds
+    /// the map again, and a user-positioned camera holds no region to start from, so this
+    /// camera is given back to the new map.
+    @State private var userCamera: MapCamera?
+    /// The From and To bar's height with its padding, so the panel is sized to the room left.
+    @State private var tripBarHeight: CGFloat = 0
+    /// The From or To row whose place search is open (team backend).
+    @State private var searchingRole: PlaceRole?
+    /// The From or To row whose coordinate editor is open (Demo data mode).
+    @State private var editingRole: PlaceRole?
     /// The map camera's heading in degrees, so the route's vehicle keeps pointing along the
     /// road when the map is rotated.
     @State private var cameraHeading: Double = 0
@@ -41,32 +57,51 @@ public struct MapScreen: View {
     public var body: some View {
         NavigationStack {
             GeometryReader { proxy in
+                let isShort = verticalSizeClass == .compact
+                let isWide = proxy.size.width > proxy.size.height
                 map
-                    .safeAreaInset(edge: .bottom) {
-                        cards(maxHeight: proxy.size.height * 0.6)
-                    }
-            }
-            .navigationTitle("Map")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if model.usesTestCommute {
-                    ToolbarItem(placement: .topBarLeading) {
-                        DemoEstimateLabel(scenario: model.testCommuteScenario)
-                    }
-                } else if model.usesLiveBackend {
-                    ToolbarItem(placement: .topBarLeading) {
-                        LiveDataLabel()
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Picker("Map style", selection: $styleChoice) {
-                        ForEach(MapStyleChoice.allCases) { choice in
-                            Text(choice.title).tag(choice)
+                    // A turn between portrait and landscape builds the map again, so it frames
+                    // the pins into its new free area as at launch. Reusing the map instead,
+                    // MapKit keeps the old center through the turn, and a fit applied during
+                    // it can leave the pins under the cards or off screen. Keyed on the shape,
+                    // not the size class, because an iPad turn keeps its size classes.
+                    .id(isWide)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if !isShort {
+                            topBar(maxHeight: proxy.size.height * Self.tripBarHeightFraction)
                         }
                     }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier(AccessibilityID.mapStylePicker)
-                }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if !isShort {
+                            panel(maxHeight: Self.panelMaxHeight(height: proxy.size.height, tripBar: tripBarHeight))
+                        }
+                    }
+                    .safeAreaInset(edge: .leading, spacing: 0) {
+                        if isShort {
+                            sideColumn(width: min(Self.sideColumnWidth, proxy.size.width * 0.5))
+                        }
+                    }
+                    .onChange(of: isWide) { _, _ in
+                        // The map was just built again for the turn; a map the user moved goes
+                        // back to where they left it rather than to MapKit's default view of
+                        // the world.
+                        if let userCamera {
+                            cameraPosition = .camera(userCamera)
+                        }
+                    }
+            }
+            // The search sheet's keyboard must not shrink the map underneath it: a camera fitted
+            // into that smaller area would stay too far out once the keyboard is gone.
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .navigationTitle("Map")
+            .toolbar(.hidden, for: .navigationBar)
+            // A place picked in a sheet is framed again once the sheet is gone and the map has
+            // its full size back. A sheet cancelled over a map the user moved leaves it alone.
+            .sheet(item: $searchingRole, onDismiss: fitAfterSheet) { role in
+                PlaceSearchView(model: model, role: role)
+            }
+            .sheet(item: $editingRole, onDismiss: fitAfterSheet) { role in
+                PlaceEditorView(model: model, role: role)
             }
             .task {
                 await runClock()
@@ -84,6 +119,40 @@ public struct MapScreen: View {
                 // A route that arrived or changed is brought into view whole.
                 fit(model.places)
             }
+        }
+    }
+
+    /// After the place search or editor closes: a picked place already cleared `userCamera`
+    /// with its own fit, so this frames it again with the map at full size; a cancel over a
+    /// map the user moved changes nothing.
+    private func fitAfterSheet() {
+        guard userCamera == nil else { return }
+        fit(model.places)
+    }
+
+    /// The most of the height left under the From and To bar that the trip panel takes before
+    /// it scrolls, so the map between them stays large enough to read.
+    static let panelHeightFraction: CGFloat = 0.58
+    /// The most of the screen's height the From and To bar takes before it scrolls, which only
+    /// happens at the largest text sizes.
+    static let tripBarHeightFraction: CGFloat = 0.4
+    /// The landscape column's widest width; it never takes more than half the screen.
+    static let sideColumnWidth: CGFloat = 360
+
+    /// The trip panel's cap for a Map `height` points tall whose From and To bar takes
+    /// `tripBar` points: a share of what is left, so the bar and the panel together never
+    /// cover the map.
+    static func panelMaxHeight(height: CGFloat, tripBar: CGFloat) -> CGFloat {
+        max(0, height - tripBar) * panelHeightFraction
+    }
+
+    /// A From or To row was tapped: the backend's place search with the team backend, the
+    /// coordinate editor otherwise (the Demo data mode looks nothing up).
+    private func edit(_ role: PlaceRole) {
+        if model.canSearchPlaces {
+            searchingRole = role
+        } else {
+            editingRole = role
         }
     }
 
@@ -126,6 +195,17 @@ public struct MapScreen: View {
             }
         }
         .mapStyle(styleChoice.mapStyle)
+        .onGeometryChange(for: MapFreeArea.self) { proxy in
+            MapFreeArea(size: proxy.size, insets: proxy.safeAreaInsets)
+        } action: { _ in
+            // The free area between the cards changed shape: a rotation (which moves the bar
+            // and the panel in several layout passes) or a card growing or shrinking. A camera
+            // framed for the old area would leave the pins under the cards or off screen, so
+            // while it is still the app's own fit it follows; once the user has moved the map,
+            // it stays where they put it.
+            guard userCamera == nil, !cameraPosition.positionedByUser else { return }
+            fit(model.places)
+        }
         .mapControls {
             MapCompass()
             MapScaleView()
@@ -134,43 +214,103 @@ public struct MapScreen: View {
             let visible = Self.coordinateRegion(context.region)
             showsBothPlaces = visible.contains(home.coordinate) && visible.contains(campus.coordinate)
             cameraHeading = context.camera.heading
+            if cameraPosition.positionedByUser {
+                userCamera = context.camera
+            }
         }
         .accessibilityIdentifier(AccessibilityID.mapView)
         .accessibilityLabel("Map with \(PlaceRole.home.title.lowercased()) \(home.name) and \(PlaceRole.campus.title.lowercased()) \(campus.name), \(MapRouteText.mapLineDescription(for: model.routeState))")
     }
 
-    /// The trip and places cards, capped so the map stays visible; they scroll when larger,
-    /// for example at accessibility text sizes.
-    private func cards(maxHeight: CGFloat) -> some View {
-        ViewThatFits(in: .vertical) {
-            cardStack
-            ScrollView {
-                cardStack
-            }
+    private var tripBar: some View {
+        MapTripBar(model: model, styleChoice: $styleChoice) { role in
+            edit(role)
         }
-        .frame(maxWidth: 560, maxHeight: max(160, maxHeight), alignment: .bottom)
-        .padding(.horizontal, Spacing.lg)
+    }
+
+    /// The From and To bar above the map, as tall as it needs up to `maxHeight`, scrolling
+    /// beyond that, which only the largest accessibility text sizes need. The padding is inside
+    /// the scroll view so the bar's shadow is not cut off.
+    private func topBar(maxHeight: CGFloat) -> some View {
+        CappedScrollView(maxHeight: maxHeight) {
+            tripBar
+                .frame(maxWidth: 560)
+                .padding(.horizontal, Spacing.md)
+                .padding(.top, Spacing.xs)
+                .padding(.bottom, Spacing.md)
+                .frame(maxWidth: .infinity)
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            tripBarHeight = height
+        }
+    }
+
+    /// The trip panel: the next trip, then the route, in one floating card. As tall as it
+    /// needs up to `maxHeight`, so the map stays visible; it scrolls inside the card when
+    /// larger, for example at accessibility text sizes.
+    private func panel(maxHeight: CGFloat) -> some View {
+        CappedScrollView(maxHeight: maxHeight) {
+            panelContent
+        }
+        .floatingCard()
+        .frame(maxWidth: 560)
+        .padding(.horizontal, Spacing.md)
         .padding(.bottom, Spacing.sm)
     }
 
-    private var cardStack: some View {
-        VStack(spacing: Spacing.md) {
+    /// iPhone landscape: the From and To bar and the trip panel in one column beside the map,
+    /// scrolling together, since the screen is too short for one above and one below.
+    private func sideColumn(width: CGFloat) -> some View {
+        ScrollView {
+            VStack(spacing: Spacing.sm) {
+                tripBar
+                panelContent
+                    .floatingCard()
+            }
+            .padding(Spacing.sm)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width)
+    }
+
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: Spacing.md) {
             NextTripCard(
                 model: model,
                 now: now ?? model.currentDate(),
                 formatter: OccurrenceFormatter(calculator: model.weekCalculator, locale: locale)
             )
+            Divider()
             MapPlacesCard(model: model, showsBothPlaces: showsBothPlaces, now: now ?? model.currentDate()) {
                 fit(model.places)
             }
         }
+        .padding(Spacing.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func fit(_ places: CommutePlaces) {
+        let fitted = Self.reapplied(Self.fittedCamera(for: places, route: model.routeState.geometry, fallback: model.sampleCampus), over: cameraPosition)
         withAnimation {
-            cameraPosition = Self.fittedCamera(for: places, route: model.routeState.geometry, fallback: model.sampleCampus)
+            cameraPosition = fitted
         }
+        userCamera = nil
         showsBothPlaces = true
+    }
+
+    /// `fitted`, or when it equals `current` the same region with a span larger by one part in
+    /// a million. An equal camera position is dropped as no change, so without this a fit
+    /// after the map's free area changed shape (a rotation, the bar or the panel resizing)
+    /// would keep the camera framed for the old area. The difference is far below a pixel.
+    static func reapplied(_ fitted: MapCameraPosition, over current: MapCameraPosition) -> MapCameraPosition {
+        guard fitted == current, let region = fitted.region else { return fitted }
+        let factor = 1 + 1e-6
+        return .region(MKCoordinateRegion(
+            center: region.center,
+            span: MKCoordinateSpan(latitudeDelta: region.span.latitudeDelta * factor, longitudeDelta: region.span.longitudeDelta * factor)
+        ))
     }
 
     /// Refreshes `now` at each whole minute and re-plans leave-home times, which starts a
@@ -231,6 +371,14 @@ enum MapStyleChoice: String, CaseIterable, Identifiable {
         }
     }
 
+    var systemImage: String {
+        switch self {
+        case .standard: return "map"
+        case .hybrid: return "map.fill"
+        case .imagery: return "globe.americas.fill"
+        }
+    }
+
     var mapStyle: MapStyle {
         switch self {
         case .standard: return .standard(elevation: .flat)
@@ -267,4 +415,34 @@ enum MapStyleChoice: String, CaseIterable, Identifiable {
 #Preview("Map - large text") {
     MapScreen(model: .preview(activities: WaitItOutModel.previewSampleActivities()))
         .environment(\.dynamicTypeSize, .accessibility3)
+}
+
+/// Its content at the content's own height, up to `maxHeight`, and a scroll view beyond that.
+/// A `frame(maxHeight:)` would not do: it stretches to the cap even around a shorter content,
+/// which would push the Map's bar down and shrink the map.
+@MainActor
+private struct CappedScrollView<Content: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    @State private var contentHeight: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            content()
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    contentHeight = height
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: max(0, min(contentHeight, maxHeight)))
+    }
+}
+
+/// The map's size and the insets of its free area, which a camera fit depends on.
+private struct MapFreeArea: Equatable {
+    let size: CGSize
+    let insets: EdgeInsets
 }

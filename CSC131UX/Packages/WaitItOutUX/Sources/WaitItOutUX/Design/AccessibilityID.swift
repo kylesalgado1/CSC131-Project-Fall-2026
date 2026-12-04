@@ -88,7 +88,7 @@ public enum AccessibilityID {
     /// The next-trip card's lit departure signal (wait, prepare, leave, or neutral), a combined
     /// element placed just before the departure rows.
     public static let mapNextTripSignal = "map.nextTripSignal"
-    /// The places card's lit traffic level, a combined element.
+    /// The route section's lit traffic level, a combined element.
     public static let mapTraffic = "map.traffic"
     public static let settingsTestCommuteField = "settings.testCommuteField"
     public static let settingsTestCommuteStepper = "settings.testCommuteStepper"
@@ -114,14 +114,12 @@ public enum AccessibilityID {
         case notes
     }
 
-    // Step 0006: the Map's places and demo label, home and campus settings, the place editor,
-    // and the Prototype testing scenarios. `MapScenarioUITests` repeats these strings.
+    // Step 0006: the Map's places and demo label, the place editor, and the Prototype testing
+    // scenarios. `MapScenarioUITests` repeats these strings.
     public static let mapDemoEstimateLabel = "map.demoEstimateLabel"
     public static let mapPlacesCard = "map.placesCard"
     public static let mapSchematicNote = "map.schematicNote"
     public static let mapNextTripSimulation = "map.nextTripSimulation"
-    public static let mapOpenSettings = "map.openSettings"
-    public static let settingsResetPlaces = "settings.resetPlaces"
     public static let settingsTestScenarioDescription = "settings.testScenarioDescription"
     public static let settingsResetTesting = "settings.resetTesting"
     public static let placeEditorSheet = "placeEditor.sheet"
@@ -134,14 +132,27 @@ public enum AccessibilityID {
     public static let placeEditorCancel = "placeEditor.cancel"
     public static let placeEditorSave = "placeEditor.save"
 
-    /// `settings.place.home` and `settings.place.campus`: the rows that open the place editor.
-    public static func settingsPlace(_ role: PlaceRole) -> String {
-        "settings.place." + role.rawValue
-    }
-
-    /// `map.place.home` and `map.place.campus`: the Map card's place lines.
+    /// `map.place.home` and `map.place.campus`: the From and To rows at the top of the Map,
+    /// which open the place search (Live) or the coordinate editor (Demo).
     public static func mapPlace(_ role: PlaceRole) -> String {
         "map.place." + role.rawValue
+    }
+
+    // The Map's From and To bar and its place search (live backend).
+    public static let mapTripBar = "map.tripBar"
+    public static let placeSearchSheet = "placeSearch.sheet"
+    public static let placeSearchField = "placeSearch.field"
+    public static let placeSearchStatus = "placeSearch.status"
+    public static let placeSearchRetry = "placeSearch.retry"
+    public static let placeSearchCurrent = "placeSearch.current"
+    public static let placeSearchCoordinates = "placeSearch.coordinates"
+    /// Puts the labeled sample back for the row being searched; shown only when it is not the sample.
+    public static let placeSearchUseSample = "placeSearch.useSample"
+    public static let placeSearchCancel = "placeSearch.cancel"
+
+    /// `placeSearch.result.0`, `.1`, ...: the listed places, in the backend's order.
+    public static func placeSearchResult(_ index: Int) -> String {
+        "placeSearch.result." + String(index)
     }
 
     /// `settings.testScenario.normal`, `.slow`, `.unavailable`, `.error`.

@@ -122,7 +122,7 @@ struct ActivityEditorView: View {
         } header: {
             Text("Activity")
         } footer: {
-            Text("Every activity goes to the campus set in Settings under Home and campus, and the leave-home time is calculated for the trip from home.")
+            Text("Every activity goes to the campus, the To place at the top of the Map, and the leave-home time is calculated for the trip from home.")
         }
     }
 

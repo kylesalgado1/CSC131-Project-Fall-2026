@@ -54,7 +54,7 @@ in `docs/BACKEND_INTEGRATION.md`.
   say "Sample", loaded and cleared solely by the explicit Settings actions. Never seed them
   on launch.
 - New activities default to `WaitItOutModel.campusTimeZone` and `campusDestination` (the campus
-  id with the campus set in Settings; step 0006); keep `timeZoneIdentifier` on every activity.
+  id with the campus set on the Map; step 0006); keep `timeZoneIdentifier` on every activity.
 
 ## Calendar rules (from step 0003)
 - Compute every on-grid position through `DayTimelineLayout` (offsets, hour rows, clipping),
@@ -151,7 +151,14 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Home and campus are `CommutePlace` values (valid by construction) in `UserPreferences.places`.
   Parse typed text only through `PlaceInput` (strict decimal degrees) and change places only
   through the model's `applyPlaceInput(_:for:)`, `setPlace(_:for:)`, and `resetPlacesToSample()`,
-  which persist the preferences and recalculate. No location permission, geocoding, or network lookup.
+  which persist the preferences and recalculate. No location permission. The only lookup is the
+  team backend's place search from the Map's From and To bar (see "Place search rules").
+- Since 2026-12-03 home and campus are set only from the Map's From and To bar: Settings has no
+  places section. A row opens the place search (team backend) or the coordinate editor (Demo);
+  the search sheet offers "Enter Coordinates Instead" and, for a place that is not the labeled
+  sample, "Use Sample Home|Campus"; the editor offers "Use Sample". Do not add place controls
+  back to Settings. Settings' Prototype information only reports `placesSummary` ("Sample
+  locations", "Your own places", or which one of the two is still the sample).
 - Campus activities (destination id `sampleCampus.destinationID`, `demo-campus`) resolve
   through `resolvedDestination(_:)` when a request is made and when a screen shows them. Never
   rewrite stored destinations when the campus changes; the stored copy is a snapshot.
@@ -176,14 +183,33 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Keep the schematic labels ("Schematic line, not a route" on the map, "schematic connection,
   not a driving route" in the places card), the "Demo estimate" label, and the TEST DATA and
   SAMPLE badges. Real route geometry may replace the `MapPolyline` input only when a provider
-  supplies it (see `docs/COMMUTE_ESTIMATION.md`). Keep the trip summary in plain SwiftUI cards
-  in the bottom inset so it survives missing tiles.
-- Settings section order is Appearance, Sample schedule, Prototype information, Home and
-  campus, then Prototype testing last, because the launch UI tests read the top sections
-  without scrolling. Add new sections below the existing ones.
+  supplies it (see `docs/COMMUTE_ESTIMATION.md`). Keep the trip summary in plain SwiftUI in the
+  bottom inset so it survives missing tiles: since 2026-12-03 the next trip and the route
+  section (`MapPlacesCard`) share one floating panel capped at `MapScreen.panelHeightFraction`
+  of the height left under the From and To bar (`MapTripBar`, top inset, itself capped at
+  `MapScreen.tripBarHeightFraction`, both scrolling when larger), and the navigation bar is
+  hidden on the Map. In a compact vertical size class (iPhone landscape) the bar and the panel
+  move into one scrolling leading column, `MapScreen.sideColumnWidth` wide at most. At
+  accessibility text sizes the bar's rows stack so the place name wraps. The bar and the panel
+  are as tall as their content up to their caps (`CappedScrollView`); never wrap them in
+  `frame(maxHeight:)`, which stretches to the cap.
+- Camera follow-up: while the camera is the app's own fit, the Map fits again whenever the free
+  area between the cards changes (`MapFreeArea`). Once the user moves the map, `userCamera`
+  keeps where they left it and no automatic fit runs until a place, the route, or Show Both
+  fits again; closing the search or editor sheet fits again only while `userCamera` is `nil`
+  (`fitAfterSheet`). A turn between portrait and landscape rebuilds the map (`.id` on whether
+  the map is wider than tall, not on the size class, which an iPad turn keeps) and gives it
+  `userCamera` back when there is one. A fit equal to the current position goes through
+  `MapScreen.reapplied`, because an equal `MapCameraPosition` is dropped.
+- Settings section order is Appearance, Sample schedule, Prototype information, Leave-home
+  reminders, Saved data, Data source (only with a live backend), then Prototype testing last,
+  because the launch UI tests read the top sections without scrolling. Add new sections below
+  the existing ones. (The Home and campus section that followed Prototype information was
+  removed on 2026-12-03.)
 - Keep the step 0006 identifiers: `map.demoEstimateLabel`, `map.placesCard`,
-  `map.place.home|campus`, `map.schematicNote`, `map.nextTripSimulation`, `map.openSettings`,
-  `map.demoStatus`, `map.recenterButton`, `settings.place.home|campus`, `settings.resetPlaces`,
+  `map.place.home|campus` (the From and To rows since 2026-12-03), `map.schematicNote`,
+  `map.nextTripSimulation`,
+  `map.demoStatus`, `map.recenterButton`,
   `settings.testScenario.<normal|slow|unavailable|error>`, `settings.testScenarioDescription`,
   `settings.resetTesting`, and `placeEditor.sheet|name|latitude|longitude|issue|useSample|cancel|save`.
   `MapScenarioUITests` repeats them.
@@ -227,14 +253,51 @@ in `docs/BACKEND_INTEGRATION.md`.
   `ReminderPreview` and `ReminderGap` case.
 - The failure simulation exists only in `PreviewReminderScheduler` and is changed only through
   `setSimulatesReminderFailure(_:)` and `resetPrototypeTesting()`; views only label it.
-- Settings section order is now Appearance, Sample schedule, Prototype information, Home and
-  campus, Leave-home reminders, Saved data, Data source (stage S3, only when the host passed a
-  `LiveBackend`), then Prototype testing last (only in the Demo data mode).
+- Settings section order is now Appearance, Sample schedule, Prototype information, Leave-home
+  reminders, Saved data, Data source (stage S3, only when the host passed a `LiveBackend`),
+  then Prototype testing last (only in the Demo data mode). Home and campus followed
+  Prototype information until 2026-12-03; places are now set only on the Map.
 - Keep the step 0007 identifiers: `settings.remindersToggle`, `settings.reminderFailureToggle`,
   the reminder parts `<prefix>.time|title|message|disclosure|status|retry` under `reminders`
   (Settings) and `map.reminder` (Map card), `settings.storageIssue`, `settings.storageRetry`,
   `settings.storageStartOver`, `settings.storageMessage`, and `settings.storageLocation`.
   `PersistenceReminderUITests` repeats them.
+
+## Place search rules (2026-12-03)
+- The Map's From (home) and To (campus) rows open `PlaceSearchView` only while
+  `canSearchPlaces` (live backend in use and a `PlaceSearching` composed as
+  `LiveBackend.placeSearch`; the host composes `BackendPlaceSearch`). Otherwise they open the
+  coordinate editor: the Demo data mode never looks anything up.
+- Searches go only through `searchPlaces(_:for:debounce:)`, `retryPlaceSearch()`, and
+  `cancelPlaceSearch()`; a pick only through `choosePlace(_:for:)`, which ends the search and
+  calls `setPlace`. Only the result's name and coordinate are stored, so the settings file keeps
+  its keys. `placeSearch` is never stored. Requests wait `placeSearchDebounce` (350 ms, the team
+  app's value) inside their task, need `PlaceSearchQuery.minimumLength` (3) characters, are
+  ranked near the trip's other end, and are token-guarded: an answer for older text, another
+  field, or another source is dropped. `debounce: .zero` (the keyboard's Search key) sends a
+  request still in its pause at once. `dataSourceDidChange()` cancels the search.
+- Cut the query only with `PlaceSearchQuery.bounded`: at most 100 Unicode scalars, between
+  whole characters, because the backend's schema counts code points.
+- `BackendClient.places(query:near:)` is GET /places with a strictly percent-encoded query
+  (`BackendClient.url(base:path:query:)`), `lat` and `lng` both or neither. A 503
+  `search_unavailable` or a 404 without `not_found` is `PlaceSearchFailure.notSupported`, and
+  a 400 is `.refused` (neither offers Try Again); a 502 `search_unavailable` is a transient
+  server failure. Words live in `PlaceSearchText` and `MapTripBarText` and are tested. Wording
+  that mentions the search (`DataSourceWording.coordinateEntryNote`,
+  `PrototypeInfo.dataDisclosure`) takes `searchesPlaces: model.canSearchPlaces`, so a host
+  without a `PlaceSearching` never offers one.
+- The Map ignores the keyboard safe area and re-fits after the search or editor sheet closes,
+  so a camera is never fitted into the space the keyboard left; a sheet cancelled over a map
+  the user moved leaves the map where it is.
+- The Data source footer lists what is sent; with `searchesPlaces: model.canSearchPlaces` it
+  also names the place search (the typed text and the trip's other end). Keep it complete.
+- Try Again is offered for a failed search only when it can help
+  (`placeSearchCanBeRetried(after:)`): never for `PlaceSearchFailure` or a missing address.
+- Identifiers: `map.tripBar`, `map.stylePicker` (now the map style menu in the bar),
+  `placeSearch.sheet|field|status|retry|current|coordinates|useSample|cancel`, and
+  `placeSearch.result.<index>`. `LiveModeUITests` and `FixtureBackendEndToEndUITests` (both in
+  `LiveModeUITests.swift`) repeat every `placeSearch` identifier; no UI test reads
+  `map.tripBar` or `map.stylePicker` yet.
 
 ## Handoff rules (from step 0008)
 - `docs/TEAM_INTEGRATION.md` is the team handoff. Keep it in step with the real public API:
@@ -462,7 +525,7 @@ in `docs/BACKEND_INTEGRATION.md`.
   `BackendConnection.resolve` (through `model.backendConnection`) for the Settings status row,
   `TripPresentationStep.resolve` (through `model.tripPresentationStep`) for the Calendar's
   notification sheet, and `DataSourceWording` / `PrototypeInfo.stepDescription(usesLiveBackend:)`
-  / `dataDisclosure(usesLiveBackend:)` for every sentence that would otherwise claim "nothing
+  / `dataDisclosure(usesLiveBackend:searchesPlaces:)` for every sentence that would otherwise claim "nothing
   leaves this device", "no network", or an in-app preview. The Demo wording is pinned byte for
   byte; do not edit it.
 - In Live mode the reminders section and the Map card show `MonitoringStatusView`; in the Demo
@@ -482,8 +545,9 @@ in `docs/BACKEND_INTEGRATION.md`.
 - The Calendar consumes `tripToPresent` on appear, on change, and when the schedule loads or
   the editor closes; it presents only while no editor session is open and clears the request
   only after the sheet is set or the trip no longer exists.
-- The Map toolbar shows `LiveDataLabel` in Live mode exactly where `DemoEstimateLabel` sits in
-  the Demo data mode; never both. Its words are "Team backend": they name where the answers
+- The Map's From and To bar (the navigation bar is hidden on the Map since 2026-12-03) shows
+  `LiveDataLabel` in Live mode exactly where `DemoEstimateLabel` sits in the Demo data mode;
+  never both. Its words are "Team backend": they name where the answers
   come from and must stay true for fixture, historical, and missing data alike, so do not
   word the label after the data's freshness.
 - A failure to register with the push service on this device goes into
@@ -520,7 +584,8 @@ in `docs/BACKEND_INTEGRATION.md`.
   third-party service.
 - The one exception is opt-in: `FixtureBackendEndToEndUITests` (in `LiveModeUITests.swift`)
   runs against the backend's fixture server on this machine and is skipped unless that server
-  answers on `127.0.0.1:3100` (`npm run serve:fixture` in `backend/`). Its two tests turn
+  answers on `127.0.0.1:3100` (`npm run serve:fixture` in `backend/`). Its two alert tests
+  (`testBackendRecommendationReachesTheMapAndTripsReachTheServer` and the closed-app test) turn
   leave-home alerts on and allow notifications, because registering and synchronizing is what
   they check, so the app registers with the system's push service as any user's would; no
   test sends anything through that service (the closed-app test's alert is put on the

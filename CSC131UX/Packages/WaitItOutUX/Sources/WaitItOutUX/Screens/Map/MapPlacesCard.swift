@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The Map's home and campus summary (step 0006): both places in words, the schematic-line
-/// legend (or the driving route's source when the live backend supplied one), whether the
-/// camera shows both pins, and the fit action. Everything here is text, so
-/// it stays readable when map tiles cannot load without a network connection.
+/// The Map's route section (step 0006), under the next trip in the trip panel: the
+/// schematic-line legend (or the driving route's source and length when the live backend
+/// supplied one), the traffic level, whether the camera shows both pins, and the fit action.
+/// The two places themselves are in the From and To bar at the top of the Map. Everything
+/// here is text, so it stays readable when map tiles cannot load without a network connection.
 @MainActor
 struct MapPlacesCard: View {
     let model: WaitItOutModel
@@ -17,15 +18,26 @@ struct MapPlacesCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text("Home and campus")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(PlaceRole.allCases) { role in
-                placeLine(role)
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+                Text("Route")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: Spacing.sm)
+                Button(action: onFit) {
+                    Label("Show Both", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                // The spoken name keeps the visible words, so Voice Control's "Tap Show Both" works.
+                .accessibilityInputLabels(["Show Both", "Show Home and Campus"])
+                .accessibilityIdentifier(AccessibilityID.mapRecenterButton)
+                .accessibilityHint("Moves the map so home and campus are both in view")
             }
             Label(schematicText, systemImage: model.routeState.geometry == nil ? "line.diagonal" : "car")
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabelElement(schematicText)
                 .accessibilityIdentifier(AccessibilityID.mapSchematicNote)
             TrafficStatusRow(status: trafficStatus, identifier: AccessibilityID.mapTraffic)
             Text(statusText)
@@ -33,58 +45,13 @@ struct MapPlacesCard: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(AccessibilityID.mapDemoStatus)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Spacing.sm) {
-                    buttons
-                }
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    buttons
-                }
-            }
         }
-        .padding(Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.mapPlacesCard)
     }
 
-    @ViewBuilder
-    private var buttons: some View {
-        Button(action: onFit) {
-            Label("Show Home and Campus", systemImage: "arrow.up.left.and.arrow.down.right")
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier(AccessibilityID.mapRecenterButton)
-        .accessibilityHint("Moves the map so both pins are in view")
-        Button {
-            model.selectedTab = .settings
-        } label: {
-            Label("Edit in Settings", systemImage: "gearshape")
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier(AccessibilityID.mapOpenSettings)
-        .accessibilityHint("Opens Settings, where home and campus are changed")
-    }
-
-    private func placeLine(_ role: PlaceRole) -> some View {
-        let place = model.places[role]
-        return HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
-            Image(systemName: role.systemImage)
-                .foregroundStyle(MapPinStyle.color(for: role))
-                .accessibilityHidden(true)
-            Text("\(role.title): \(place.name)")
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
-            if model.isSamplePlace(role) {
-                DemoBadge(text: "SAMPLE")
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(AccessibilityID.mapPlace(role))
-    }
-
-    /// The note under the places: the schematic-line legend, or, only when the live backend
+    /// The note under the Route heading: the schematic-line legend, or, only when the live backend
     /// supplied a driving route, where that route comes from and how long it is.
     private var schematicText: String {
         if let route = model.routeState.geometry {
@@ -118,7 +85,8 @@ struct MapPlacesCard: View {
     }
 }
 
-/// Pin colors shared by the map markers and the card's place lines.
+/// Pin colors shared by the map markers, the From and To bar's place icons, and the place
+/// search's rows.
 enum MapPinStyle {
     static func color(for role: PlaceRole) -> Color {
         switch role {

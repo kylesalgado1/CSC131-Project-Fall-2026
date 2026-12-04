@@ -9,6 +9,9 @@ public struct LiveBackend: Sendable {
     public let commuteEstimator: any CommuteEstimating
     /// Supplies the Map's driving route; `nil` keeps the schematic line.
     public let routeProvider: (any RouteProviding)?
+    /// Finds places by name or address for the Map's From and To fields; `nil` leaves only
+    /// the coordinate editor.
+    public let placeSearch: (any PlaceSearching)?
     /// Synchronizes trips for server-side monitoring; `nil` when monitoring is not composed.
     public let tripMonitor: (any TripMonitoring)?
     /// The server address in use, shared with the backend client.
@@ -17,11 +20,13 @@ public struct LiveBackend: Sendable {
     public init(
         commuteEstimator: any CommuteEstimating,
         routeProvider: (any RouteProviding)? = nil,
+        placeSearch: (any PlaceSearching)? = nil,
         tripMonitor: (any TripMonitoring)? = nil,
         configuration: BackendConfiguration
     ) {
         self.commuteEstimator = commuteEstimator
         self.routeProvider = routeProvider
+        self.placeSearch = placeSearch
         self.tripMonitor = tripMonitor
         self.configuration = configuration
     }

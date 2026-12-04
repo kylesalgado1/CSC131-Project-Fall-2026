@@ -224,7 +224,7 @@ struct DepartureSignalRow: View {
     }
 }
 
-/// The places card's traffic row: the lit traffic light and its words, one accessibility element.
+/// The route section's traffic row: the lit traffic light and its words, one accessibility element.
 struct TrafficStatusRow: View {
     let status: TrafficStatus
     let identifier: String

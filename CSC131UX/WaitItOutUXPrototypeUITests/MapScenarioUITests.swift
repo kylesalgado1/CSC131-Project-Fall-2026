@@ -2,8 +2,8 @@ import XCTest
 
 /// Step 0006: the Map's demo label, home and campus pins summary, and schematic-line label;
 /// switching the deterministic Prototype testing scenarios (Try Again only for Error, automatic
-/// recalculation otherwise, and Reset); and editing home with inline validation and a reset to
-/// the labeled samples.
+/// recalculation otherwise, and Reset); and editing home from the Map's From row with inline
+/// validation, then putting the labeled sample back.
 ///
 /// Identifier strings mirror `AccessibilityID` in the WaitItOutUX package because a UI test
 /// cannot import it. The app runs with an en_US locale and the sample campus time zone, so the
@@ -81,12 +81,13 @@ final class MapScenarioUITests: XCTestCase {
         wait(for: [expectation(for: normal, evaluatedWith: leaveHome)], timeout: 15)
     }
 
-    func testHomeEditorValidatesAndResetRestoresTheSample() throws {
-        app.tabBars.firstMatch.buttons["Settings"].tap()
-        let homeRow = revealSettingsElement(app.buttons["settings.place.home"])
-        XCTAssertTrue(homeRow.label.contains("sample data"), homeRow.label)
+    func testHomeEditorValidatesAndUseSampleRestoresIt() throws {
+        // Home is set from the From row at the top of the Map; Settings has no places section.
+        let homeRow = element("map.place.home")
+        XCTAssertTrue(homeRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(homeRow.label.contains("sample location"), homeRow.label)
         homeRow.tap()
-        XCTAssertTrue(element("placeEditor.sheet").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("placeEditor.sheet").waitForExistence(timeout: 10), "The demo opens the coordinate editor from the From row")
 
         let latitude = app.textFields["placeEditor.latitude"]
         XCTAssertTrue(latitude.waitForExistence(timeout: 10))
@@ -103,17 +104,19 @@ final class MapScenarioUITests: XCTestCase {
         app.buttons["placeEditor.save"].tap()
         assertGone(element("placeEditor.sheet"))
 
-        let updated = revealSettingsElement(app.buttons["settings.place.home"])
-        XCTAssertTrue(updated.label.contains("UI test home"), updated.label)
-        XCTAssertFalse(updated.label.contains("sample data"), "A user value is not labeled SAMPLE")
+        let renamed = NSPredicate(format: "label CONTAINS %@", "UI test home")
+        wait(for: [expectation(for: renamed, evaluatedWith: homeRow)], timeout: 10)
+        XCTAssertFalse(homeRow.label.contains("sample location"), "A user value is not labeled SAMPLE")
 
-        let reset = revealSettingsElement(app.buttons["settings.resetPlaces"])
-        XCTAssertTrue(reset.isEnabled)
-        reset.tap()
-        let restored = revealSettingsElement(app.buttons["settings.place.home"])
-        let isSample = NSPredicate(format: "label CONTAINS %@", "Sample home")
-        wait(for: [expectation(for: isSample, evaluatedWith: restored)], timeout: 10)
-        XCTAssertFalse(reset.isEnabled, "Nothing to reset once the samples are back")
+        homeRow.tap()
+        let useSample = app.buttons["placeEditor.useSample"]
+        XCTAssertTrue(useSample.waitForExistence(timeout: 10), "A user value can be put back to the sample")
+        useSample.tap()
+        XCTAssertTrue(app.buttons["placeEditor.save"].isEnabled)
+        app.buttons["placeEditor.save"].tap()
+        assertGone(element("placeEditor.sheet"))
+        let isSample = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Sample home", "sample location")
+        wait(for: [expectation(for: isSample, evaluatedWith: homeRow)], timeout: 10)
     }
 
     // MARK: - Helpers

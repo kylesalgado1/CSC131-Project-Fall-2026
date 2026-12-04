@@ -79,12 +79,12 @@ public struct PlaceValidationError: Error, Equatable, Sendable {
     }
 }
 
-/// A named WGS-84 point set in Settings: the user's home or campus (step 0006).
+/// A named WGS-84 point: the user's home or campus (step 0006).
 ///
 /// Valid by construction, like `CommuteDuration`: the name is nonempty after trimming and the
 /// coordinate is finite and in range, so the model, the Map, and every `CommuteRequest` can
-/// rely on it. Values are typed in Settings; no location permission, geocoding, or network
-/// lookup is involved.
+/// rely on it. Values are typed as coordinates from the Map's From and To bar or, in Live mode,
+/// picked from the team backend's place search on the Map; no location permission is involved.
 public struct CommutePlace: Hashable, Sendable, Codable {
     /// Trimmed, never empty.
     public let name: String

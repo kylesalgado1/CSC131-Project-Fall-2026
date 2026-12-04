@@ -6,7 +6,7 @@ import WaitItOutUX
 ///
 /// There are two compositions, chosen once per launch by `BackendLaunchOptions`:
 /// - **Live (the normal flow).** The team backend answers leave-home times, supplies the Map's
-///   route, and monitors trips for alerts. The simulated commute provider and the in-app
+///   route, finds places for the Map's From and To fields, and monitors trips for alerts. The simulated commute provider and the in-app
 ///   reminder previews are still composed, but only for the explicit Demo data mode the user
 ///   can choose under Settings, Data source.
 /// - **Standalone demo.** With `WAIT_IT_OUT_DATA_MODE=demo` in the environment (every UI test
@@ -56,7 +56,8 @@ enum AppDependencies {
             // alerts and the model leaves this adapter alone (docs/REMINDERS.md).
             reminderScheduler: PreviewReminderScheduler(),
             weekCalculator: WeekCalculator(calendar: .autoupdatingCurrent),
-            // Labeled demo locations; Settings shows them as SAMPLE until the user edits them.
+            // Labeled demo locations; the Map's From and To bar shows them as SAMPLE until the
+            // user changes them.
             sampleCampus: .demoCampus,
             sampleHome: .demoHome,
             prototypeInfo: PrototypeInfo(infoDictionary: infoDictionary),
@@ -84,6 +85,7 @@ enum AppDependencies {
         let backend = LiveBackend(
             commuteEstimator: BackendCommuteProvider(client: client, clock: clock, monitoredTrips: session),
             routeProvider: BackendRouteProvider(client: client),
+            placeSearch: BackendPlaceSearch(client: client),
             tripMonitor: session,
             configuration: configuration
         )

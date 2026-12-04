@@ -1,8 +1,9 @@
 import Foundation
 
-/// Words of the Settings sections that depend on where the data comes from: the "Data source"
-/// section itself, and the sentences elsewhere in Settings that would otherwise claim "nothing
-/// leaves this device", "no network", or an in-app preview while the team backend is in use.
+/// Words that depend on where the data comes from: the Settings "Data source" section itself,
+/// and the sentences elsewhere in Settings and in the Map's coordinate editor that would
+/// otherwise claim "nothing leaves this device", "no network", or an in-app preview while the
+/// team backend is in use.
 /// Pure, so both wordings are tested; the demo wording is the prototype's original text,
 /// unchanged.
 public enum DataSourceWording {
@@ -40,8 +41,9 @@ public enum DataSourceWording {
     /// What the "Data source" section says is sent. With the live backend: the request fields,
     /// the monitored trips and the push details while leave-home alerts are on, and that there
     /// is no account. In the Demo data mode: that nothing is sent for the simulated values.
-    /// `monitorsTrips` is false when the host composed no monitoring service.
-    public static func footer(usesLiveBackend: Bool, remindersEnabled: Bool, monitorsTrips: Bool, hasDefaultAddress: Bool) -> String {
+    /// `monitorsTrips` is false when the host composed no monitoring service, and
+    /// `searchesPlaces` (`canSearchPlaces`) is true when the Map's place search asks the backend.
+    public static func footer(usesLiveBackend: Bool, remindersEnabled: Bool, monitorsTrips: Bool, hasDefaultAddress: Bool, searchesPlaces: Bool = false) -> String {
         let address = hasDefaultAddress
             ? "Leave the server address empty to use this app's built-in address."
             : "This build has no built-in server address, so live data needs one here."
@@ -51,6 +53,9 @@ public enum DataSourceWording {
         let alertsOn = remindersEnabled && monitorsTrips
         var text = MonitoringText.dataSentFooter(remindersEnabled: alertsOn)
         text += " The Map's driving route is requested with the same two coordinates."
+        if searchesPlaces {
+            text += " Searching for a place from the Map's From and To bar sends the text typed there, cut to 100 characters, and the coordinates of the trip's other end, so nearby places come first."
+        }
         if alertsOn {
             text += " The push token is how the server reaches this device; the server is also told whether notifications are allowed, and the installation's credential is kept in this device's Keychain."
         }
@@ -87,19 +92,13 @@ public enum DataSourceWording {
         return MonitoringText.remindersFooter(limits: limits)
     }
 
-    /// The sentences of the "Home and campus" footer about how coordinates are entered and
-    /// what a change does. With the live backend the coordinates do leave the device.
-    public static func placesNote(usesLiveBackend: Bool) -> String {
-        guard usesLiveBackend else {
-            return "Coordinates are typed in decimal degrees; no location permission, address search, or network lookup is used. A change recalculates every leave-home time."
-        }
-        return "Coordinates are typed in decimal degrees; no location permission or address search is used. Both coordinates are sent to the team backend to plan each trip, and a change asks it for every leave-home time again."
-    }
-
     /// The closing sentence of the place editor's coordinates footer.
-    public static func coordinateEntryNote(usesLiveBackend: Bool) -> String {
-        usesLiveBackend
-            ? "No location permission or address search is used. With live data the coordinates are sent to the team backend to plan your trips."
-            : "No location permission, address search, or network lookup is used."
+    public static func coordinateEntryNote(usesLiveBackend: Bool, searchesPlaces: Bool) -> String {
+        guard usesLiveBackend else {
+            return "No location permission, address search, or network lookup is used."
+        }
+        return searchesPlaces
+            ? "No location permission is used. To find a place by name or address instead, cancel to go back to the place search. With live data the coordinates are sent to the team backend to plan your trips."
+            : "No location permission is used. With live data the coordinates are sent to the team backend to plan your trips."
     }
 }

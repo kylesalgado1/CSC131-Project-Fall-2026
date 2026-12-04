@@ -28,9 +28,7 @@ struct NextTripCard: View {
             .accessibilityAddTraits(.isHeader)
             content
         }
-        .padding(Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.mapNextTrip)
     }
@@ -79,18 +77,17 @@ struct NextTripCard: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             if model.usesTestCommute {
-                Label(
-                    formatter.simulationText(
-                        scenario: model.testCommuteScenario,
-                        testDuration: model.testCommuteDuration,
-                        travelTime: model.simulatedTravelTime
-                    ),
-                    systemImage: "testtube.2"
+                let simulation = formatter.simulationText(
+                    scenario: model.testCommuteScenario,
+                    testDuration: model.testCommuteDuration,
+                    travelTime: model.simulatedTravelTime
                 )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(AccessibilityID.mapNextTripSimulation)
+                Label(simulation, systemImage: "testtube.2")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabelElement(simulation)
+                    .accessibilityIdentifier(AccessibilityID.mapNextTripSimulation)
             }
             if model.usesLiveBackend {
                 if model.showsMonitoringOnMap {

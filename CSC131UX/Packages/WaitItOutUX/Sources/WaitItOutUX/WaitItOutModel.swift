@@ -79,6 +79,9 @@ public final class WaitItOutModel {
     /// When the device received the last route answer, which `routeTraffic` came with. Expiry
     /// (`TrafficReading.isExpired`) is judged from this, never from the server's stamp.
     public internal(set) var routeTrafficReceivedAt: Date?
+    /// Where the Map's place search for its From and To fields stands (live backend only).
+    /// Never stored. See `Places/WaitItOutModel+PlaceSearch.swift`.
+    public internal(set) var placeSearch: PlaceSearchState = .idle
     /// Where server-side trip monitoring stands (stage S2). Never stored. `.active` only after
     /// the server acknowledged the current trips. See `WaitItOutModel+Monitoring.swift`.
     public internal(set) var monitoringStatus: MonitoringStatus = .off
@@ -105,9 +108,9 @@ public final class WaitItOutModel {
 
     public let weekCalculator: WeekCalculator
     /// The labeled sample campus: the campus time zone, the campus destination id, and the
-    /// value "Reset to sample locations" restores.
+    /// value "Use Sample Campus" restores.
     public let sampleCampus: SampleLocation
-    /// The labeled sample home "Reset to sample locations" restores (step 0006).
+    /// The labeled sample home "Use Sample Home" restores (step 0006).
     public let sampleHome: SampleLocation
     public let prototypeInfo: PrototypeInfo
 
@@ -158,6 +161,8 @@ public final class WaitItOutModel {
     @ObservationIgnored var lastReconciledReminderPlan: ReminderPlan?
     @ObservationIgnored var routeTask: Task<Void, Never>?
     @ObservationIgnored var routeTracking = RouteTracking()
+    @ObservationIgnored var placeSearchTask: Task<Void, Never>?
+    @ObservationIgnored var placeSearchTracking = PlaceSearchTracking()
     @ObservationIgnored var monitoringTracking = MonitoringTracking()
     /// A trip a notification named before the schedule had loaded; opened right after the load.
     @ObservationIgnored var pendingTripToOpen: OccurrenceID?

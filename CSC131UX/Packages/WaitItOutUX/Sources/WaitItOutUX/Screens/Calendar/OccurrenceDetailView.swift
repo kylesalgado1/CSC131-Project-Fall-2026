@@ -10,7 +10,7 @@ import SwiftUI
 struct OccurrenceDetailView: View {
     let occurrence: ActivityOccurrence
     let formatter: OccurrenceFormatter
-    /// Where the occurrence takes place: the campus currently set in Settings for campus
+    /// Where the occurrence takes place: the campus currently set on the Map for campus
     /// activities (step 0006).
     let destinationName: String
     /// The occurrence's current leave-home state and the instant to judge it against. Read in

@@ -6,7 +6,7 @@ import Foundation
 public struct CommuteRequest: Hashable, Sendable {
     /// The occurrence the trip serves. Lets a provider correlate answers; never shown.
     public let occurrenceID: OccurrenceID
-    /// Where the trip starts: the home set in Settings (step 0006). Always a usable place.
+    /// Where the trip starts: the home set on the Map (step 0006). Always a usable place.
     public let origin: CommutePlace
     public let destination: Destination
     /// The ideal campus arrival. It already includes study, parking, and buffer time.
@@ -155,7 +155,7 @@ public struct CommuteProviderFailure: Error, Equatable, Sendable {
 
 /// The commute-estimation boundary. The prototype injects `TestCommuteProvider`; the team
 /// replaces it in its own composition root without touching the package. Every request
-/// carries the typed home origin and campus destination from Settings (step 0006), so a
+/// carries the home origin and campus destination set on the Map's From and To bar (step 0006), so a
 /// route-aware provider has what it needs without reaching into the app.
 ///
 /// Contract:
