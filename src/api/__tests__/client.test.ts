@@ -33,6 +33,7 @@ describe('fetchVerdict', () => {
   it.each([
     [400, 'bad_request'],
     [422, 'no_coverage'],
+    [429, 'rate_limited'],
     [502, 'routing_unavailable'],
     [500, 'server'],
     [503, 'server'],
@@ -73,6 +74,34 @@ describe('fetchVerdict', () => {
       }).catch((e: ApiError) => e);
       await jest.advanceTimersByTimeAsync(1001);
       expect(((await pending) as ApiError).kind).toBe('network');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the timeout active until the response body finishes', async () => {
+    jest.useFakeTimers();
+    try {
+      const fetchFn = jest.fn(
+        async (_url: unknown, init?: RequestInit) =>
+          ({
+            ok: true,
+            status: 200,
+            json: () =>
+              new Promise((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () =>
+                  reject(new Error('aborted')),
+                );
+              }),
+          } as Response),
+      );
+      const pending = fetchVerdict('http://h', request, {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        timeoutMs: 1000,
+      }).catch((error: ApiError) => error);
+      await jest.advanceTimersByTimeAsync(1001);
+      expect(await pending).toMatchObject({ kind: 'network' });
+      expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();
     }

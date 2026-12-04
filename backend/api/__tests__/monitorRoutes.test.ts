@@ -63,6 +63,9 @@ const serverAt = (
     trips: w.service,
     tickSecret: tickSecret || undefined,
     tick: w.externalTick,
+    // A test ticks many simulated minutes in one real second, which the
+    // general limit per address would turn away.
+    limits: false,
   });
   return { w, app };
 };

@@ -1,11 +1,10 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { formatDuration } from '../lib/format';
-import { VerdictSettings } from '../lib/request';
+import { COMMUTE_GOALS, MIN_SAVINGS, VerdictSettings } from '../lib/request';
 import { Chip } from './Chip';
 import { useTheme } from './theme';
 
-const MAX_WAITS = [30, 60, 90, 120, 180];
-const MIN_SAVINGS = [5, 10, 15];
+const MAX_WAITS = [15, 30, 60, 90, 120, 180];
 
 interface Props {
   settings: VerdictSettings;
@@ -38,6 +37,16 @@ export function PreferencesPanel({ settings, onChange }: Props) {
 
   return (
     <View>
+      <Group title="COMMUTE GOAL">
+        {COMMUTE_GOALS.map(({ value, label }) => (
+          <Chip
+            key={value}
+            label={label}
+            selected={(settings.goal ?? 'balance') === value}
+            onPress={() => set({ goal: value })}
+          />
+        ))}
+      </Group>
       <Group title="LONGEST I WILL WAIT">
         <Chip
           label="No limit"

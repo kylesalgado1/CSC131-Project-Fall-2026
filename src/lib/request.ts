@@ -1,7 +1,8 @@
-import { LatLng, VerdictRequest } from '../api/types';
+import { CommuteGoal, LatLng, VerdictRequest } from '../api/types';
 import { ClockTime, resolveEarliest, resolveTime } from './clockTime';
 
 export interface VerdictSettings {
+  goal?: CommuteGoal;
   /** Longest wait the user will accept. Absent for no limit. */
   maxWaitMinutes?: number;
   /** Waiting must save at least this much to be recommended. */
@@ -15,8 +16,19 @@ export interface VerdictSettings {
 }
 
 export const DEFAULT_SETTINGS: VerdictSettings = {
+  goal: 'balance',
   minSavingsMinutes: 10,
 };
+
+export const COMMUTE_GOALS: ReadonlyArray<{
+  value: CommuteGoal;
+  label: string;
+}> = [
+  { value: 'balance', label: 'Balance' },
+  { value: 'minimize_time', label: 'Less driving' },
+  { value: 'arrive_by', label: 'Arrive by' },
+];
+export const MIN_SAVINGS = [5, 10, 15] as const;
 
 /**
  * The request for a trip. A time with a chosen day means that moment. A time
@@ -39,6 +51,7 @@ export function buildRequest(
     ...(leaveBy ? { leaveBy: resolveTime(leaveBy, now).toISOString() } : {}),
     ...(earliest ? { leaveAfter: earliest.toISOString() } : {}),
     preferences: {
+      goal: settings.goal ?? 'balance',
       ...(settings.maxWaitMinutes !== undefined
         ? { maxWaitMinutes: settings.maxWaitMinutes }
         : {}),

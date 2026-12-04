@@ -477,6 +477,9 @@ export async function buildFixture(
     // The fixture's clock stands still until it is told to move, so an
     // hourly limit would never start a new hour.
     tripSyncsPerHour: Infinity,
+    // Simulated data costs no TomTom quota, and UI tests send bursts that the
+    // limits per address would turn away.
+    limits: false,
   });
 
   const tick = (): Promise<TickReport> => monitor.tick();

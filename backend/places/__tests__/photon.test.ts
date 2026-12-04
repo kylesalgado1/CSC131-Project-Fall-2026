@@ -108,6 +108,29 @@ describe('PhotonPlaces', () => {
     expect(places.map(p => p.id)).toEqual(['photon-W42']);
   });
 
+  it('marks local businesses and chains, and nothing else', async () => {
+    const at = (id: number, name: string, key: string) =>
+      feature({
+        properties: {
+          osm_id: id,
+          osm_type: 'N',
+          osm_key: key,
+          name,
+          countrycode: 'US',
+        },
+        geometry: { coordinates: [-121 - id / 100, 38] },
+      });
+    const { fetchFn } = fakePhoton([
+      at(1, 'Corner Cup', 'amenity'),
+      at(2, 'Starbucks', 'amenity'),
+      at(3, 'Cafe Way', 'highway'),
+    ]);
+    const places = await new PhotonPlaces('http://photon', fetchFn).search(
+      'cafe',
+    );
+    expect(places.map(p => p.local)).toEqual([true, false, undefined]);
+  });
+
   it('returns at most five places', async () => {
     const many = Array.from({ length: 12 }, (_, i) =>
       feature({

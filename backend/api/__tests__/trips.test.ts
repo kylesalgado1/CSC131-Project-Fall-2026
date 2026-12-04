@@ -108,13 +108,19 @@ beforeEach(async () => {
 });
 
 type Options = Partial<TripServiceDeps> &
-  Pick<ServerDeps, 'tickSecret' | 'tick' | 'trustProxy' | 'tripSyncsPerHour'>;
+  Pick<
+    ServerDeps,
+    'tickSecret' | 'tick' | 'trustProxy' | 'tripSyncsPerHour' | 'limits'
+  >;
 
 const build = ({
   tickSecret,
   tick,
   trustProxy,
   tripSyncsPerHour,
+  // These tests send bursts to check the trip routes' own limits, so the
+  // server's general limit per address is off unless a test asks for it.
+  limits = false,
   ...deps
 }: Options = {}) =>
   buildServer({
@@ -133,6 +139,7 @@ const build = ({
     tick,
     trustProxy,
     tripSyncsPerHour,
+    limits,
   });
 
 type App = ReturnType<typeof build>;
@@ -2408,5 +2415,38 @@ describe('a server built without the trip service', () => {
       // What a client takes to mean "this server predates these routes".
       assert.notEqual(res.json().error, 'not_found');
     }
+  });
+});
+
+describe('the general limit per address', () => {
+  it('covers the trip routes for a known device', async () => {
+    const app = build({ limits: { perMinute: 3, verdictPerMinute: 3 } });
+    // Registering the device is the first request.
+    const { token } = await register(app);
+    const codes: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/trips',
+        headers: bearer(token),
+      });
+      codes.push(res.statusCode);
+    }
+    assert.deepEqual(codes, [200, 200, 429]);
+  });
+
+  it('does not count a request the trip routes turn away first', async () => {
+    // The route checks the device before the limit is checked, so a request
+    // with no credential is answered 401 without being counted. (One with a
+    // well-formed but unknown credential costs a lookup, and is not counted
+    // either: the limit runs after the route's own check.)
+    const app = build({ limits: { perMinute: 1, verdictPerMinute: 1 } });
+    const codes: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      codes.push(
+        (await app.inject({ method: 'GET', url: '/trips' })).statusCode,
+      );
+    }
+    assert.deepEqual(codes, [401, 401, 401]);
   });
 });

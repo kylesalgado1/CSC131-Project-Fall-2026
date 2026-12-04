@@ -61,6 +61,32 @@ describe('GET /health', () => {
 });
 
 describe('POST /verdict', () => {
+  it('still returns a whole-minute recommendation when optional feeds never respond', async () => {
+    const app = buildServer({
+      providers: {
+        baseline: clearing,
+        live: { getAdjustment: () => new Promise(() => {}) },
+        weather: { getHourly: () => new Promise(() => {}) },
+      },
+      now: () => NOW,
+    });
+    try {
+      const res = await post(app, trip);
+      assert.equal(res.statusCode, 200);
+      const { verdict } = res.json();
+      assert.equal(verdict.action, 'wait');
+      assert.equal(verdict.waitMinutes, 60);
+      assert.equal(verdict.confidence, 'Medium');
+      assert.equal(
+        Date.parse(verdict.recommended.departAt) -
+          Date.parse(verdict.generatedAt),
+        verdict.waitMinutes * 60_000,
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
   it('returns the verdict and the slots behind it', async () => {
     const res = await post(serverWith(), {
       ...trip,
@@ -106,6 +132,16 @@ describe('POST /verdict', () => {
       assert.ok(body.verdict.deadline.marginMinutes >= 10);
     });
 
+    it('limits a just-in-time plan to the selected maximum wait', async () => {
+      const response = await post(serverWith(flat), {
+        ...trip,
+        arriveBy: inTwoHours,
+        preferences: { maxWaitMinutes: 15 },
+      });
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.json().verdict.waitMinutes, 15);
+    });
+
     it('waits only for clearing traffic when there is not', async () => {
       const body = (await post(serverWith(flat), trip)).json();
       assert.equal(body.verdict.action, 'leave_now');
@@ -123,12 +159,15 @@ describe('POST /verdict', () => {
     });
   });
 
-  it('no longer accepts the removed balance goal', async () => {
-    const response = await post(serverWith(), {
+  it('accepts Balance with the chosen minimum savings', async () => {
+    const flat = new FakeBaselineProvider(() => 35);
+    const response = await post(serverWith(flat), {
       ...trip,
-      preferences: { goal: 'balance' },
+      arriveBy: new Date(NOW.getTime() + 2 * 60 * 60_000).toISOString(),
+      preferences: { goal: 'balance', minSavingsMinutes: 15 },
     });
-    assert.equal(response.statusCode, 400);
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().verdict.action, 'leave_now');
   });
 
   it('ignores a client-supplied clock', async () => {

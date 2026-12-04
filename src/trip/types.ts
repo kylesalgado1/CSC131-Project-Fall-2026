@@ -9,6 +9,11 @@ export interface Trip {
   to?: Place;
 }
 
+export interface SavedPlace {
+  name: string;
+  place: Place;
+}
+
 export const CURRENT_LOCATION = 'Current location';
 
 export const startLabel = (start: Start): string =>

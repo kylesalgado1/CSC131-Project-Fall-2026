@@ -45,48 +45,6 @@ export function toneOf(verdict: Verdict): Tone {
   return verdict.action === 'leave_now' ? 'go' : 'wait';
 }
 
-export interface OptionView {
-  title: string;
-  /** "Leave 7:05 AM" */
-  leave: string;
-  /** "Arrive 8:12 AM" */
-  arrive: string;
-  drive: string;
-  recommended: boolean;
-}
-
-/** Leaving now and, when it differs, the recommended wait, side by side. */
-export function optionViews(
-  verdict: Verdict,
-  timeOptions?: TimeOptions,
-): OptionView[] {
-  const view = (
-    title: string,
-    option: Verdict['leaveNow'],
-    recommended: boolean,
-  ): OptionView => ({
-    title,
-    leave: `Leave ${formatTime(option.departAt, timeOptions)}`,
-    arrive: `Arrive ${formatTime(option.arriveAt, timeOptions)}`,
-    drive: `${Math.round(option.driveMinutes)} min drive`,
-    recommended,
-  });
-  if (verdict.action === 'no_rush') {
-    return []; // nothing to compare: the answer is that there is no rush
-  }
-  const now = view(
-    startsLater(verdict) ? 'Earliest' : 'Leave now',
-    verdict.leaveNow,
-    verdict.action === 'leave_now',
-  );
-  if (verdict.action === 'leave_now') {
-    return [now];
-  }
-  const title =
-    verdict.action === 'leave_later' ? 'Leave later' : headline(verdict);
-  return [now, view(title, verdict.recommended, true)];
-}
-
 /** The numbers behind a wait: minutes saved in the car and arriving later. */
 export function tradeoffLines(verdict: Verdict): string[] {
   // A planned departure hours away is not a trade of time for time.

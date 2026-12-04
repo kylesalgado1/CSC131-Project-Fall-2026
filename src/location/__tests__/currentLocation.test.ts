@@ -1,5 +1,10 @@
 import * as Location from 'expo-location';
-import { getCurrentLocation, lastKnownLocation } from '../currentLocation';
+import { Alert } from 'react-native';
+import {
+  allowLocationExplanationAgain,
+  getCurrentLocation,
+  lastKnownLocation,
+} from '../currentLocation';
 import { LocationError } from '../errors';
 
 jest.mock('expo-location', () => ({
@@ -18,6 +23,7 @@ const fix = (lat: number, lng: number) => ({
 
 beforeEach(() => {
   jest.resetAllMocks();
+  allowLocationExplanationAgain();
   mocked.requestForegroundPermissionsAsync.mockResolvedValue({
     status: 'granted',
   });
@@ -40,14 +46,54 @@ describe('getCurrentLocation', () => {
     });
   });
 
-  it('asks for permission to use location while the app is open, not always', async () => {
-    await getCurrentLocation();
-    expect(mocked.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+  it('explains the purpose before asking permission', async () => {
+    mocked.getForegroundPermissionsAsync.mockResolvedValue({
+      status: 'undetermined',
+    });
+    const alert = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, message, buttons) => {
+        expect(message).toContain('traffic service to estimate this trip');
+        expect(mocked.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+        buttons?.find(button => button.text === 'Continue')?.onPress?.();
+      });
+    try {
+      await getCurrentLocation();
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(mocked.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    } finally {
+      alert.mockRestore();
+    }
+  });
+
+  it('does not read location or show the system prompt after Use an address', async () => {
+    mocked.getForegroundPermissionsAsync.mockResolvedValue({
+      status: 'undetermined',
+    });
+    const alert = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) => {
+        buttons?.find(button => button.text === 'Use an address')?.onPress?.();
+      });
+    try {
+      expect((await problemOf(getCurrentLocation()))?.problem).toBe(
+        'not_shared',
+      );
+      expect((await problemOf(getCurrentLocation()))?.problem).toBe(
+        'not_shared',
+      );
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(mocked.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+      expect(mocked.getCurrentPositionAsync).not.toHaveBeenCalled();
+    } finally {
+      alert.mockRestore();
+    }
   });
 
   it('says so when permission is refused, in words that say what to do', async () => {
-    mocked.requestForegroundPermissionsAsync.mockResolvedValue({
+    mocked.getForegroundPermissionsAsync.mockResolvedValue({
       status: 'denied',
+      canAskAgain: false,
     });
     const error = await problemOf(getCurrentLocation());
     expect(error).toBeInstanceOf(LocationError);
