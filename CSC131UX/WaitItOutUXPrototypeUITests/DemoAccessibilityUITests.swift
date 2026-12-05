@@ -25,7 +25,7 @@ final class DemoAccessibilityUITests: XCTestCase {
     }
 
     func testLargeTextDemoKeepsTabsLabelsAndAccessibleTimeControls() throws {
-        let tabs = app.tabBars.firstMatch
+        let tabs = app.floatingTabBar
         XCTAssertTrue(tabs.waitForExistence(timeout: 10))
         XCTAssertEqual(tabs.buttons.count, 3, "Exactly three tabs")
         XCTAssertEqual(tabs.buttons.element(boundBy: 0).label, "Map")
@@ -71,7 +71,7 @@ final class DemoAccessibilityUITests: XCTestCase {
     }
 
     private func loadSampleSchedule() {
-        app.tabBars.firstMatch.buttons["Settings"].tap()
+        app.floatingTabBar.buttons["Settings"].tap()
         let load = app.buttons["settings.loadSamplesButton"]
         XCTAssertTrue(reveal(load))
         load.tap()

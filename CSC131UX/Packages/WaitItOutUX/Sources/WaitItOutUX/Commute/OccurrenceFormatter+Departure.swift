@@ -162,7 +162,7 @@ extension OccurrenceFormatter {
         case .unavailable(let reason):
             switch reason {
             case .noDestination:
-                return "This activity has no usable destination, so no leave-home time can be calculated. Check the campus in Settings under Home and campus."
+                return "This activity has no usable destination, so no leave-home time can be calculated. Check the campus, the To place at the top of the Map."
             case .noEstimate(let message):
                 return "\(message) No leave-home time is shown."
             case .activityEnded:

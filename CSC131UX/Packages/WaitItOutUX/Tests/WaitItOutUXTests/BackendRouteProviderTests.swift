@@ -154,8 +154,8 @@ final class BackendRouteProviderTests: XCTestCase {
 
     func testTheMapStatusIsTheDemoTextInDemoAndTruthfulWhenLive() {
         // Demo: the prototype's sentences, byte for byte, whatever the route state.
-        let demoInView = "Home and campus are both in view. Pins come from Settings; no device location, routing, or live traffic is used. Map tiles need a network connection; the trip summary works without them."
-        let demoPanned = "Panned away from home and campus. Pins come from Settings; no device location, routing, or live traffic is used. Map tiles need a network connection; the trip summary works without them."
+        let demoInView = "Home and campus are both in view. Pins are the home and campus shown in the From and To bar; no device location, routing, or live traffic is used. Map tiles need a network connection; the trip summary works without them."
+        let demoPanned = "Panned away from home and campus. Pins are the home and campus shown in the From and To bar; no device location, routing, or live traffic is used. Map tiles need a network connection; the trip summary works without them."
         XCTAssertEqual(MapRouteText.status(showsBothPlaces: true, usesLiveBackend: false, route: .schematic), demoInView)
         XCTAssertEqual(MapRouteText.status(showsBothPlaces: false, usesLiveBackend: false, route: .schematic), demoPanned)
 
@@ -165,7 +165,8 @@ final class BackendRouteProviderTests: XCTestCase {
             XCTAssertTrue(live.hasPrefix("Home and campus are both in view. "), live)
             XCTAssertTrue(live.contains("team backend over the network"), live)
             XCTAssertFalse(live.contains("no device location, routing, or live traffic"), "Live mode does not claim to be offline: \(live)")
-            XCTAssertTrue(live.contains("no device location is used"), live)
+            XCTAssertTrue(live.contains("Pins are the home and campus shown in the From and To bar; no device location is used."), live)
+            XCTAssertFalse(live.contains("from Settings"), "Places can also come from the Map's search: \(live)")
         }
         let withRoute = MapRouteText.status(showsBothPlaces: true, usesLiveBackend: true, route: .route(TestBackend.route()))
         XCTAssertTrue(withRoute.contains("the driving route come from the team backend"), withRoute)

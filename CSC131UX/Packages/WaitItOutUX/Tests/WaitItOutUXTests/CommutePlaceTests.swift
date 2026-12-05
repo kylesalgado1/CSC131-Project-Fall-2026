@@ -1,7 +1,7 @@
 import XCTest
 @testable import WaitItOutUX
 
-/// Step 0006: home and campus as typed in Settings. `PlaceInput` parses strict decimal degrees
+/// Step 0006: home and campus as typed in the coordinate editor (opened from the Map's From and To bar). `PlaceInput` parses strict decimal degrees
 /// and reports every issue at once in field order; `CommutePlace` is valid by construction,
 /// including when decoded; `UserPreferences` decodes tolerantly, so one unusable stored value
 /// falls back to its sample instead of failing the whole settings load.

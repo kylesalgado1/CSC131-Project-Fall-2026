@@ -3,6 +3,7 @@
  * Dates are ISO 8601 strings. Keep in step with backend/prediction/types.ts.
  */
 export type Confidence = 'High' | 'Medium' | 'Low';
+export type CommuteGoal = 'balance' | 'minimize_time' | 'arrive_by';
 
 export interface LatLng {
   lat: number;
@@ -16,6 +17,8 @@ export interface Place extends LatLng {
   name: string;
   /** The full address, to show beneath the name. */
   address: string;
+  /** True for a business not known to be a chain, false for a known chain. */
+  local?: boolean;
 }
 
 export interface VerdictRequest {
@@ -28,6 +31,7 @@ export interface VerdictRequest {
   /** ISO 8601: the earliest time the user can be on the road. */
   leaveAfter?: string;
   preferences?: {
+    goal?: CommuteGoal;
     maxWaitMinutes?: number;
     minSavingsMinutes?: number;
   };

@@ -43,6 +43,22 @@ describe('CompositePlaceSearch', () => {
     ]);
   });
 
+  it('takes the word of a source that knows a place is a chain', async () => {
+    const search = new CompositePlaceSearch([
+      source([{ ...cafe(1), local: true }]),
+      source([{ ...cafe(1), id: 'other', local: false }]),
+    ]);
+    expect(await search.search('zzz')).toEqual([{ ...cafe(1), local: false }]);
+  });
+
+  it('does not call a business a chain for being next to one', async () => {
+    const search = new CompositePlaceSearch([
+      source([{ ...cafe(1), local: true }]),
+      source([{ ...cafe(1), id: 'x', name: 'Mega Mart', local: false }]),
+    ]);
+    expect((await search.search('zzz'))[0].local).toBe(true);
+  });
+
   it('shows five at most, aliases counted', async () => {
     const search = new CompositePlaceSearch([
       source([cafe(1), cafe(2), cafe(3), cafe(4), cafe(5)]),

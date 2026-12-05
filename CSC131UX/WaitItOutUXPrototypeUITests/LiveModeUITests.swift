@@ -25,6 +25,15 @@ final class LiveModeUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        // In Live mode the Map reads the trip's start from the device's current location, so
+        // a fresh simulator asks for location access when the Map first appears.
+        addUIInterruptionMonitor(withDescription: "Location access") { alert in
+            for title in ["Allow While Using App", "Allow Once"] where alert.buttons[title].exists {
+                alert.buttons[title].tap()
+                return true
+            }
+            return false
+        }
         app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["TZ"] = "America/Los_Angeles"
@@ -43,13 +52,15 @@ final class LiveModeUITests: XCTestCase {
         XCTAssertFalse(sourceLabel.label.contains("Live data"), "Nothing is called live data while no answer has arrived: \(sourceLabel.label)")
         XCTAssertFalse(element("map.demoEstimateLabel").exists, "Nothing is labeled a demo estimate in Live mode")
 
-        let routeFailed = NSPredicate(format: "label CONTAINS %@", "The driving route could not be loaded")
-        XCTAssertTrue(
-            element("map.demoStatus", where: routeFailed).waitForExistence(timeout: 15),
-            "The Map says the route request failed"
-        )
-        let schematic = NSPredicate(format: "label CONTAINS %@", "not a driving route")
-        XCTAssertTrue(element("map.schematicNote", where: schematic).exists, "The line stays labeled as schematic")
+        // The start is the device's current location. With location access and a simulated
+        // position the route is asked from it and fails; without them (a fresh simulator that
+        // has no position yet) the Map says it is still waiting for the start. Either way no
+        // driving route is shown.
+        let routeFailed = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "The driving route could not be loaded", "The start is your current location")
+        let routeStatus = element("map.demoStatus", where: routeFailed)
+        XCTAssertTrue(routeStatus.waitForExistence(timeout: 15), "The Map says the route request failed, or that the start is not known yet")
+        let schematic = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "not a driving route", "No route yet")
+        XCTAssertTrue(element("map.schematicNote", where: schematic).exists, "The line stays labeled as schematic, or no line is claimed")
 
         loadSampleSchedule()
         openTab("Map")
@@ -88,13 +99,18 @@ final class LiveModeUITests: XCTestCase {
     /// With no backend to answer, the next trip shows one of the three honest messages and
     /// never a leave-home time, simulated or otherwise. Which one depends on the time of day:
     /// the request failed, the trip lies beyond the traffic forecast, or its ideal arrival has
-    /// already passed. Try Again is offered only for the failed request.
+    /// already passed; or the start is not known yet. Try Again is offered only for the failed
+    /// request.
     private func assertTheNextTripHasNoLeaveHomeTime() {
+        // A fourth honest outcome: the start, the device's current location, is not known yet
+        // (or location access is off), so nothing was asked.
         let honest = NSPredicate(
-            format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
+            format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
             "The backend could not be reached",
             "The traffic forecast reaches about",
-            "The ideal arrival time has passed"
+            "The ideal arrival time has passed",
+            "Waiting for your current location",
+            "this trip has no start"
         )
         let message = element("map.nextTripDeparture.message", where: honest)
         XCTAssertTrue(message.waitForExistence(timeout: 15), "The next trip says why it has no leave-home time")
@@ -108,10 +124,34 @@ final class LiveModeUITests: XCTestCase {
         }
     }
 
+    /// The To row opens the backend's place search. With the server unreachable the search
+    /// says so and offers Try Again, nothing is listed, and the coordinate editor stays offered.
+    func testPlaceSearchSaysWhenTheBackendCannotBeReached() throws {
+        let campusRow = element("map.place.campus")
+        XCTAssertTrue(campusRow.waitForExistence(timeout: 10), "The To row is at the top of the Map")
+        XCTAssertTrue(campusRow.label.hasPrefix("To, Campus:"), campusRow.label)
+        campusRow.tap()
+
+        let field = element("placeSearch.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "The place search opens")
+        field.tap()
+        field.typeText("sac state")
+
+        let failed = element("placeSearch.status", where: NSPredicate(format: "label CONTAINS %@", "could not be reached"))
+        XCTAssertTrue(failed.waitForExistence(timeout: 15), "The search says the backend could not be reached")
+        XCTAssertTrue(app.buttons["placeSearch.retry"].exists, "A failed search offers Try Again")
+        XCTAssertFalse(element("placeSearch.result.0").exists, "Nothing is listed without an answer")
+        XCTAssertTrue(app.buttons["placeSearch.coordinates"].exists, "Coordinates can still be entered")
+
+        app.buttons["placeSearch.cancel"].tap()
+        XCTAssertTrue(campusRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(campusRow.label.contains("Sample campus"), "Nothing changed: \(campusRow.label)")
+    }
+
     // MARK: - Navigation
 
     private func openTab(_ name: String) {
-        let tab = app.tabBars.firstMatch.buttons[name]
+        let tab = app.floatingTabBar.buttons[name]
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "The \(name) tab is shown")
         tab.tap()
     }
@@ -180,7 +220,8 @@ final class LiveModeUITests: XCTestCase {
 /// that server does not answer, so the ordinary UI test run never needs it and never touches a
 /// network beyond this machine.
 ///
-/// These two tests are the documented exception to two rules the other UI tests follow (see
+/// The two alert tests (the recommendation test and the closed-app test; not the place search
+/// test) are the documented exception to two rules the other UI tests follow (see
 /// AGENTS.md, "Host rules"):
 /// - They turn leave-home alerts on, because registering with the server and sending the trips
 ///   is what they check. Allowing notifications makes the app register with the system's push
@@ -207,6 +248,15 @@ final class FixtureBackendEndToEndUITests: XCTestCase {
             "The fixture server is not running on 127.0.0.1:3100, so the end-to-end check is skipped."
         )
         storageFolder = "UITest-E2E-" + UUID().uuidString
+        // In Live mode the Map reads the trip's start from the device's current location, so
+        // a fresh simulator asks for location access when the Map first appears.
+        addUIInterruptionMonitor(withDescription: "Location access") { alert in
+            for title in ["Allow While Using App", "Allow Once"] where alert.buttons[title].exists {
+                alert.buttons[title].tap()
+                return true
+            }
+            return false
+        }
         app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["TZ"] = "America/Los_Angeles"
@@ -410,7 +460,7 @@ final class FixtureBackendEndToEndUITests: XCTestCase {
         if done.waitForExistence(timeout: 3) {
             done.tap()
         }
-        let settings = app.tabBars.firstMatch.buttons["Settings"]
+        let settings = app.floatingTabBar.buttons["Settings"]
         guard settings.waitForExistence(timeout: 10) else { return }
         settings.tap()
         guard app.navigationBars["Settings"].waitForExistence(timeout: 10) else { return }
@@ -430,10 +480,48 @@ final class FixtureBackendEndToEndUITests: XCTestCase {
         }
     }
 
+    /// Searching the fixture server's place search and picking a result makes it the
+    /// destination. The fixture knows only the short names in `backend/places/aliases.ts`.
+    func testSearchingTheBackendSetsTheDestination() throws {
+        let campusRow = element("map.place.campus")
+        XCTAssertTrue(campusRow.waitForExistence(timeout: 15))
+        campusRow.tap()
+
+        let field = element("placeSearch.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("sac state")
+
+        let result = element("placeSearch.result.0")
+        XCTAssertTrue(result.waitForExistence(timeout: 15), "The backend's result is listed")
+        XCTAssertTrue(result.label.contains("Sacramento State"), result.label)
+        result.tap()
+
+        let chosen = element("map.place.campus", where: NSPredicate(format: "label CONTAINS %@", "Sacramento State"))
+        XCTAssertTrue(chosen.waitForExistence(timeout: 10), "The To row shows the chosen place")
+        XCTAssertFalse(element("placeSearch.sheet").exists, "Choosing closes the search")
+        XCTAssertFalse(chosen.label.contains("sample location"), "A chosen place is not labeled SAMPLE")
+
+        // Settings has no places section, so the same search puts the sample back.
+        chosen.tap()
+        let current = element("placeSearch.current", where: NSPredicate(format: "label CONTAINS %@", "Sacramento State"))
+        XCTAssertTrue(current.waitForExistence(timeout: 10), "The search names the current destination")
+        let useSample = element("placeSearch.useSample")
+        XCTAssertTrue(useSample.waitForExistence(timeout: 10), "A chosen place can be put back to the sample")
+        if !useSample.isHittable {
+            // The keyboard covers the lower rows until the list is scrolled.
+            element("placeSearch.sheet").swipeUp()
+        }
+        useSample.tap()
+        let restored = element("map.place.campus", where: NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Sample campus", "sample location"))
+        XCTAssertTrue(restored.waitForExistence(timeout: 10), "The To row shows the labeled sample campus again")
+        XCTAssertFalse(element("placeSearch.sheet").exists, "Use Sample closes the search")
+    }
+
     // MARK: - Navigation
 
     private func openTab(_ name: String) {
-        let tab = app.tabBars.firstMatch.buttons[name]
+        let tab = app.floatingTabBar.buttons[name]
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "The \(name) tab is shown")
         tab.tap()
     }

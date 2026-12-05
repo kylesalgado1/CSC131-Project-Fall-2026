@@ -1,11 +1,12 @@
 import { sampleResponse } from '../../samples';
 import {
   closest,
-  departureTarget,
   planKind,
-  countdownLabel,
   distanceMiles,
   formatDistance,
+  leaveTime,
+  timeThere,
+  travelTo,
   mapsUrl,
   minutesUntil,
   reminderTime,
@@ -15,39 +16,20 @@ const NOW = new Date('2026-10-21T14:00:00Z');
 const at = (minutes: number, extraSeconds = 0) =>
   new Date(NOW.getTime() + minutes * 60_000 + extraSeconds * 1000);
 
-describe('countdownLabel', () => {
-  it('counts down in hours and minutes', () => {
-    expect(countdownLabel(at(102), NOW)).toBe('Leave in 1 hr 42 min');
-    expect(countdownLabel(at(45), NOW)).toBe('Leave in 45 min');
-  });
-
+describe('minutesUntil', () => {
   it('rounds a part minute up, so it never reads 0 min early', () => {
     expect(minutesUntil(at(0, 20), NOW)).toBe(1);
-    expect(countdownLabel(at(0, 20), NOW)).toBe('Leave in 1 min');
-  });
-
-  it('says it is time once the departure has come', () => {
-    expect(countdownLabel(at(0), NOW)).toBe('Time to leave');
-    expect(countdownLabel(at(-3), NOW)).toBe('Time to leave');
-  });
-});
-
-describe('countdownLabel for a latest departure', () => {
-  it('says "within", since any time before it will do', () => {
-    expect(countdownLabel(at(102), NOW, true)).toBe('Leave within 1 hr 42 min');
-    expect(countdownLabel(at(0), NOW, true)).toBe('Time to leave');
+    expect(minutesUntil(at(45), NOW)).toBe(45);
   });
 });
 
 describe('what the answer leaves to spend', () => {
   const verdict = sampleResponse('wait', NOW).verdict;
-  const latest = { departAt: 'L', arriveAt: 'A', driveMinutes: 30 };
 
   it('is a wait for a set departure', () => {
     for (const action of ['wait', 'leave_later'] as const) {
       const v = { ...verdict, action };
       expect(planKind(v)).toBe('wait');
-      expect(departureTarget(v)).toBe(v.recommended);
     }
   });
 
@@ -55,22 +37,23 @@ describe('what the answer leaves to spend', () => {
     const v = {
       ...verdict,
       action: 'no_rush' as const,
-      deadline: { arriveBy: 'D', marginMinutes: 60, latestDeparture: latest },
+      deadline: {
+        arriveBy: 'D',
+        marginMinutes: 60,
+        latestDeparture: undefined,
+      },
     };
     expect(planKind(v)).toBe('window');
-    expect(departureTarget(v)).toBe(latest);
   });
 
-  it('has no time to count down to when the deadline is too far off', () => {
+  it('is a window even when the deadline is too far off', () => {
     const v = { ...verdict, action: 'no_rush' as const };
     expect(planKind(v)).toBe('window');
-    expect(departureTarget(v)).toBeUndefined();
   });
 
   it('is nothing for leaving now', () => {
     const v = { ...verdict, action: 'leave_now' as const };
     expect(planKind(v)).toBeUndefined();
-    expect(departureTarget(v)).toBeUndefined();
   });
 
   it('is a wait for leaving at an earliest time that is not yet', () => {
@@ -82,13 +65,12 @@ describe('what the answer leaves to spend', () => {
       recommended: { ...verdict.leaveNow, departAt: at(120).toISOString() },
     };
     expect(planKind(v)).toBe('wait');
-    expect(departureTarget(v)).toBe(v.recommended);
   });
 });
 
 describe('reminderTime', () => {
-  it('is five minutes before the departure', () => {
-    expect(reminderTime(at(60), NOW)).toEqual(at(55));
+  it('is ten minutes before the departure', () => {
+    expect(reminderTime(at(60), NOW)).toEqual(at(50));
   });
 
   it('falls back to a few seconds from now when that moment has passed', () => {
@@ -125,6 +107,52 @@ describe('distance', () => {
   });
 });
 
+describe('travelTo', () => {
+  it('walks to a place close by', () => {
+    expect(travelTo(0.2)).toEqual({ mode: 'walk', minutes: 6 });
+  });
+
+  it('never takes no time at all', () => {
+    expect(travelTo(0)).toEqual({ mode: 'walk', minutes: 1 });
+  });
+
+  it('drives when the walk would be long, allowing for parking', () => {
+    expect(travelTo(2)).toEqual({ mode: 'drive', minutes: 11 });
+  });
+});
+
+describe('timeThere', () => {
+  it('takes off the trip both ways and a few minutes to spare', () => {
+    expect(timeThere(60, { mode: 'walk', minutes: 10 })).toBe(35);
+  });
+});
+
+describe('leaveTime', () => {
+  const verdict = sampleResponse('wait', NOW).verdict;
+  const noRush = { ...verdict, action: 'no_rush' as const };
+
+  it('is the recommended departure', () => {
+    expect(leaveTime(verdict)).toBe(verdict.recommended.departAt);
+  });
+
+  it('is the confirmed departure when there is one', () => {
+    expect(leaveTime(verdict, at(20).toISOString())).toBe(at(20).toISOString());
+  });
+
+  it('is the latest departure when there is no need to leave yet', () => {
+    const latest = { ...verdict.leaveNow, departAt: at(200).toISOString() };
+    const v = {
+      ...noRush,
+      deadline: { arriveBy: 'D', marginMinutes: 60, latestDeparture: latest },
+    };
+    expect(leaveTime(v)).toBe(latest.departAt);
+  });
+
+  it('is unknown when the deadline is too far off to plan', () => {
+    expect(leaveTime(noRush)).toBeUndefined();
+  });
+});
+
 describe('mapsUrl', () => {
   const place = { name: "Peet's & Co", lat: 38.5, lng: -121.4 };
 
@@ -132,6 +160,10 @@ describe('mapsUrl', () => {
     expect(mapsUrl(place, 'ios')).toBe(
       "http://maps.apple.com/?daddr=38.5,-121.4&dirflg=w&q=Peet's%20%26%20Co",
     );
+  });
+
+  it('opens driving directions for a place to drive to', () => {
+    expect(mapsUrl(place, 'ios', 'drive')).toContain('&dirflg=d&');
   });
 
   it('opens a geo link on Android', () => {
@@ -150,8 +182,13 @@ describe('closest', () => {
     { id: 5, category: 'cafe' },
   ];
 
-  it('keeps the first three of a list sorted nearest first', () => {
-    expect(closest(spots).map(s => s.id)).toEqual([1, 2, 3]);
+  it('mixes the kinds, taking the closest of each, nearest first', () => {
+    expect(closest(spots).map(s => s.id)).toEqual([1, 2, 4]);
+  });
+
+  it('fills up with more of a kind when there are too few kinds', () => {
+    const two = spots.filter(s => s.category !== 'park');
+    expect(closest(two).map(s => s.id)).toEqual([1, 2, 3]);
   });
 
   it('keeps the first three of one kind', () => {

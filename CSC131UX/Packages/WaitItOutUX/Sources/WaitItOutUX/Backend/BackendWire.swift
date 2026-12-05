@@ -125,6 +125,380 @@ struct WireRouteResponse: Decodable, Sendable {
     let distanceMiles: Double?
     let source: String?
     let fallback: Bool?
+    /// Optional traffic level (absent on older servers, `null` without one). Decoded leniently:
+    /// a malformed value reads as no traffic and never breaks the route.
+    let traffic: WireTraffic?
+    /// Optional congestion along the route for the Traffic Radar (absent on older servers,
+    /// `null` when the server has none). Decoded leniently: anything that is not an object
+    /// reads as no congestion and never breaks the route.
+    let congestion: WireCongestion?
+    /// Optional turn-by-turn directions (Traffic Radar contract, section 2.1; absent on older
+    /// servers, `null` when the router gave none). Independent of traffic: a fallback route may
+    /// carry them too. Decoded leniently: anything that is not an object reads as no guidance
+    /// and never breaks the route.
+    let guidance: WireGuidance?
+
+    private enum CodingKeys: String, CodingKey {
+        case points, distanceMiles, source, fallback, traffic, congestion, guidance
+    }
+
+    init(
+        points: [Point],
+        distanceMiles: Double?,
+        source: String?,
+        fallback: Bool?,
+        traffic: WireTraffic? = nil,
+        congestion: WireCongestion? = nil,
+        guidance: WireGuidance? = nil
+    ) {
+        self.points = points
+        self.distanceMiles = distanceMiles
+        self.source = source
+        self.fallback = fallback
+        self.traffic = traffic
+        self.congestion = congestion
+        self.guidance = guidance
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        points = try container.decode([Point].self, forKey: .points)
+        distanceMiles = try container.decodeIfPresent(Double.self, forKey: .distanceMiles)
+        source = try container.decodeIfPresent(String.self, forKey: .source)
+        fallback = try container.decodeIfPresent(Bool.self, forKey: .fallback)
+        traffic = try? container.decodeIfPresent(WireTraffic.self, forKey: .traffic)
+        congestion = try? container.decodeIfPresent(WireCongestion.self, forKey: .congestion)
+        guidance = try? container.decodeIfPresent(WireGuidance.self, forKey: .guidance)
+    }
+}
+
+/// `traffic` on POST /route and POST /verdict: `{ level, liveMinutes, freeFlowMinutes,
+/// checkedAt, source }` or `null`. Every field is optional and read without throwing; the
+/// mapper decides whether the whole reading is usable. `checkedAt` stays text here because the
+/// decoder's date strategy throws on a malformed date.
+struct WireTraffic: Decodable, Sendable {
+    let level: String?
+    let liveMinutes: Double?
+    let freeFlowMinutes: Double?
+    let checkedAt: String?
+    let source: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case level, liveMinutes, freeFlowMinutes, checkedAt, source
+    }
+
+    init(level: String?, liveMinutes: Double?, freeFlowMinutes: Double?, checkedAt: String?, source: String?) {
+        self.level = level
+        self.liveMinutes = liveMinutes
+        self.freeFlowMinutes = freeFlowMinutes
+        self.checkedAt = checkedAt
+        self.source = source
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        level = try? container.decodeIfPresent(String.self, forKey: .level)
+        liveMinutes = try? container.decodeIfPresent(Double.self, forKey: .liveMinutes)
+        freeFlowMinutes = try? container.decodeIfPresent(Double.self, forKey: .freeFlowMinutes)
+        checkedAt = try? container.decodeIfPresent(String.self, forKey: .checkedAt)
+        source = try? container.decodeIfPresent(String.self, forKey: .source)
+    }
+}
+
+/// `congestion` on POST /route (Traffic Radar contract, section 2): `{ checkedAt, source,
+/// lengthMeters, zones, roads, minorStretches, unmarkedDelaySeconds, unmarkedLevel }` or
+/// `null`. The last three are the minor-stretch extension, absent on older servers. Every
+/// field is optional and read without throwing;
+/// the mapper decides what is usable. `checkedAt` stays text here because the decoder's date
+/// strategy throws on a malformed date. `zones` and `roads` are `nil` when the member is
+/// missing or is not a list, and an element of either list that is not an object is read as an
+/// element with no fields.
+///
+/// The two lists are read differently, because a zone must never be lost without a trace: the
+/// stretch it covered would then be drawn as clear. Every element of `zones` is kept, a `null`
+/// one as a zone with no fields, so the mapper sees it and reports no traffic at all. A road
+/// that cannot be read only costs its own name. `minorStretches` is read like `zones`, in full
+/// or not at all, because a minor stretch dropped on its own would lose its delay.
+struct WireCongestion: Decodable, Sendable {
+    /// One congested stretch: `{ id, startMeters, endMeters, severity, delaySeconds, roadName,
+    /// direction, kind }`. Offsets are metres along the points the server sent. A minor
+    /// stretch has the same members without `severity`, and is read with this shape too; any
+    /// `severity` it carries is ignored.
+    struct Zone: Decodable, Sendable {
+        let id: String?
+        let startMeters: Double?
+        let endMeters: Double?
+        let severity: String?
+        let delaySeconds: Double?
+        let roadName: String?
+        let direction: String?
+        let kind: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, startMeters, endMeters, severity, delaySeconds, roadName, direction, kind
+        }
+
+        init(
+            id: String? = nil,
+            startMeters: Double? = nil,
+            endMeters: Double? = nil,
+            severity: String? = nil,
+            delaySeconds: Double? = nil,
+            roadName: String? = nil,
+            direction: String? = nil,
+            kind: String? = nil
+        ) {
+            self.id = id
+            self.startMeters = startMeters
+            self.endMeters = endMeters
+            self.severity = severity
+            self.delaySeconds = delaySeconds
+            self.roadName = roadName
+            self.direction = direction
+            self.kind = kind
+        }
+
+        /// Never throws: a value that is not an object reads as a zone with no fields.
+        init(from decoder: Decoder) throws {
+            let container = try? decoder.container(keyedBy: CodingKeys.self)
+            func text(_ key: CodingKeys) -> String? {
+                guard let container else { return nil }
+                return try? container.decodeIfPresent(String.self, forKey: key)
+            }
+            func number(_ key: CodingKeys) -> Double? {
+                guard let container else { return nil }
+                return try? container.decodeIfPresent(Double.self, forKey: key)
+            }
+            id = text(.id)
+            startMeters = number(.startMeters)
+            endMeters = number(.endMeters)
+            severity = text(.severity)
+            delaySeconds = number(.delaySeconds)
+            roadName = text(.roadName)
+            direction = text(.direction)
+            kind = text(.kind)
+        }
+    }
+
+    /// The name of the road the route follows over a stretch: `{ startMeters, endMeters, name }`.
+    struct Road: Decodable, Sendable {
+        let startMeters: Double?
+        let endMeters: Double?
+        let name: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case startMeters, endMeters, name
+        }
+
+        init(startMeters: Double? = nil, endMeters: Double? = nil, name: String? = nil) {
+            self.startMeters = startMeters
+            self.endMeters = endMeters
+            self.name = name
+        }
+
+        /// Never throws: a value that is not an object reads as a road with no fields.
+        init(from decoder: Decoder) throws {
+            let container = try? decoder.container(keyedBy: CodingKeys.self)
+            func number(_ key: CodingKeys) -> Double? {
+                guard let container else { return nil }
+                return try? container.decodeIfPresent(Double.self, forKey: key)
+            }
+            startMeters = number(.startMeters)
+            endMeters = number(.endMeters)
+            if let container {
+                name = try? container.decodeIfPresent(String.self, forKey: .name)
+            } else {
+                name = nil
+            }
+        }
+    }
+
+    let checkedAt: String?
+    let source: String?
+    let lengthMeters: Double?
+    /// `nil` when the member is missing, is not a list, or could not be read to its end:
+    /// traffic is then not reported. An element that is no zone is still an element here.
+    let zones: [Zone]?
+    /// `nil` when the member is missing or is not a list: there are then no road names.
+    let roads: [Road]?
+    /// `nil` when the member is missing (an older server), is not a list, or could not be read
+    /// to its end. An element that is no stretch is still an element here.
+    let minorStretches: [Zone]?
+    /// `nil` when the member is missing or `null`, and when it is not a number.
+    let unmarkedDelaySeconds: Double?
+    /// `nil` when the member is missing or `null`, and when it is not text.
+    let unmarkedLevel: String?
+    /// True when `unmarkedDelaySeconds` or `unmarkedLevel` is present and not `null` but is not
+    /// the type the contract gives it: the extension is then not readable as a whole.
+    let unmarkedIsMalformed: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case checkedAt, source, lengthMeters, zones, roads, minorStretches, unmarkedDelaySeconds, unmarkedLevel
+    }
+
+    init(
+        checkedAt: String?,
+        source: String?,
+        lengthMeters: Double?,
+        zones: [Zone]?,
+        roads: [Road]? = nil,
+        minorStretches: [Zone]? = nil,
+        unmarkedDelaySeconds: Double? = nil,
+        unmarkedLevel: String? = nil,
+        unmarkedIsMalformed: Bool = false
+    ) {
+        self.checkedAt = checkedAt
+        self.source = source
+        self.lengthMeters = lengthMeters
+        self.zones = zones
+        self.roads = roads
+        self.minorStretches = minorStretches
+        self.unmarkedDelaySeconds = unmarkedDelaySeconds
+        self.unmarkedLevel = unmarkedLevel
+        self.unmarkedIsMalformed = unmarkedIsMalformed
+    }
+
+    /// Throws only when `congestion` itself is not an object; the route reads that as none.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        checkedAt = try? container.decodeIfPresent(String.self, forKey: .checkedAt)
+        source = try? container.decodeIfPresent(String.self, forKey: .source)
+        lengthMeters = try? container.decodeIfPresent(Double.self, forKey: .lengthMeters)
+        zones = Self.list(of: Zone.self, in: container, forKey: .zones, nullElement: Zone())
+        roads = Self.list(of: Road.self, in: container, forKey: .roads, nullElement: nil)
+        minorStretches = Self.list(of: Zone.self, in: container, forKey: .minorStretches, nullElement: Zone())
+        let delay = Self.value(of: Double.self, in: container, forKey: .unmarkedDelaySeconds)
+        let level = Self.value(of: String.self, in: container, forKey: .unmarkedLevel)
+        unmarkedDelaySeconds = delay.value
+        unmarkedLevel = level.value
+        unmarkedIsMalformed = delay.isMalformed || level.isMalformed
+    }
+
+    /// Reads one optional member without throwing. `isMalformed` is true only when the member
+    /// is present, is not `null`, and is not of `type`.
+    private static func value<Value: Decodable>(
+        of type: Value.Type,
+        in container: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys
+    ) -> (value: Value?, isMalformed: Bool) {
+        guard container.contains(key), (try? container.decodeNil(forKey: key)) == false else { return (nil, false) }
+        guard let value = try? container.decode(Value.self, forKey: key) else { return (nil, true) }
+        return (value, false)
+    }
+
+    /// Reads a list whose elements never fail to decode. `nil` when the member is missing,
+    /// `null`, or not a list.
+    ///
+    /// With a `nullElement` the list is read in full or not at all: a `null` element becomes
+    /// `nullElement`, and should an element fail after all, the answer is `nil`, never a list
+    /// cut short. Without one the reading is lenient: a `null` element is skipped, and after
+    /// a failure what was read so far is kept.
+    private static func list<Element: Decodable>(
+        of type: Element.Type,
+        in container: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys,
+        nullElement: Element?
+    ) -> [Element]? {
+        guard var elements = try? container.nestedUnkeyedContainer(forKey: key) else { return nil }
+        var result: [Element] = []
+        while !elements.isAtEnd {
+            let index = elements.currentIndex
+            if (try? elements.decodeNil()) == true {
+                // A reader that reports `null` without moving past it would never finish.
+                if elements.currentIndex == index { return nullElement == nil ? result : nil }
+                if let nullElement {
+                    result.append(nullElement)
+                }
+                continue
+            }
+            guard let element = try? elements.decode(Element.self) else {
+                return nullElement == nil ? result : nil
+            }
+            result.append(element)
+        }
+        return result
+    }
+}
+
+/// `guidance` on POST /route (Traffic Radar contract, section 2.1): `{ source, lengthMeters,
+/// steps }` or `null`. Every field is optional and read without throwing; the mapper decides
+/// what is usable. `steps` is `nil` when the member is missing or is not a list.
+///
+/// Like a congestion zone, a step must never be lost without a trace: a turn dropped on its own
+/// would leave the driver without it. Every element of `steps` is kept, a `null` one or one
+/// that is not an object as a step with no fields, so the mapper sees it and reports no
+/// guidance at all.
+struct WireGuidance: Decodable, Sendable {
+    /// One maneuver: `{ atMeters, maneuver, road }`. `atMeters` is metres along the points the
+    /// server sent, on the same measure as `lengthMeters`.
+    struct Step: Decodable, Sendable {
+        let atMeters: Double?
+        let maneuver: String?
+        let road: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case atMeters, maneuver, road
+        }
+
+        init(atMeters: Double? = nil, maneuver: String? = nil, road: String? = nil) {
+            self.atMeters = atMeters
+            self.maneuver = maneuver
+            self.road = road
+        }
+
+        /// Never throws: a value that is not an object reads as a step with no fields, and a
+        /// member of the wrong type reads as missing.
+        init(from decoder: Decoder) throws {
+            let container = try? decoder.container(keyedBy: CodingKeys.self)
+            atMeters = container.flatMap { try? $0.decodeIfPresent(Double.self, forKey: .atMeters) }
+            maneuver = container.flatMap { try? $0.decodeIfPresent(String.self, forKey: .maneuver) }
+            road = container.flatMap { try? $0.decodeIfPresent(String.self, forKey: .road) }
+        }
+    }
+
+    let source: String?
+    let lengthMeters: Double?
+    /// `nil` when the member is missing, is not a list, or could not be read to its end: there
+    /// is then no guidance. An element that is no step is still an element here.
+    let steps: [Step]?
+
+    private enum CodingKeys: String, CodingKey {
+        case source, lengthMeters, steps
+    }
+
+    init(source: String?, lengthMeters: Double?, steps: [Step]?) {
+        self.source = source
+        self.lengthMeters = lengthMeters
+        self.steps = steps
+    }
+
+    /// Throws only when `guidance` itself is not an object; the route reads that as none.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        source = try? container.decodeIfPresent(String.self, forKey: .source)
+        lengthMeters = try? container.decodeIfPresent(Double.self, forKey: .lengthMeters)
+        steps = Self.steps(in: container)
+    }
+
+    /// Reads `steps` in full or not at all: a `null` element becomes a step with no fields, and
+    /// should an element fail after all, the answer is `nil`, never a list cut short. `nil` when
+    /// the member is missing, `null`, or not a list.
+    private static func steps(in container: KeyedDecodingContainer<CodingKeys>) -> [Step]? {
+        guard var elements = try? container.nestedUnkeyedContainer(forKey: .steps) else { return nil }
+        var result: [Step] = []
+        while !elements.isAtEnd {
+            let index = elements.currentIndex
+            if (try? elements.decodeNil()) == true {
+                // A reader that reports `null` without moving past it would never finish.
+                if elements.currentIndex == index { return nil }
+                result.append(Step())
+                continue
+            }
+            guard let step = try? elements.decode(Step.self) else { return nil }
+            result.append(step)
+        }
+        return result
+    }
 }
 
 /// Every backend error: `{ "error": "snake_code", "message": "Human sentence." }`.
@@ -307,4 +681,72 @@ struct WireDepartedResponse: Decodable, Sendable {
 /// The extra field of a 409 `revision_conflict` body: the revision the server holds.
 struct WireRevisionConflict: Decodable, Sendable {
     let revision: Int?
+}
+
+/// GET /places response: `{ places: [{ id, name, address, lat, lng }] }`. Every field is
+/// optional here; `BackendPlaceSearch` drops an entry it cannot use instead of failing the
+/// whole answer.
+struct WirePlacesResponse: Decodable, Sendable {
+    struct Place: Decodable, Sendable {
+        let id: String?
+        let name: String?
+        let address: String?
+        let lat: Double?
+        let lng: Double?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, address, lat, lng
+        }
+
+        init(id: String?, name: String?, address: String?, lat: Double?, lng: Double?) {
+            self.id = id
+            self.name = name
+            self.address = address
+            self.lat = lat
+            self.lng = lng
+        }
+
+        /// Lenient per field: a value of the wrong type reads as missing.
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try? container.decodeIfPresent(String.self, forKey: .id)
+            name = try? container.decodeIfPresent(String.self, forKey: .name)
+            address = try? container.decodeIfPresent(String.self, forKey: .address)
+            lat = try? container.decodeIfPresent(Double.self, forKey: .lat)
+            lng = try? container.decodeIfPresent(Double.self, forKey: .lng)
+        }
+    }
+
+    let places: [Place]
+
+    private enum CodingKeys: String, CodingKey {
+        case places
+    }
+
+    init(places: [Place]) {
+        self.places = places
+    }
+
+    /// The list is required; an entry that is not an object reads as an empty entry, which the
+    /// mapper drops.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var list = try container.nestedUnkeyedContainer(forKey: .places)
+        var places: [Place] = []
+        while !list.isAtEnd {
+            if let place = try? list.decode(Place.self) {
+                places.append(place)
+            } else {
+                // Skips the unreadable entry so the next one can be read.
+                _ = try? list.decode(SkippedValue.self)
+                places.append(Place(id: nil, name: nil, address: nil, lat: nil, lng: nil))
+            }
+        }
+        self.places = places
+    }
+
+    /// Decodes and discards any one JSON value.
+    private struct SkippedValue: Decodable {
+        init(from decoder: any Decoder) throws {}
+    }
 }

@@ -42,8 +42,9 @@ code before the HTTP status. Bodies, coordinates, and credentials are never logg
 
 | Request | When | Sent | Used for |
 | --- | --- | --- | --- |
-| `POST /verdict` | A saved trip or the editor's preview needs a leave-home time and its ideal arrival is within the server's planning horizon (11.5 hours unless the server says otherwise) | Home coordinates, destination coordinates, the ideal arrival (`arriveBy`) | The recommendation: when to leave, the predicted arrival, the reason, confidence, notes, lateness, and the traffic source |
-| `POST /route` | The Map needs the line from home to campus | The two coordinates | The driving route's points, distance, and source |
+| `POST /verdict` | A saved trip or the editor's preview needs a leave-home time and its ideal arrival is within the server's planning horizon (11.5 hours unless the server says otherwise) | Home coordinates, destination coordinates, the ideal arrival (`arriveBy`) | The recommendation: when to leave, the predicted arrival, the reason, confidence, notes, lateness, and the traffic source. The optional `traffic` level in this answer is not read; the Map's traffic light uses the one on `/route` |
+| `POST /route` | The Map needs the line from home to campus; and, on the Map's minute tick, once the last answer is 10 minutes old (`TrafficReading.lifetime`, on the device clock), for a fresh traffic level. That re-ask waits for the usual backoff after a passing failure and is not made at all after any other failure until something else asks for the route | The two coordinates | The driving route's points, distance, and source, and the optional `traffic` level (`light`, `moderate`, or `heavy`, with live and free-flow minutes, the check time, and `tomtom` or `fixture`; absent, `null`, or unreadable means no level, and never costs the route). The traffic re-ask takes only the new level: the route already on screen is kept even when the answer's path differs or is a fallback. The optional `congestion` is read by the traffic radar, its driving map and the overview line's traffic colours, and `guidance` only by the driving map (below) |
+| `GET /places` | The From or To field at the top of the Map is being typed into (Live mode only): 350 ms after typing pauses, with at least 3 characters, or at once on Search; Try Again after a failure | `q`, the trimmed text (cut between whole characters to at most 100 Unicode scalars, which is how the backend counts, with every reserved character percent-encoded), and `lat` and `lng` of the trip's other end, both or neither, to rank nearby places first | Up to 8 places, each with an id, a name, an address, and a coordinate; an entry without a name or a usable coordinate is dropped. Picking one stores only its name and coordinate as home (From) or campus (To). A 503 `search_unavailable` (search not set up) or a 404 without `not_found` means the server has no place search and offers no Try Again, and so does a 400 (the server refused the text itself, which asking again would not change); a 502 `search_unavailable` (the search service behind the backend failed) is transient |
 | `POST /devices` | The first time trips are synchronized with a server | `platform: ios` | An anonymous installation id and its credential |
 | `PUT /devices/me/push` | The push token or the notification permission changed | The push token (or none), the push environment, whether notifications are allowed | Whether the server can reach this device |
 | `PUT /trips` | Leave-home reminders are on and the set of upcoming trips changed, or is confirmed again | A revision number and the complete set of upcoming trips (see "What is sent") | Server-side monitoring and its state |
@@ -52,9 +53,61 @@ code before the HTTP status. Bodies, coordinates, and credentials are never logg
 | `POST /trips/:id/departed` | "I've Left" | The arrival time the user meant | Ending the monitoring of that trip |
 | `DELETE /devices/me` | Reminders turned off, the Demo data mode chosen, or the server address changed, and only when this installation has a credential for that server | Nothing | Removing the installation and its trips from that server. If that fails, an empty `PUT /trips` under the same credential at least stops the alerts; that request never registers a device and reports no push token |
 
-The device and trip requests carry `Authorization: Bearer <credential>`. `/verdict` and
-`/route` are unauthenticated. The app does not call the backend's place search or health
-endpoints: home and campus are typed in Settings.
+**The traffic radar and `POST /route`.** The radar runs on the Map's driving map while a trip
+is under way, from Start to End (its contract is [`TRAFFIC_RADAR.md`](TRAFFIC_RADAR.md)). It
+reads two more members of the same answer. `congestion`: the congested stretches of the route
+with their severity, delay, road name and direction, and when the traffic service was read.
+`null` or missing means unknown; an empty list of zones means confirmed clear. Since
+2026-12-04 `congestion` may also carry `minorStretches` (stretches slower than free flow but
+lighter than a zone, with no severity), `unmarkedDelaySeconds` (the trip's delay no zone or
+minor stretch carries) and `unmarkedLevel` (the level the backend gives that delay alone).
+Only the Map's overview line and its legend read them (`RouteLineColoring`); the radar, its
+lamp, the driving map and the voice alerts use zones alone. They are read as one unit: one
+unreadable minor stretch, an `unmarkedLevel` outside the three exact spellings or a negative
+`unmarkedDelaySeconds` drops all three and leaves the zones as they were. An older server
+omits them and the line is drawn as before. `guidance`: the
+turn-by-turn directions of the router that drew the path, `{ source, lengthMeters, steps }`,
+each step `{ atMeters, maneuver, road }` with one of 16 maneuver spellings (`turn_right`,
+`ramp_left`, `arrive` and so on; the full list is in section 2.1 of the contract). `null` or
+missing means the router gave none, and the driving map's banner then says "Follow the route"
+and never shows a turn. `guidance` is read whatever `fallback` says, since a fallback route
+still has its own router's directions. A step that cannot be read (not an object, an
+`atMeters` that is not a finite number, or a maneuver outside the 16 spellings), a `source`
+other than `tomtom`, `osrm` or `fixture`, or an unusable `lengthMeters` makes the whole
+`guidance` unusable; one step is never dropped on its own, and unusable guidance never costs
+the route. The driving map's arrival time scales the answer's own `traffic` drive time by the
+share of the route left, only while that reading is less than 10 minutes old. On the fixture
+server `POST /fixture/congestion` takes an optional `minorStretches` list next to its zones
+(`startFraction` and `endFraction` from 0 to 1, an optional `delayMinutes` and `roadName`); a
+POST replaces both lists, and the fixture's minor stretches go through the backend's own
+rules, so one of 4 minutes or more is sent as a moderate zone.
+
+The radar makes no request of its own kind. Starting a trip asks for the route only when the
+last request is 5 minutes old, and during the trip it asks every 5 minutes; after a passing
+failure the next ask comes after 1 minute, then 2, then the usual 5. The body is the same home
+and campus coordinates the Map sends. The vehicle's position, which the radar reads on the
+device during a trip, is in no request. Congestion is shown for 10 minutes after the device
+received it (15 after the traffic service was read) and then reads "Traffic data is out of
+date". A server without `POST /route` reads "Traffic could not be loaded" in the radar and is
+asked again every 5 minutes during the trip.
+
+Where the backend's `guidance` comes from: TomTom is asked for maneuver codes
+(`instructionsType=coded`) only on the route for right now, the same call that already asks
+for the traffic sections, so it costs no extra request; a route asked for a departure time
+(a prediction) has no directions. OSRM is asked with `steps=true`. A TomTom instruction or an
+OSRM step the backend cannot read, or a maneuver it does not know, makes the whole `guidance`
+`null`. The server measures the steps along the same thinned `points` it sends, like the
+congestion. On the fixture server `POST /fixture/guidance` sets made-up steps (`atFraction`
+from 0 to 1, a maneuver, a road or `null`; at most 50); an empty list restores a `depart` at
+the start and an `arrive` at the end. Nothing in this repository records a check of TomTom's coded
+instructions against the live service; the backend tests build the TomTom and OSRM bodies by
+hand.
+
+The device and trip requests carry `Authorization: Bearer <credential>`. `/verdict`,
+`/route`, and `/places` are unauthenticated. The app does not call the health endpoint. Home
+and campus are found through `/places` from the Map's From and To bar, or typed as
+coordinates from that bar (the only way in the Demo data mode, which looks nothing up).
+Settings has no places section since 2026-12-03.
 
 A server that predates these endpoints answers 404 without the backend's `not_found` code;
 the app then says the server does not support the feature (no route: the schematic line;
@@ -79,9 +132,13 @@ still stored for it.
 
 ## 3. What is sent, and what is not
 
-- **For a recommendation:** the home and destination coordinates set in Settings and the
+- **For a recommendation:** the home and destination coordinates, chosen on the Map, and the
   activity's ideal arrival. Nothing identifies the installation.
 - **For the route:** the same two coordinates.
+- **For a place search (Live mode, while the Map's From or To field is typed into):** the
+  trimmed text, cut to 100 Unicode scalars, which may be a street address, and the
+  coordinates of the trip's other end (home, when the destination is searched). The backend
+  may pass both on to the search services behind it. Nothing identifies the installation.
 - **With leave-home reminders on:** the upcoming trips (at most 20, or the server's own limit
   when it is lower; saved occurrences of the next 7 days whose ideal arrival is ahead), each
   with an id the app makes up for the occurrence (the activity's random id and the local
@@ -90,7 +147,11 @@ still stored for it.
   So that the server can reach the device, it also gets the push token, the push environment,
   and whether notifications are allowed. This is exactly what the server uses; the activity's
   start time and the destination's name, which the contract would accept, are not sent.
-- **Never:** the device's location (the app reads none), an account, a name, an e-mail
+- **The start point**, when the trip starts at Current Location (the default in Live mode
+  since 2026-12-04): the device's position as read when the Map was shown or the trip started,
+  sent as the origin of the route and leave-home requests and of the monitored trips, exactly
+  like a start picked from the search.
+- **Never:** the device's moving position during a trip (it only places the vehicle on the route, on the device), an account, a name, an e-mail
   address, the saved schedule beyond the upcoming trips, or anything while the saved schedule
   cannot be read.
 
@@ -254,7 +315,7 @@ again, the sentence goes, and "I've Left" is offered for the new time.
 | Setting | Where | Meaning |
 | --- | --- | --- |
 | Server address (user) | Settings > Data source > Server address | Overrides the built-in address; empty returns to it. Stored with the settings |
-| Server address (build) | `WaitItOutUXPrototype/Info.plist`, key `WaitItOutBackendURL` | The built-in address: `http://localhost:3000`, a development server on the same machine as the simulator |
+| Server address (build) | `WaitItOutUXPrototype/Info.plist`, key `WaitItOutBackendURL` | The built-in address: `https://wait-it-out-api.onrender.com`, the team backend on Render, so a build on a phone works with no setup. To use a development server on this Mac instead, set `WAIT_IT_OUT_BACKEND_URL` or change the address in Settings |
 | `WAIT_IT_OUT_BACKEND_URL` | Launch environment | Replaces the built-in address for one launch. An unusable value leaves the app "Not configured" rather than falling back to another server |
 | `WAIT_IT_OUT_DATA_MODE` | Launch environment | `demo` composes the standalone prototype with no backend (UI tests). Anything else, or nothing, composes the live backend |
 | `WAIT_IT_OUT_STORAGE_FOLDER` | Launch environment | A separate storage folder, as before |
@@ -326,8 +387,9 @@ monitoring is not dependable.
 
 `FixtureBackendEndToEndUITests` (in `WaitItOutUXPrototypeUITests/LiveModeUITests.swift`) drives
 the real app over real HTTP against the backend's fixture server: the real routes and decision
-code with simulated traffic and a recording push sender, all on this machine. Both tests are
-skipped unless that server answers on `127.0.0.1:3100`, so an ordinary test run never needs it.
+code with simulated traffic and a recording push sender, all on this machine. Every test in
+the class is skipped unless that server answers on `127.0.0.1:3100`, so an ordinary test run
+never needs it.
 
 1. In the repository's `backend` folder: `npm run serve:fixture` (it listens on port 3100).
 2. Run the class:
@@ -355,18 +417,72 @@ skipped unless that server answers on `127.0.0.1:3100`, so an ordinary test run 
   the trip's details with the same leave-home time the Map showed. Two screenshots are kept
   with the test results as attachments. Afterwards the test puts the default storage back
   (alerts off, samples cleared, the typed address removed).
+- `testSearchingTheBackendSetsTheDestination` taps the Map's To row, types "sac state", and
+  picks the first result of the backend's `GET /places`; the To row must then name Sacramento
+  State. It then opens the search again and taps "Use Sample Campus" (`placeSearch.useSample`),
+  which must put the labeled sample campus back, since Settings has no places section. The
+  fixture server's search knows only a few campus aliases, so this checks the request, the
+  answer, and choosing a place, not address search.
 
-These two tests are the only UI tests that turn alerts on (so the app registers with the
+The first two tests are the only UI tests that turn alerts on (so the app registers with the
 system's push service like any user's would) and the closed-app test is the only one that
 launches in the app's default storage; see AGENTS.md, "Host rules". They check how the app
 shows and handles a visible push, not delivery by Apple's push service.
 
 ## 9. What was verified, and what was not
 
-Recorded on 2026-11-19, on a Mac with Xcode 27.2 and the iOS Simulator (iPhone 17). Nothing
-here was run on a physical device. The first part records the review fixes, the newest
-state of the code; the rest records stage S3 as it was run then, with the numbers of that
-time.
+Recorded on a Mac with Xcode 27.2 and the iOS Simulator: on 2026-12-03 on the iPhone 17e for
+the place search and Map layout, and on 2026-11-19 on the iPhone 17 for the rest. Nothing
+here was run on a physical device. The first part records the place search and Map layout,
+the newest state of the code; the next the review fixes; the rest records stage S3 as it
+was run then, with the numbers of that time.
+
+**Place search and Map layout (2026-12-03): run, with these results**
+
+- **Structural checker:** 0 errors and 0 warnings.
+- **Unit tests** (`-only-testing:WaitItOutUXTests`): 919 tests, 0 failures, 1 skipped (the
+  real-Keychain test). The 30 tests in `PlaceSearchTests.swift` use no network. Of the 16
+  `PlaceSearchWireTests`, 9 send `GET /places` through `BackendClient` to a scripted transport
+  (the query and the `lat` and `lng` pair, typed text that cannot add a parameter, the
+  100-scalar cut, an unusable near point left out, the base address path kept, failures told
+  apart, unusable entries dropped), and the rest test the 3-character rule, at most 8 places,
+  and the wording directly. The 14 `WaitItOutModelPlaceSearchTests` drive the model against a
+  scripted place search (`ScriptedPlaceSearch`): the pause before asking, a late answer for
+  earlier text dropped, Try Again only for a failure that can clear, a pick that sets the
+  place, leaves the other end untouched, and asks for the route again, and the Demo data mode
+  never searching. That a pick also asks for every leave-home time again rests on `setPlace`,
+  which `WaitItOutModelMapTests` checks with a new home (the trip loads again from it).
+- **Against the fixture server** (section 8, on `127.0.0.1:3100`):
+  `testSearchingTheBackendSetsTheDestination` and
+  `testBackendRecommendationReachesTheMapAndTripsReachTheServer` passed; the closed-app test
+  was skipped (no `E2E_CLOSED_APP`). In the same run `LiveModeUITests` (3, including
+  `testPlaceSearchSaysWhenTheBackendCannotBeReached` against a port where nothing listens),
+  `MapScenarioUITests` (3, with home now edited from the Map's From row), and
+  `DemoAccessibilityUITests` passed. The unit tests and these four UI test classes were run
+  again, with the same results, after a review of the change (Show Both's spoken name now
+  matches its text; comments and documents).
+- **The whole UI test target** (`-only-testing:WaitItOutUXPrototypeUITests`, iPhone 17e,
+  fixture server running): 27 tests, 19 passed, 1 skipped, 7 failed. The 7 are among the 9 that
+  failed in the README's lighting record (2026-12-03), each at the same line with the same
+  message. The other 2 of those 9
+  (`MapScenarioUITests.testMapShowsDemoLabelPlacesAndSchematicNote` and
+  `testScenariosRecalculateAutomaticallyAndOnlyErrorOffersTryAgain`, which found two elements
+  with one identifier) now pass, and the 2 new tests pass.
+- **On the simulator** (iPhone 17e, the app in Live mode): the Map in portrait and landscape
+  and at the largest accessibility text size in both; a turn to landscape and back with the
+  pins framed each time; a map moved by hand kept through a turn and back to the same view, and
+  Show Both framing both pins again afterwards; Settings with no places section.
+
+**Place search and Map layout: not run**
+
+- **A search against the team's real or deployed backend.** Only the fixture server's
+  search was used, and it knows a few campus aliases, so address search was not tried. No
+  real `/places` answer was captured for `RealBackendShapesTests`; the decoding is tested
+  against bodies shaped like the agreed contract.
+- **An iPad.** Turning an iPad keeps its size classes, which is why the map is rebuilt when
+  its shape changes; that path was checked only on the iPhone, because access to an iPad
+  simulator was not granted.
+- **A device, VoiceOver, and previews opened in Xcode.**
 
 **Review fixes: run, with these results**
 
@@ -496,10 +612,10 @@ time.
   access on the simulator. In such a build recommendations work, but turning reminders on
   ends in "Trips could not be synchronized: this device's server credential could not be read
   or saved." Build normally to try trip monitoring.
-- On the iOS 27 simulator the navigation bar gives a leading item very little room. "Team
-  backend" keeps its full width (the label read "Live data" in stage S3, as the record above
-  says); the Demo data mode's older "Demo estimate" capsule is cut down to its icon there,
-  while its spoken label and the TEST DATA badges on the cards are unaffected.
+- Until 2026-12-03 the Map's data-source label was a leading navigation-bar item, and on the
+  iOS 27 simulator the Demo data mode's "Demo estimate" capsule was cut down to its icon there
+  ("Team backend", which read "Live data" in stage S3, kept its width). The Map's navigation
+  bar is now hidden and both labels sit in the From and To bar, so that no longer applies.
 - What the next sample trip shows depends on the time of day, so the live UI tests accept
   every honest outcome for the trip card: a failed request, "The traffic forecast reaches
   about 11.5 hours ahead...", or "The ideal arrival time has passed." in the 45 minutes

@@ -6,6 +6,7 @@ export type ApiErrorKind =
   | 'routing_unavailable'
   | 'bad_request'
   | 'search_unavailable'
+  | 'rate_limited'
   | 'server';
 
 /** A failure the screen can explain to the user in plain words. */
@@ -25,6 +26,7 @@ export interface FetchVerdictOptions {
 const STATUS_KIND: Record<number, ApiErrorKind> = {
   400: 'bad_request',
   422: 'no_coverage',
+  429: 'rate_limited',
   502: 'routing_unavailable',
 };
 
@@ -46,6 +48,8 @@ const STATUS_MESSAGE: Record<ApiErrorKind, string> = {
   routing_unavailable: 'The routing service could not plan this trip.',
   bad_request: 'The server did not understand that request.',
   search_unavailable: 'Place search is not available right now.',
+  rate_limited:
+    'Too many requests from this network. Wait a minute and try again.',
   server: 'The server had a problem. Try again in a moment.',
 };
 
@@ -56,22 +60,24 @@ export async function fetchVerdict(
 ): Promise<VerdictResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let response: Response;
   try {
-    response = await fetchFn(`${baseUrl}/verdict`, {
+    const response = await fetchFn(`${baseUrl}/verdict`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(request),
       signal: controller.signal,
     });
-  } catch {
+    if (!response.ok) {
+      throw errorForStatus(response.status);
+    }
+    // Keep the timeout active while downloading and reading the answer too.
+    return (await response.json()) as VerdictResponse;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
     throw errorFor('network');
   } finally {
     clearTimeout(timer);
   }
-
-  if (!response.ok) {
-    throw errorForStatus(response.status);
-  }
-  return (await response.json()) as VerdictResponse;
 }

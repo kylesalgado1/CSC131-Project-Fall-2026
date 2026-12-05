@@ -1,4 +1,5 @@
 import * as Location from 'expo-location';
+import { Alert } from 'react-native';
 import { LatLng } from '../api/types';
 import { fail, LocationError } from './errors';
 
@@ -18,15 +19,60 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+let explanationSkipped = false;
+let permissionRequest: Promise<void> | undefined;
+
+export function allowLocationExplanationAgain(): void {
+  explanationSkipped = false;
+}
+
+async function explainLocationPermission(): Promise<void> {
+  const permission = await Location.getForegroundPermissionsAsync();
+  if (permission.status === 'granted') {
+    return;
+  }
+  if (permission.status === 'denied' && !permission.canAskAgain) {
+    throw fail('denied');
+  }
+  if (explanationSkipped) {
+    throw fail('not_shared');
+  }
+  const proceed = await new Promise<boolean>(resolve => {
+    Alert.alert(
+      'Use your current location?',
+      'Wait It Out sends your location to its traffic service to estimate this trip. You can enter a starting address instead.',
+      [
+        {
+          text: 'Use an address',
+          style: 'cancel',
+          onPress: () => resolve(false),
+        },
+        { text: 'Continue', onPress: () => resolve(true) },
+      ],
+      { cancelable: false },
+    );
+  });
+  if (!proceed) {
+    explanationSkipped = true;
+    throw fail('not_shared');
+  }
+  if (
+    (await Location.requestForegroundPermissionsAsync()).status !== 'granted'
+  ) {
+    explanationSkipped = true;
+    throw fail('denied');
+  }
+}
+
 /**
  * Where the phone is right now. Asks for permission the first time it is
  * needed, and only while the app is open. One reading, not ongoing tracking.
  */
 export async function getCurrentLocation(timeoutMs = 15_000): Promise<LatLng> {
-  const permission = await Location.requestForegroundPermissionsAsync();
-  if (permission.status !== 'granted') {
-    throw fail('denied');
-  }
+  permissionRequest ??= explainLocationPermission().finally(() => {
+    permissionRequest = undefined;
+  });
+  await permissionRequest;
   if (!(await Location.hasServicesEnabledAsync())) {
     throw fail('services_off');
   }

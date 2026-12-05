@@ -14,7 +14,7 @@ final class SampleContentTests: XCTestCase {
         XCTAssertEqual(campus.timeZone.identifier, "America/Los_Angeles")
     }
 
-    /// Step 0006: the labeled sample home, and the sample pair Settings restores.
+    /// Step 0006: the labeled sample home, and the sample pair `resetPlacesToSample()` restores.
     func testDemoHomeIsValidAndLabeledAsDemo() throws {
         let home = SampleLocation.demoHome
         XCTAssertTrue(home.hasValidCoordinate)

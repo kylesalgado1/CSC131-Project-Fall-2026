@@ -6,12 +6,18 @@ import WaitItOutUX
 ///
 /// There are two compositions, chosen once per launch by `BackendLaunchOptions`:
 /// - **Live (the normal flow).** The team backend answers leave-home times, supplies the Map's
-///   route, and monitors trips for alerts. The simulated commute provider and the in-app
+///   route, finds places for the Map's From and To fields, and monitors trips for alerts. The simulated commute provider and the in-app
 ///   reminder previews are still composed, but only for the explicit Demo data mode the user
-///   can choose under Settings, Data source.
+///   can choose under Settings, Data source. The Traffic Radar gets the device's position
+///   (`SystemVehicleLocator`) and voice (`SystemRadarSpeaker`) here and nowhere else.
 /// - **Standalone demo.** With `WAIT_IT_OUT_DATA_MODE=demo` in the environment (every UI test
 ///   sets it) no backend is composed at all: no network client, no Keychain item, and no
-///   notification code runs. This is exactly the prototype's original graph.
+///   notification code runs. No location source and no speech output is composed either, so
+///   the radar is the labeled simulated drive. Apart from the display adapter below, this is
+///   exactly the prototype's original graph.
+///
+/// Both compositions get `SystemRadarDisplayWaker`, which keeps the display awake while the
+/// radar is open, the simulated drive included. It reads and sends no data.
 enum AppDependencies {
     /// What one launch composed.
     struct Graph {
@@ -56,11 +62,15 @@ enum AppDependencies {
             // alerts and the model leaves this adapter alone (docs/REMINDERS.md).
             reminderScheduler: PreviewReminderScheduler(),
             weekCalculator: WeekCalculator(calendar: .autoupdatingCurrent),
-            // Labeled demo locations; Settings shows them as SAMPLE until the user edits them.
+            // Labeled demo locations; the Map's From and To bar shows them as SAMPLE until the
+            // user changes them.
             sampleCampus: .demoCampus,
             sampleHome: .demoHome,
             prototypeInfo: PrototypeInfo(infoDictionary: infoDictionary),
-            liveBackend: live?.backend
+            liveBackend: live?.backend,
+            // Handed to the model itself, not to the live backend, so the simulated drive of
+            // the Demo data mode keeps the display awake as well.
+            radarDisplayWaker: SystemRadarDisplayWaker()
         )
         return Graph(model: model, session: live?.session)
     }
@@ -72,6 +82,14 @@ enum AppDependencies {
     /// same recommendation. The server credential lives in the Keychain, one per server
     /// address. `defaultBaseURL` is `nil` when the host has no usable address; the app then
     /// says so and waits for one in Settings.
+    ///
+    /// The Traffic Radar's two device adapters are composed here only. Making them touches
+    /// neither the location service nor the speech synthesizer: location access is asked for
+    /// when the Map first needs the trip's start (the current location) or when the driver
+    /// starts a trip on the team backend. The start's position is sent to the backend as the
+    /// route's origin; the moving position during a trip stays on the device. In the Demo data
+    /// mode the radar is the simulated drive and neither locator is started.
+    @MainActor
     private static func makeLiveBackend(defaultBaseURL: URL?, clock: any WallClock) -> (backend: LiveBackend, session: BackendSession) {
         let configuration = BackendConfiguration(defaultBaseURL: defaultBaseURL)
         let client = BackendClient(configuration: configuration, transport: URLSessionTransport(), clock: clock)
@@ -84,8 +102,14 @@ enum AppDependencies {
         let backend = LiveBackend(
             commuteEstimator: BackendCommuteProvider(client: client, clock: clock, monitoredTrips: session),
             routeProvider: BackendRouteProvider(client: client),
+            placeSearch: BackendPlaceSearch(client: client),
             tripMonitor: session,
-            configuration: configuration
+            configuration: configuration,
+            vehicleLocator: SystemVehicleLocator(),
+            radarSpeaker: SystemRadarSpeaker(),
+            // A second instance for the trip's start, read once while the Map is shown; the
+            // radar keeps its own, whose handler it owns.
+            startLocator: SystemVehicleLocator()
         )
         return (backend, session)
     }

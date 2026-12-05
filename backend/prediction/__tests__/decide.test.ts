@@ -92,6 +92,25 @@ describe('decide', () => {
     expect(v.minutesSaved).toBe(7);
   });
 
+  it('balances driving time against arriving later', () => {
+    const slots = slotsOf([60, 45, 41, 41, 41, 33, 33]);
+    const wait = (goal: Preferences['goal']) =>
+      decide(slots, requestWith({ goal })).waitMinutes;
+    expect(wait('minimize_time')).toBe(75);
+    expect(wait('balance')).toBe(30);
+    expect(wait('arrive_by')).toBe(15);
+  });
+
+  it('recommends leaving now when Balance finds no wait above the minimum', () => {
+    const slots = slotsOf([42, 34, 34, 34, 34, 34, 34]);
+    const prefs = { goal: 'balance' as const, arriveBy: addMinutes(NOW, 100) };
+    expect(decide(slots, requestWith(prefs)).action).toBe('leave_now');
+    expect(
+      decide(slots, requestWith({ ...prefs, minSavingsMinutes: 5 }))
+        .waitMinutes,
+    ).toBe(15);
+  });
+
   it('never recommends a wait longer than the maximum', () => {
     const v = decide(
       slotsOf(CLEARING),
@@ -399,13 +418,38 @@ describe('decide', () => {
       );
     });
 
-    it('ignores the longest-wait setting, which is for short waits', () => {
+    it('caps a far-off deadline plan at the maximum wait', () => {
       const v = decide(
         longSlots(() => 60, 330),
         farRequest({ arriveBy: min(300), maxWaitMinutes: 30 }),
       );
       expect(v.action).toBe('leave_later');
-      expect(v.waitMinutes).toBe(210);
+      expect(v.waitMinutes).toBe(30);
+      expect(v.reason).toMatch(/within your maximum wait/);
+    });
+
+    it('leaves now when a far-off forecast has no later slot within the cap', () => {
+      const v = decide(
+        longSlots(() => 60, 330).filter(
+          slot => slot.departAt.getTime() !== min(15).getTime(),
+        ),
+        farRequest({ arriveBy: min(300), maxWaitMinutes: 15 }),
+      );
+      expect(v.action).toBe('leave_now');
+      expect(v.waitMinutes).toBe(0);
+    });
+
+    it('does not recommend a farther quiet slot outside the cap', () => {
+      const v = decide(
+        longSlots(minutes => (minutes >= 60 ? 35 : 60), 330),
+        farRequest({
+          arriveBy: min(300),
+          goal: 'minimize_time',
+          maxWaitMinutes: 30,
+        }),
+      );
+      expect(v.action).toBe('leave_now');
+      expect(v.waitMinutes).toBe(0);
     });
 
     it('stops at the leave-by time, and says so', () => {

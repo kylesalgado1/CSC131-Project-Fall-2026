@@ -12,19 +12,30 @@ file must exist:
     (NETWORK_SESSION_FILE);
   - the system notification APIs (the notification center, its framework import, and the
     authorization request): only the host's two adapters (NOTIFICATION_FILES);
-  - the application singleton and the registration with the push service: only the host's
-    push adapter (PUSH_REGISTRAR_FILE);
+  - the application singleton: only the host's push adapter (PUSH_REGISTRAR_FILE) and the
+    host's display adapter for the Traffic Radar (DISPLAY_WAKER_FILE); the registration with
+    the push service: only the push adapter; the display's idle timer: only the display
+    adapter;
+  - the location manager and the request for location access while the app is in use: only
+    the host's vehicle locator for the Traffic Radar (VEHICLE_LOCATOR_FILE);
   - loading the contents of a URL into memory: only the file access behind the JSON stores
     (FILE_ACCESS_FILE), where the URL is a file.
 Every other Swift source in the host and the package is refused for all of them, and the
 other ways onto the network that the SDK offers (the Network framework, web views, remote
-images, raw streams) are refused everywhere. Location and calendar permission APIs and a
-Calculate control stay refused everywhere. Comments are ignored, and "//" inside a string
+images, raw streams) are refused everywhere. A fixed list of other location APIs is refused
+everywhere, the vehicle locator included: access at all times, background updates, region,
+significant-change, visit and beacon monitoring, the update, session and monitor types that
+need no manager, the map's own user location (shown, followed or read) and the system's
+location button. The list is in check_product_contract (other_location); a way to a position
+that is not on it is not caught. Calendar permission APIs and a Calculate control are
+refused everywhere too. Comments are ignored, and "//" inside a string
 literal is not mistaken for one. The package's unit tests may not name the networking
 session at all; among the UI tests only the fixture probe (UI_TEST_NETWORK_FILE) may.
 
 The host's Info.plist and entitlements are scanned too (check_host_configuration): no
-privacy usage description, no background mode, App Transport Security relaxed only for local
+privacy usage description other than the one for location while the app is in use
+(LOCATION_USAGE_KEY, which must be there exactly while the vehicle locator is), no
+background mode, App Transport Security relaxed only for local
 networking, a push entitlement that agrees with the environment the app reports to the
 server, and nothing else; every build configuration of the app target has to name both
 files. Every application a UI test creates must be given its own storage folder and its
@@ -56,6 +67,17 @@ NETWORK_SESSION_FILE = PACKAGE_DIR / "Sources" / "WaitItOutUX" / "Backend" / "UR
 # delegate (notification responses, the push token) and its permission and registration adapter.
 PUSH_REGISTRAR_FILE = Path(APP_TARGET) / "SystemPushRegistrar.swift"
 NOTIFICATION_FILES = (Path(APP_TARGET) / "AppDelegate.swift", PUSH_REGISTRAR_FILE)
+# The only Swift file allowed to name the location manager and to ask for location access
+# while the app is in use: the host's adapter that gives the Traffic Radar the vehicle's
+# position. Access at all times and background updates are refused there too.
+VEHICLE_LOCATOR_FILE = Path(APP_TARGET) / "SystemVehicleLocator.swift"
+# The only Swift file, besides the push adapter, allowed to name the application singleton,
+# and the only one allowed to set the display's idle timer: the host's adapter that keeps the
+# display awake while the Traffic Radar is open.
+DISPLAY_WAKER_FILE = Path(APP_TARGET) / "SystemRadarDisplayWaker.swift"
+# The only privacy usage description the host's Info.plist may declare. It belongs to the
+# vehicle locator: the key and the file exist together or not at all.
+LOCATION_USAGE_KEY = "NSLocationWhenInUseUsageDescription"
 # The only Swift file allowed to load the contents of a URL: the file access of the JSON stores.
 FILE_ACCESS_FILE = PACKAGE_DIR / "Sources" / "WaitItOutUX" / "Persistence" / "FileAccessing.swift"
 # The only UI test file allowed to name the networking session: it asks this machine's
@@ -468,10 +490,32 @@ def check_product_contract(root: Path, report: Report) -> None:
         r"|\bWKWebView\b|\bSFSafariViewController\b|\bAsyncImage\b|\bCF(?:Stream|Socket|ReadStream|WriteStream)\w*"
         r"|\b(?:Input|Output)Stream\s*\(\s*url\s*:|\bStream\.getStreamsToHost\b"
     )
+    # Location: the manager and the request for access while the app is in use belong to the
+    # one host adapter. The names below are refused everywhere, that adapter included. This
+    # list is what is enforced, no more: a way to a position that is not named here is not
+    # caught, so a new one has to be added here when the SDK gains it.
+    #   - access at all times, background updates and their indicator;
+    #   - region, significant-change, visit and beacon monitoring: every call that begins
+    #     with startMonitoring or startRanging;
+    #   - the update, session and monitor types that need no manager;
+    #   - the map's own user location: showing it (showsUserLocation, UserAnnotation,
+    #     MapUserLocationButton), reading it or centring on it (userLocation, UserLocation,
+    #     MKUserLocation and its view), following it (the user tracking mode and its button),
+    #     and the map item for the current location;
+    #   - the system's location button and its framework.
+    other_location = re.compile(
+        r"requestAlwaysAuthorization|\ballowsBackgroundLocationUpdates\b|\bshowsBackgroundLocationIndicator\b"
+        r"|\bstartMonitoring\w*|\bstartRanging\w*|\bCL(?:LocationUpdate|ServiceSession|BackgroundActivitySession|Monitor)\b"
+        r"|\bshowsUserLocation\b|\bUserAnnotation\b|\bMapUserLocationButton\b"
+        r"|\b(?:MK)?[uU]serLocation(?:View)?\b|[uU]serTrackingMode\b|\bMKUserTracking\w*|\bforCurrentLocation\b"
+        r"|\bLocationButton\b|\bimport\s+CoreLocationUI\b"
+    )
     forbidden = [
-        (re.compile(r"\bCLLocationManager\b|request(?:WhenInUse|Always)Authorization"), "location permission API", ()),
+        (re.compile(r"\bCLLocationManager\b|requestWhenInUseAuthorization"), "location API outside the vehicle locator", (VEHICLE_LOCATOR_FILE,)),
+        (other_location, "location API that is refused everywhere", ()),
         (re.compile(r"\bUNUserNotificationCenter\b|\bimport UserNotifications\b|requestAuthorization\("), "notification permission API", NOTIFICATION_FILES),
-        (re.compile(r"\bUIApplication\s*\.\s*shared\b"), "application singleton", (PUSH_REGISTRAR_FILE,)),
+        (re.compile(r"\bUIApplication\s*\.\s*shared\b"), "application singleton", (PUSH_REGISTRAR_FILE, DISPLAY_WAKER_FILE)),
+        (re.compile(r"\bisIdleTimerDisabled\b"), "display idle timer", (DISPLAY_WAKER_FILE,)),
         (re.compile(r"\bEKEventStore\b|\brequestAccess\("), "calendar or other permission API", ()),
         (network_session, "network service", (NETWORK_SESSION_FILE,)),
         (other_network, "network access outside the backend transport", ()),
@@ -608,10 +652,21 @@ def check_host_configuration(root: Path, report: Report) -> None:
         info = load_plist(info_path, report, root)
         if info is not None:
             for key in plist_keys(info):
-                if key.endswith("UsageDescription"):
+                if key.endswith("UsageDescription") and key != LOCATION_USAGE_KEY:
                     report.error(f"{HOST_INFO_PLIST} declares the privacy usage description {key}")
                 if key == "UIBackgroundModes":
                     report.error(f"{HOST_INFO_PLIST} declares a background mode")
+            # The one allowed usage description is the vehicle locator's: a top-level sentence,
+            # present exactly while that adapter is.
+            has_locator = (root / VEHICLE_LOCATOR_FILE).is_file()
+            if LOCATION_USAGE_KEY in plist_keys(info):
+                usage = info.get(LOCATION_USAGE_KEY)
+                if not isinstance(usage, str) or not usage.strip():
+                    report.error(f"{HOST_INFO_PLIST}: {LOCATION_USAGE_KEY} must be a sentence at the top level")
+                if not has_locator:
+                    report.error(f"{HOST_INFO_PLIST} declares {LOCATION_USAGE_KEY} without {VEHICLE_LOCATOR_FILE}")
+            elif has_locator:
+                report.error(f"{VEHICLE_LOCATOR_FILE} exists but {HOST_INFO_PLIST} lacks {LOCATION_USAGE_KEY}")
             if "NSAppTransportSecurity" in info:
                 ats = info["NSAppTransportSecurity"]
                 if not isinstance(ats, dict):

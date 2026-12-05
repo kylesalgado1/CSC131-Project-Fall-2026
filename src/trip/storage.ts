@@ -1,12 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Place } from '../api/types';
-import { Trip } from './types';
+import { SavedPlace, Start, Trip } from './types';
 
 const TRIP_KEY = 'waitItOut.trip.v1';
+const SAVED_PLACES_KEY = 'waitItOut.savedPlaces.v1';
+const RECENT_TRIPS_KEY = 'waitItOut.recentTrips.v1';
 const RECENTS_KEY = 'waitItOut.recents.v1';
 export const MAX_RECENTS = 5;
 
-const isPlace = (value: unknown): value is Place => {
+export const isPlace = (value: unknown): value is Place => {
   const p = value as Place | null;
   return (
     !!p &&
@@ -37,22 +39,51 @@ async function write(key: string, value: unknown): Promise<void> {
   }
 }
 
-export async function loadTrip(): Promise<Trip | undefined> {
-  const saved = (await read(TRIP_KEY)) as
-    | { from?: { kind?: string; place?: unknown }; to?: unknown }
-    | undefined;
-  if (!saved?.from) {
-    return undefined;
+/** A saved start: the phone's position, or a place. */
+export function parseStart(value: unknown): Start | undefined {
+  const start = value as { kind?: string; place?: unknown } | undefined;
+  if (start?.kind === 'current') {
+    return { kind: 'current' };
   }
-  const to = isPlace(saved.to) ? saved.to : undefined;
-  if (saved.from.kind === 'current') {
-    return { from: { kind: 'current' }, to };
-  }
-  if (saved.from.kind === 'place' && isPlace(saved.from.place)) {
-    return { from: { kind: 'place', place: saved.from.place }, to };
+  if (start?.kind === 'place' && isPlace(start.place)) {
+    return { kind: 'place', place: start.place };
   }
   return undefined;
 }
+
+function parseTrip(value: unknown): Trip | undefined {
+  const saved = value as { from?: unknown; to?: unknown } | undefined;
+  const from = parseStart(saved?.from);
+  if (!from) {
+    return undefined;
+  }
+  return { from, to: isPlace(saved!.to) ? saved!.to : undefined };
+}
+
+export async function loadTrip(): Promise<Trip | undefined> {
+  return parseTrip(await read(TRIP_KEY));
+}
+
+export type RecentTrip = Trip & { to: Place };
+
+export const recentTripKey = ({ from, to }: RecentTrip): string =>
+  JSON.stringify([
+    from.kind === 'current' ? null : [from.place.lat, from.place.lng],
+    [to.lat, to.lng],
+  ]);
+
+export async function loadRecentTrips(): Promise<RecentTrip[]> {
+  const saved = await read(RECENT_TRIPS_KEY);
+  return Array.isArray(saved)
+    ? saved
+        .map(parseTrip)
+        .filter((trip): trip is RecentTrip => !!trip?.to)
+        .slice(0, MAX_RECENTS)
+    : [];
+}
+
+export const saveRecentTrips = (trips: RecentTrip[]): Promise<void> =>
+  write(RECENT_TRIPS_KEY, trips);
 
 export const saveTrip = (trip: Trip): Promise<void> => write(TRIP_KEY, trip);
 
@@ -73,3 +104,20 @@ export function withRecent(recents: Place[], place: Place): Place[] {
 
 export const saveRecents = (recents: Place[]): Promise<void> =>
   write(RECENTS_KEY, recents);
+
+function isSavedPlace(value: unknown): value is SavedPlace {
+  const saved = value as Partial<SavedPlace> | null;
+  return (
+    typeof saved?.name === 'string' &&
+    !!saved.name.trim() &&
+    isPlace(saved.place)
+  );
+}
+
+export async function loadSavedPlaces(): Promise<SavedPlace[]> {
+  const saved = await read(SAVED_PLACES_KEY);
+  return Array.isArray(saved) ? saved.filter(isSavedPlace) : [];
+}
+
+export const saveSavedPlaces = (places: SavedPlace[]): Promise<void> =>
+  write(SAVED_PLACES_KEY, places);

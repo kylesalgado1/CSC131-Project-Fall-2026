@@ -6,7 +6,8 @@ import SwiftUI
 /// scenario. While reminders are on, the compact reminder preview follows (step 0007). In the
 /// Live data mode (stage S3) the server's monitoring status takes the preview's place, with the
 /// server's plan for this trip and "I've Left" while the server is monitoring it. When
-/// nothing is scheduled the card offers a calendar setup action instead.
+/// nothing is scheduled the card offers a calendar setup action instead, as an option: a trip
+/// needs no activity, since Start Directions above it starts one at any time.
 @MainActor
 struct NextTripCard: View {
     let model: WaitItOutModel
@@ -28,9 +29,7 @@ struct NextTripCard: View {
             .accessibilityAddTraits(.isHeader)
             content
         }
-        .padding(Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.mapNextTrip)
     }
@@ -62,6 +61,13 @@ struct NextTripCard: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            // The departure signal presents the forecast below it; it is never derived from
+            // the traffic colour.
+            DepartureSignalRow(
+                signal: DepartureSignal.make(state: trip.state, now: now),
+                isSimulated: trip.state.calculation?.isSimulated ?? false,
+                identifier: AccessibilityID.mapNextTripSignal
+            )
             DepartureRows(
                 state: trip.state,
                 formatter: formatter,
@@ -72,18 +78,17 @@ struct NextTripCard: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             if model.usesTestCommute {
-                Label(
-                    formatter.simulationText(
-                        scenario: model.testCommuteScenario,
-                        testDuration: model.testCommuteDuration,
-                        travelTime: model.simulatedTravelTime
-                    ),
-                    systemImage: "testtube.2"
+                let simulation = formatter.simulationText(
+                    scenario: model.testCommuteScenario,
+                    testDuration: model.testCommuteDuration,
+                    travelTime: model.simulatedTravelTime
                 )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(AccessibilityID.mapNextTripSimulation)
+                Label(simulation, systemImage: "testtube.2")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabelElement(simulation)
+                    .accessibilityIdentifier(AccessibilityID.mapNextTripSimulation)
             }
             if model.usesLiveBackend {
                 if model.showsMonitoringOnMap {
@@ -116,7 +121,7 @@ struct NextTripCard: View {
 
     private var emptyContent: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text(model.activitiesStatus.failureMessage ?? "No activities yet. Add one with its start, end, and ideal arrival, and the time to leave home appears here.")
+            Text(model.activitiesStatus.failureMessage ?? "Optional: add an activity with its start, end, and ideal arrival, and the time to leave home appears here. Directions above work without one.")
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
@@ -124,7 +129,7 @@ struct NextTripCard: View {
             } label: {
                 Label("Add Activity", systemImage: "plus")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .accessibilityIdentifier(AccessibilityID.mapNextTripAddActivity)
             .accessibilityHint("Opens the Calendar with a new activity for today")
             Text("The labeled sample schedule can also be loaded in Settings.")

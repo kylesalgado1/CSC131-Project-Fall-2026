@@ -1,10 +1,17 @@
+import rateLimit from '@fastify/rate-limit';
 import Fastify, {
   FastifyInstance,
+  LogController,
   FastifyReply,
   FastifyRequest,
+  FastifyServerOptions,
 } from 'fastify';
 import { getVerdict } from '../prediction';
+import { bearerToken, InvalidTokenError, TokenVerifier } from './auth';
+import { CONFIRMED_PAGE } from './confirmedPage';
 import { PlaceSearch, SearchError } from '../places/types';
+import { attributeDelay, remeasureCongestion } from '../prediction/congestion';
+import { remeasureGuidance } from '../prediction/guidance';
 import { PredictionProviders } from '../prediction/predict';
 import { NoBaselineCoverageError } from '../prediction/providers/pems/provider';
 import {
@@ -39,40 +46,40 @@ export interface ServerDeps {
    * limit (see tripRoutes.ts).
    */
   tripSyncsPerHour?: number;
+  /** Checks sign-in tokens. Absent when accounts are not set up. */
+  auth?: TokenVerifier;
+  /** Requests allowed per address per minute, or false for none (tests). */
+  limits?: RequestLimits | false;
+  /** Fastify's logger. Off by default, so tests stay quiet. */
+  logger?: FastifyServerOptions['logger'];
   /**
-   * How many proxies in front of the server to believe when they say who
-   * the client is (or true for all of them). Absent or false: none, and the
-   * client is whoever connected.
+   * How many proxies in front of the server to trust when reading the
+   * caller's address from X-Forwarded-For. Needed behind a proxy such as
+   * Render's, or every caller looks like the proxy and shares one limit.
+   * Trust no more than are really there: a client can put any address in the
+   * header, and only the hops added by trusted proxies are real. The trip
+   * routes' limit on new devices per address reads the same address.
    */
-  trustProxy?: boolean | number;
+  trustProxy?: number;
 }
 
-/** Where warnings go unless the caller says otherwise: the server's log. */
-const defaultWarn = (message: string): void => console.warn(message);
+export interface RequestLimits {
+  /** Any route. Place search fires as the user types, so this is generous. */
+  perMinute: number;
+  /** A new trip costs about 8 TomTom requests, so verdicts get less. */
+  verdictPerMinute: number;
+}
 
 /**
- * Reads TRUST_PROXY: a whole number of proxies to believe, or "true" for
- * all of them. Unset, "false" or "0" trusts none. Behind a host's load
- * balancer the server otherwise sees every client as the balancer, and
- * anything counted per client address counts them all as one.
+ * The API has no login, so anyone with its address can spend the TomTom
+ * quota (about 2,500 requests a day). These limits keep one caller from
+ * using it all. A phone refreshes its verdict every 5 minutes, so real use is
+ * far below them.
  */
-export function trustProxyFromEnv(
-  env: Record<string, string | undefined> = process.env,
-  warn: (message: string) => void = defaultWarn,
-): boolean | number {
-  const raw = env.TRUST_PROXY?.trim().toLowerCase();
-  if (!raw || raw === 'false') {
-    return false;
-  }
-  if (raw === 'true') {
-    return true;
-  }
-  if (/^\d{1,3}$/.test(raw)) {
-    return Number(raw) || false;
-  }
-  warn('TRUST_PROXY is not a usable value; trusting no proxy.');
-  return false;
-}
+export const DEFAULT_LIMITS: RequestLimits = {
+  perMinute: 120,
+  verdictPerMinute: 20,
+};
 
 interface VerdictBody {
   origin: { lat: number; lng: number };
@@ -120,7 +127,7 @@ const verdictSchema = {
         type: 'object',
         additionalProperties: false,
         properties: {
-          goal: { enum: ['minimize_time', 'arrive_by'] },
+          goal: { enum: ['balance', 'minimize_time', 'arrive_by'] },
           // Story 6-2: 15 minutes to 3 hours.
           maxWaitMinutes: { type: 'integer', minimum: 15, maximum: 180 },
           minSavingsMinutes: { type: 'integer', minimum: 0, maximum: 180 },
@@ -157,21 +164,33 @@ const placesSchema = {
 } as const;
 
 /**
+ * Which points of a path of `length` points are kept when it is thinned to
+ * at most `max`: their indexes, in order, evenly spaced by index, always
+ * with the first and the last. Every index when the path is already short
+ * enough. Anything measured along the full path is carried over to the
+ * thinned one through these.
+ */
+export function sampleIndices(
+  length: number,
+  max = MAX_ROUTE_POINTS,
+): number[] {
+  // Fewer than two cannot keep both ends.
+  const count = Math.max(2, Math.floor(max));
+  if (length <= count) {
+    return Array.from({ length }, (_, i) => i);
+  }
+  const stride = (length - 1) / (count - 1);
+  return Array.from({ length: count }, (_, i) => Math.round(i * stride));
+}
+
+/**
  * Thins a path to at most `max` points, evenly spaced along it, always
  * keeping the first and the last. A path that is already short enough is
  * returned as it is.
  */
 export function samplePath(points: LatLng[], max = MAX_ROUTE_POINTS): LatLng[] {
-  // Fewer than two cannot keep both ends.
-  const count = Math.max(2, Math.floor(max));
-  if (points.length <= count) {
-    return points;
-  }
-  const stride = (points.length - 1) / (count - 1);
-  return Array.from(
-    { length: count },
-    (_, i) => points[Math.round(i * stride)],
-  );
+  const kept = sampleIndices(points.length, max);
+  return kept.length === points.length ? points : kept.map(i => points[i]);
 }
 
 /**
@@ -183,6 +202,17 @@ function sendError(
   request: FastifyRequest,
   reply: FastifyReply,
 ): FastifyReply {
+  if ((error as { statusCode?: number }).statusCode === 429) {
+    return reply.code(429).send({
+      error: 'rate_limited',
+      message: 'Too many requests. Wait a minute and try again.',
+    });
+  }
+  if (error instanceof InvalidTokenError) {
+    return reply
+      .code(401)
+      .send({ error: 'unauthorized', message: error.message });
+  }
   if (error instanceof NoBaselineCoverageError) {
     return reply.code(422).send({
       error: 'no_coverage',
@@ -235,103 +265,180 @@ export function buildServer({
   tickSecret,
   tick,
   tripSyncsPerHour,
-  trustProxy = false,
+  auth,
+  limits = DEFAULT_LIMITS,
+  logger = false,
+  trustProxy = 0,
 }: ServerDeps): FastifyInstance {
   const app = Fastify({
-    // Fastify's types leave out the hop count, though it takes one; this is
-    // the function it would make of it.
-    trustProxy:
-      typeof trustProxy === 'number'
-        ? (_address: string, hop: number) => hop < trustProxy
-        : trustProxy,
+    logger,
+    // The README promises the server never logs requests or coordinates, so
+    // only errors are logged, and they carry no request details.
+    logController: new LogController({ disableRequestLogging: true }),
+    // Trust the nearest `trustProxy` hops, counting back from this server.
+    trustProxy: (_address: string, hop: number) => hop < trustProxy,
   });
-
-  app.get('/health', async () => ({ status: 'ok' }));
-
-  app.get<{ Querystring: { q: string; lat?: number; lng?: number } }>(
-    '/places',
-    { schema: placesSchema },
-    async (request, reply) => {
-      if (!places) {
-        return reply.code(503).send({
-          error: 'search_unavailable',
-          message: 'Place search is not set up on this server.',
-        });
-      }
-      const { q, lat, lng } = request.query;
-      if ((lat === undefined) !== (lng === undefined)) {
-        return reply.code(400).send({
-          error: 'bad_request',
-          message: 'Give both lat and lng, or neither.',
-        });
-      }
-      const near = lat === undefined ? undefined : { lat, lng: lng as number };
-      return { places: await places.search(q, near) };
-    },
-  );
-
-  app.post<{ Body: VerdictBody }>(
-    '/verdict',
-    { schema: verdictSchema },
-    async request => {
-      const {
-        origin,
-        destination,
-        arriveBy,
-        leaveBy,
-        leaveAfter,
-        preferences,
-      } = request.body;
-      return getVerdict(
-        {
-          route: { origin, destination },
-          now: now(),
-          preferences: {
-            ...DEFAULT_PREFERENCES,
-            // With a deadline the aim is to arrive just in time; without one,
-            // to wait only when traffic clears. A client can still say which.
-            goal: arriveBy ? 'arrive_by' : 'minimize_time',
-            ...preferences,
-            ...(arriveBy ? { arriveBy: new Date(arriveBy) } : {}),
-            ...(leaveBy ? { leaveBy: new Date(leaveBy) } : {}),
-            ...(leaveAfter ? { leaveAfter: new Date(leaveAfter) } : {}),
-          },
-        },
-        providers,
-      );
-    },
-  );
-
-  app.post<{ Body: RouteBody }>(
-    '/route',
-    { schema: routeSchema },
-    async (request, reply) => {
-      if (!paths) {
-        return reply.code(503).send({
-          error: 'route_unavailable',
-          message: 'Route geometry is not set up on this server.',
-        });
-      }
-      const { origin, destination } = request.body;
-      const path = await paths.getPath({ origin, destination });
-      if (path.points.length < 2) {
-        throw new RoutingError('The routing service returned no path');
-      }
-      return {
-        // Only the coordinates leave, whatever else a service attached.
-        points: samplePath(path.points).map(({ lat, lng }) => ({ lat, lng })),
-        distanceMiles: path.distanceMiles,
-        source: path.source ?? 'unknown',
-        fallback: path.fallback === true,
-      };
-    },
-  );
-
-  if (trips) {
-    registerTripRoutes(app, trips, { tickSecret, tick, now, tripSyncsPerHour });
+  // Every route after this counts against the caller's limit. Counts are kept
+  // in memory, which is fine for a single server.
+  if (limits) {
+    app.register(rateLimit, { max: limits.perMinute, timeWindow: '1 minute' });
   }
+  const verdictLimit = limits
+    ? { rateLimit: { max: limits.verdictPerMinute, timeWindow: '1 minute' } }
+    : {};
 
   app.setErrorHandler(sendError);
+
+  // Routes go in a plugin so they load after the rate limiter: it only applies
+  // to routes declared once it is ready.
+  app.register(async api => {
+    api.get('/health', { config: { rateLimit: false } }, async () => ({
+      status: 'ok',
+    }));
+
+    // Where a confirmation email's link lands: the Supabase project's Site URL.
+    api.get('/auth/confirmed', async (_request, reply) =>
+      reply
+        .type('text/html; charset=utf-8')
+        .header('cache-control', 'no-store')
+        .header('referrer-policy', 'no-referrer')
+        .header(
+          'content-security-policy',
+          "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        )
+        .send(CONFIRMED_PAGE),
+    );
+
+    // Who is signed in. Everything else works without an account (story 8-2),
+    // so this is the only route that needs one, for now.
+    api.get('/me', async (request, reply) => {
+      if (!auth) {
+        return reply.code(503).send({
+          error: 'accounts_unavailable',
+          message: 'Accounts are not set up on this server.',
+        });
+      }
+      const token = bearerToken(request.headers.authorization);
+      if (!token) {
+        throw new InvalidTokenError('Sign in first.');
+      }
+      return auth.verify(token);
+    });
+
+    api.get<{ Querystring: { q: string; lat?: number; lng?: number } }>(
+      '/places',
+      { schema: placesSchema },
+      async (request, reply) => {
+        if (!places) {
+          return reply.code(503).send({
+            error: 'search_unavailable',
+            message: 'Place search is not set up on this server.',
+          });
+        }
+        const { q, lat, lng } = request.query;
+        if ((lat === undefined) !== (lng === undefined)) {
+          return reply.code(400).send({
+            error: 'bad_request',
+            message: 'Give both lat and lng, or neither.',
+          });
+        }
+        const near =
+          lat === undefined ? undefined : { lat, lng: lng as number };
+        return { places: await places.search(q, near) };
+      },
+    );
+
+    api.post<{ Body: VerdictBody }>(
+      '/verdict',
+      { schema: verdictSchema, config: verdictLimit },
+      async request => {
+        const {
+          origin,
+          destination,
+          arriveBy,
+          leaveBy,
+          leaveAfter,
+          preferences,
+        } = request.body;
+        return getVerdict(
+          {
+            route: { origin, destination },
+            now: now(),
+            preferences: {
+              ...DEFAULT_PREFERENCES,
+              // With a deadline the aim is to arrive just in time; without one,
+              // to wait only when traffic clears. A client can still say which.
+              goal: arriveBy ? 'arrive_by' : 'minimize_time',
+              ...preferences,
+              ...(arriveBy ? { arriveBy: new Date(arriveBy) } : {}),
+              ...(leaveBy ? { leaveBy: new Date(leaveBy) } : {}),
+              ...(leaveAfter ? { leaveAfter: new Date(leaveAfter) } : {}),
+            },
+          },
+          providers,
+        );
+      },
+    );
+
+    // One route answer can cost a routing call, like a verdict's, but the
+    // driving map asks again only after a reroute, so the general limit is
+    // enough.
+    api.post<{ Body: RouteBody }>(
+      '/route',
+      { schema: routeSchema },
+      async (request, reply) => {
+        if (!paths) {
+          return reply.code(503).send({
+            error: 'route_unavailable',
+            message: 'Route geometry is not set up on this server.',
+          });
+        }
+        const { origin, destination } = request.body;
+        const path = await paths.getPath({ origin, destination });
+        if (path.points.length < 2) {
+          throw new RoutingError('The routing service returned no path');
+        }
+        const kept = sampleIndices(path.points.length);
+        // Measured again along the points sent, so a stretch lands where the
+        // client draws it. Null is "unknown", which is not "clear".
+        const congestion = path.congestion
+          ? remeasureCongestion(path.congestion, path.points, kept)
+          : null;
+        return {
+          // Only the coordinates leave, whatever else a service attached.
+          points: kept.map(i => {
+            const { lat, lng } = path.points[i];
+            return { lat, lng };
+          }),
+          distanceMiles: path.distanceMiles,
+          source: path.source ?? 'unknown',
+          fallback: path.fallback === true,
+          traffic: path.traffic ?? null,
+          // With the delay no zone or minor stretch accounts for, against the
+          // very traffic level sent beside it. Worked out on what is sent, so
+          // a stretch thinning dropped counts as not placed. Live answers and
+          // the fixture's both pass through here.
+          congestion:
+            congestion && attributeDelay(congestion, path.traffic ?? null),
+          // Turn-by-turn directions, measured again through the same kept
+          // points, so a turn lands on the same measure as the congestion.
+          // Null when the router gave none. Independent of traffic.
+          guidance: path.guidance
+            ? remeasureGuidance(path.guidance, path.points, kept)
+            : null,
+        };
+      },
+    );
+
+    if (trips) {
+      registerTripRoutes(api, trips, {
+        tickSecret,
+        tick,
+        now,
+        tripSyncsPerHour,
+      });
+    }
+  });
 
   return app;
 }

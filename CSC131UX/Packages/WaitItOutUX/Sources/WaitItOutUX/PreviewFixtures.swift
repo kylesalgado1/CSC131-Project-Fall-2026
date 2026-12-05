@@ -145,6 +145,49 @@ private actor PreviewTripMonitor: TripMonitoring {
     }
 }
 
+/// The four states the Traffic Radar's previews and rendered-image tests show, each a moment of
+/// the simulated drive. Preview and test use only; never used by the host.
+enum RadarPreviewState: String, CaseIterable, Identifiable {
+    /// Mile 0: moderate congestion ahead, the yellow lamp.
+    case yellow
+    /// Mile 19: inside the heavy zone, the red lamp.
+    case red
+    /// Mile 21.5: past both zones, the green lamp.
+    case green
+    /// Mile 3 with the traffic data unavailable: no lamp, a gray route.
+    case unknown
+
+    var id: String { rawValue }
+
+    /// Where the simulated vehicle is, in route miles.
+    var miles: Double {
+        switch self {
+        case .yellow: return 0
+        case .red: return 19
+        case .green: return 21.5
+        case .unknown: return 3
+        }
+    }
+
+    /// False for the state that plays "traffic data unavailable".
+    var isTrafficAvailable: Bool {
+        self != .unknown
+    }
+}
+
+extension RadarPresentation {
+    /// The simulated drive's presentation in one of the four preview states, paused, with the
+    /// range given or Automatic. Every value is labeled "Simulated drive, not live traffic".
+    /// Preview and test use only.
+    static func preview(_ state: RadarPreviewState, range: RadarRangePreference = .automatic, canSpeakAlerts: Bool = false) -> RadarPresentation {
+        var simulation = RadarSimulation()
+        simulation.setRangePreference(range)
+        simulation.scrub(toMiles: state.miles)
+        simulation.setTrafficAvailable(state.isTrafficAvailable)
+        return .simulation(simulation, autoRange: nil, voiceAlertsEnabled: false, canSpeakAlerts: canSpeakAlerts)
+    }
+}
+
 extension WaitItOutModel {
     /// Fixture for SwiftUI previews and screenshots. Time is pinned so previews are stable,
     /// and preferences and activities live in memory. Never used by the app host.
@@ -312,6 +355,60 @@ extension WaitItOutModel {
             ))
         ))
         return (now, states)
+    }
+
+    /// A demo model with the Traffic Radar open on the simulated drive, paused in one of the
+    /// four preview states. Preview use only.
+    static func previewRadar(_ state: RadarPreviewState) -> WaitItOutModel {
+        let model = preview()
+        model.openRadar()
+        model.scrubRadarSimulation(toMiles: state.miles)
+        model.setRadarSimulationTrafficAvailable(state.isTrafficAvailable)
+        return model
+    }
+
+    /// Every traffic indicator state for the lighting gallery, judged at the preview clock:
+    /// the three live levels, a fixture reading, and the neutral cases (a reading past its
+    /// lifetime, none reported, no route, the demo). Preview use only; nothing here talks to a
+    /// backend.
+    static func previewTrafficStatuses(now: Date = PreviewClock.now) -> [(title: String, status: TrafficStatus)] {
+        let route = RouteState.route(RouteGeometry(
+            points: [CommutePlaces.sample.home.coordinate, CommutePlaces.sample.campus.coordinate],
+            distanceMiles: 12.4,
+            sourceLabel: "TomTom",
+            isFallback: false,
+            isFixture: false
+        ))
+        let checked = now.addingTimeInterval(-2 * 60)
+        let timeStyle = Date.FormatStyle(timeZone: PreviewClock.zone).hour().minute()
+        func status(_ reading: TrafficReading?, receivedAt: Date? = now, live: Bool = true, state: RouteState = route) -> TrafficStatus {
+            TrafficStatus.make(reading: reading, receivedAt: receivedAt, now: now, usesLiveBackend: live, routeState: state, timeText: { timeStyle.format($0) })
+        }
+        func reading(_ level: TrafficLevel, _ live: Double, fixture: Bool = false) -> TrafficReading {
+            TrafficReading(level: level, liveMinutes: live, freeFlowMinutes: 30, checkedAt: checked, isFixture: fixture)
+        }
+        return [
+            ("Light", status(reading(.light, 32))),
+            ("Moderate", status(reading(.moderate, 38))),
+            ("Heavy", status(reading(.heavy, 48))),
+            ("Fixture", status(reading(.moderate, 38, fixture: true))),
+            ("Out of date", status(reading(.heavy, 48), receivedAt: now.addingTimeInterval(-TrafficReading.lifetime))),
+            ("None reported", status(nil)),
+            ("No route", status(reading(.light, 32), state: .loading)),
+            ("Demo", status(nil, live: false, state: .schematic))
+        ]
+    }
+
+    /// Every departure signal for the lighting gallery, with what produces it. Preview use only.
+    static func previewDepartureSignals() -> [(title: String, signal: DepartureSignal)] {
+        [
+            ("Wait (more than 10 min before)", .wait),
+            ("Prepare (10 min before, held after)", .prepare),
+            ("Leave (backend says leave now)", .leave),
+            ("Loading or refreshing", .neutral(.checking)),
+            ("Kept after a failed refresh", .neutral(.outOfDate)),
+            ("Error, unavailable, not yet plannable", .neutral(.unavailable))
+        ]
     }
 
     /// The preview week: Sun 2026-10-25 to Sat 2026-10-31, Pacific.

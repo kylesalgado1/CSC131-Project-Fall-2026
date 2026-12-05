@@ -17,6 +17,8 @@ import {
   LiveAdjustment,
   Route,
 } from '../../types';
+import { RouteCongestion, routeCongestion } from '../../congestion';
+import { TrafficReading, trafficReading } from '../../traffic';
 import { BaselineProvider } from '../baseline';
 import { LiveConditionsProvider } from '../live';
 import { routeKey } from './routeKey';
@@ -57,6 +59,12 @@ const BOX_PADDING_DEGREES = 0.005;
 const MIN_DIRECTION_METERS = 30;
 
 const SATURDAY = 6;
+
+/** A "now" route, and when it was actually fetched from TomTom. */
+interface LiveRoute {
+  route: TomTomRoute;
+  fetchedAt: Date;
+}
 
 /**
  * Which way an incident's traffic is heading: the direction in its road label
@@ -133,11 +141,12 @@ function boxesAlong(points: LatLng[], maxBoxes: number): BoundingBox[] {
  * - Typical times for later slots come from departure-time predictions on a
  *   coarse grid (every 30 minutes) and are interpolated between.
  * - Live extra delay is how much slower than typical it is right now.
+ * - Leaving right now uses the live time itself, so nothing is interpolated.
  */
 export class TomTomTraffic
   implements RoutePathProvider, BaselineProvider, LiveConditionsProvider
 {
-  private readonly liveRoutes: TtlCache<TomTomRoute>;
+  private readonly liveRoutes: TtlCache<LiveRoute>;
   private readonly typicalMinutes: TtlCache<number>;
   private readonly incidentReports: TtlCache<TomTomIncident[]>;
   private readonly gridMs: number;
@@ -145,12 +154,14 @@ export class TomTomTraffic
   private readonly incidentRadiusMeters: number;
   private readonly maxIncidentBoxes: number;
   private readonly campusBreaks: CampusBreak[];
+  private readonly now: () => number;
 
   constructor(
     private readonly client: TomTomClient,
     options: TomTomTrafficOptions = {},
   ) {
     const now = options.now ?? Date.now;
+    this.now = now;
     const liveTtl = options.liveTtlMs ?? 5 * MINUTE_MS;
     this.liveRoutes = new TtlCache(liveTtl, now);
     this.incidentReports = new TtlCache(liveTtl, now);
@@ -169,19 +180,59 @@ export class TomTomTraffic
     return dayTypeOf(localTime(at).date, this.campusBreaks) === 'holiday';
   }
 
-  private liveRoute(route: Route): Promise<TomTomRoute> {
-    return this.liveRoutes.get(routeKey(route), () => this.client.route(route));
+  /**
+   * The "now" route, stamped when TomTom answered, so a reading served from
+   * the cache still says when it was taken.
+   */
+  private liveRoute(route: Route): Promise<LiveRoute> {
+    return this.liveRoutes.get(routeKey(route), async () => {
+      const fetched = await this.client.route(route);
+      return { route: fetched, fetchedAt: new Date(this.now()) };
+    });
+  }
+
+  /**
+   * The traffic level from a "now" route: live time against no-traffic time.
+   * Null when TomTom left out the no-traffic time, rather than a made-up
+   * "light".
+   */
+  private trafficOf({ route, fetchedAt }: LiveRoute): TrafficReading | null {
+    return route.noTrafficReported
+      ? trafficReading(
+          route.travelMinutes,
+          route.noTrafficMinutes,
+          fetchedAt,
+          'tomtom',
+        )
+      : null;
+  }
+
+  /**
+   * Where on a "now" route the traffic is, read at the same moment as its
+   * traffic level: its zones, and its minor stretches, the ones too light to
+   * be zones. Null when TomTom's answer said nothing about the stretches of
+   * the path, rather than a made-up "clear". How much of the delay no
+   * stretch accounts for is not worked out here: POST /route does that
+   * (attributeDelay), on the thinned path it sends.
+   */
+  private congestionOf({
+    route,
+    fetchedAt,
+  }: LiveRoute): RouteCongestion | null {
+    return routeCongestion(route.points, route.sections, fetchedAt, 'tomtom');
   }
 
   async getPath(route: Route): Promise<RoutePath> {
-    const { points, distanceMiles, noTrafficMinutes } = await this.liveRoute(
-      route,
-    );
+    const live = await this.liveRoute(route);
+    const { points, distanceMiles, noTrafficMinutes } = live.route;
     return {
       points,
       distanceMiles,
       freeFlowMinutes: noTrafficMinutes,
       source: 'tomtom',
+      traffic: this.trafficOf(live),
+      congestion: this.congestionOf(live),
+      guidance: live.route.guidance ?? null,
     };
   }
 
@@ -244,7 +295,8 @@ export class TomTomTraffic
   }
 
   async getAdjustment(route: Route): Promise<LiveAdjustment> {
-    const live = await this.liveRoute(route);
+    const fetched = await this.liveRoute(route);
+    const live = fetched.route;
     const extraMinutes =
       live.historicMinutes === undefined
         ? 0
@@ -252,8 +304,10 @@ export class TomTomTraffic
     return {
       available: true,
       extraMinutes,
+      currentMinutes: live.travelMinutes,
       // A failed incidents lookup should not discard the live delay.
       incidents: await this.incidentsAlong(live.points).catch(() => []),
+      traffic: this.trafficOf(fetched),
     };
   }
 

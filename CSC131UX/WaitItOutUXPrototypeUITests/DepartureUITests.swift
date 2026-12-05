@@ -30,7 +30,7 @@ final class DepartureUITests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 10), "An empty schedule offers a calendar setup action")
         add.tap()
 
-        XCTAssertTrue(app.tabBars.firstMatch.buttons["Calendar"].isSelected, "The setup action switches to the Calendar")
+        XCTAssertTrue(app.floatingTabBar.buttons["Calendar"].isSelected, "The setup action switches to the Calendar")
         XCTAssertTrue(element("editor.sheet").waitForExistence(timeout: 10), "The setup action opens the editor")
         let leaveHome = element("editor.departure.leaveHome")
         XCTAssertTrue(leaveHome.waitForExistence(timeout: 10), "The editor shows the calculated leave-home time")
@@ -45,7 +45,7 @@ final class DepartureUITests: XCTestCase {
     }
 
     func testSettingsTestCommuteRejectsInvalidMinutesAndKeepsTheLastValidValue() throws {
-        app.tabBars.firstMatch.buttons["Settings"].tap()
+        app.floatingTabBar.buttons["Settings"].tap()
         let field = revealTestCommuteField()
         XCTAssertTrue(field.exists, "Settings shows the test commute duration")
         XCTAssertEqual(field.value as? String, "60", "The test commute starts at 60 minutes")
@@ -64,7 +64,7 @@ final class DepartureUITests: XCTestCase {
     func testNextTripFollowsTheTestCommuteAndDetailsShowTheLeaveHomeSection() throws {
         loadSampleSchedule()
 
-        app.tabBars.firstMatch.buttons["Map"].tap()
+        app.floatingTabBar.buttons["Map"].tap()
         let leaveHome = element("map.nextTripDeparture.leaveHome")
         XCTAssertTrue(leaveHome.waitForExistence(timeout: 10), "The next sample trip gets a leave-home time")
         XCTAssertTrue(
@@ -73,17 +73,17 @@ final class DepartureUITests: XCTestCase {
         )
         XCTAssertTrue(element("map.nextTripDeparture.source").exists, "The estimate source is shown")
 
-        app.tabBars.firstMatch.buttons["Settings"].tap()
+        app.floatingTabBar.buttons["Settings"].tap()
         let field = revealTestCommuteField()
         XCTAssertTrue(field.exists)
         replaceText(in: field, with: "45")
         app.buttons["Done"].firstMatch.tap()
 
-        app.tabBars.firstMatch.buttons["Map"].tap()
+        app.floatingTabBar.buttons["Map"].tap()
         let recalculated = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "7:30", "10:30")
         wait(for: [expectation(for: recalculated, evaluatedWith: leaveHome)], timeout: 10)
 
-        app.tabBars.firstMatch.buttons["Calendar"].tap()
+        app.floatingTabBar.buttons["Calendar"].tap()
         XCTAssertTrue(app.buttons["calendar.day.1"].waitForExistence(timeout: 10))
         app.buttons["calendar.day.1"].tap()
         let block = app.descendants(matching: .any).matching(identifier: "calendar.occurrenceBlock")
@@ -112,7 +112,7 @@ final class DepartureUITests: XCTestCase {
     }
 
     private func loadSampleSchedule() {
-        app.tabBars.firstMatch.buttons["Settings"].tap()
+        app.floatingTabBar.buttons["Settings"].tap()
         let load = app.buttons["settings.loadSamplesButton"]
         XCTAssertTrue(load.waitForExistence(timeout: 10))
         load.tap()

@@ -18,12 +18,14 @@ export const allText = (root: ReactTestInstance): string[] =>
 export const hasText = (root: ReactTestInstance, text: string): boolean =>
   allText(root).some(t => t.includes(text));
 
-/** The button whose text contains the given label. */
+const TAPPABLE = ['button', 'radio'];
+
+/** The button (or radio choice) whose text contains the given label. */
 export function pressable(root: ReactTestInstance, label: string) {
   const found = root
     .findAll(
       node =>
-        node.props.accessibilityRole === 'button' &&
+        TAPPABLE.includes(node.props.accessibilityRole) &&
         typeof node.props.onPress === 'function',
     )
     .find(node => allText(node).some(t => t.includes(label)));

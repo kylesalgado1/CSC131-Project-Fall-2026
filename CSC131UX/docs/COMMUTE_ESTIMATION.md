@@ -49,12 +49,14 @@ public protocol CommuteEstimating: Sendable {
 | Field | Meaning |
 | --- | --- |
 | `occurrenceID` | The occurrence the trip serves (activity id plus local start day). For correlation only. |
-| `origin` | `CommutePlace`: the home set in Settings, a name and a WGS-84 coordinate (step 0006). Valid by construction, so it needs no check. |
-| `destination` | `Destination`: stable id, name, WGS-84 coordinate. For a campus activity (destination id `demo-campus`) it is the campus currently set in Settings, resolved when the request is made, not the copy stored on the activity. |
+| `origin` | `CommutePlace`: the home set on the Map, a name and a WGS-84 coordinate (step 0006). Valid by construction, so it needs no check. |
+| `destination` | `Destination`: stable id, name, WGS-84 coordinate. For a campus activity (destination id `demo-campus`) it is the campus currently set on the Map, resolved when the request is made, not the copy stored on the activity. |
 | `arriveBy` | The ideal campus arrival. Estimate a trip that arrives by this instant. |
 
-Home and campus are typed in Settings (no location permission, geocoding, or network
-lookup). The provider receives only these two places and the arrival; the activity's start
+Home and campus are set from the Map's From and To bar: typed as coordinates or, in Live
+mode, picked from the team backend's place search; no location permission is used. Settings
+has no places section since 2026-12-03. The
+provider receives only these two places and the arrival; the activity's start
 is deliberately absent.
 
 **Response** (`CommuteEstimateResponse`):

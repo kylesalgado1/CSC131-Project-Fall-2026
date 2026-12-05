@@ -7,7 +7,9 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Your current location is the starting point for directions to your destination, and the traffic radar shows congestion ahead on your route while you drive. Only the starting point is sent to the backend, to plan the route and leave-home times; your position while driving stays on this device.</string>
 	<key>WaitItOutBackendURL</key>
-	<string>http://localhost:3000</string>
+	<string>https://wait-it-out-api.onrender.com</string>
 </dict>
 </plist>

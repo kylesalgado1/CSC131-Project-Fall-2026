@@ -12,9 +12,19 @@ S3):
   (simulated)": the standalone prototype exactly as it was, with a simulated test commute, a
   schematic line, and in-app reminder previews, all labeled. A failed live request is never
   replaced by a simulated value.
-- **Still not used:** device location, address lookup, and accounts. Home and campus are typed
-  in Settings. Notification permission is asked for only when the user turns leave-home
-  reminders on in Live mode.
+- **Still not used:** accounts. In Live mode the trip's start is the device's **current
+  location** by default (2026-12-04): its position is read once at launch, when the Map is shown,
+  when the app returns to the foreground, and from the first accurate fix of a trip, and that start point is
+  sent to the backend as the origin of the route, the leave-home requests and any monitored
+  trip, like any start.
+  During a trip the moving position only places the vehicle on the route, on the device, and
+  is never sent. Access is asked for (while the app is in use only) the first time the Map
+  needs the start. A start or destination can also be set from the Map's From and To bar:
+  typed as coordinates or, in Live mode, picked from the team backend's place search there,
+  which receives the typed text; picking a start turns Current Location off, and the search's
+  **Current Location** row turns it on again. Trips need no calendar: **Start Directions** on
+  the Map's Directions card starts one at any time, and **Add to Calendar** is optional. Notification permission is asked for only when
+  the user turns leave-home reminders on in Live mode.
 
 **Current state: backend integration, stage S3 with the review fixes (2026-11-19).** The host
 composes the backend adapters, the screens show the live states honestly (loading, current,
@@ -52,8 +62,10 @@ Activity, drag creation, the compact editor, block adjustment, and series edit a
 and 0005: the `CommuteEstimating` boundary with a labeled `TestCommuteProvider`, a validated
 test commute duration in Settings, and the pure calculation **leave home = ideal arrival -
 travel time**, shown read-only in Calendar details, the editor, and a next-trip card).
-Step 0006 added typed **home and campus** places in Settings (no location permission,
-geocoding, or network lookup) and sends the home as the origin of every commute request. It
+Step 0006 added typed **home and campus** places (in Settings until 2026-12-03, now in the
+Map's From and To bar; at the time no location permission,
+geocoding, or network lookup; since 2026-12-04 the start follows the current location by
+default in Live mode) and sends the home as the origin of every commute request. It
 completed the Map: home and campus pins joined by a dashed line labeled as schematic, not a
 route; a camera that fits both; a next-trip card with the event, ideal arrival, read-only
 leave-home time, and the estimate's source and age; and an always-visible "Demo estimate"
@@ -89,12 +101,23 @@ WaitItOutUXPrototype/                  Thin app host (target WaitItOutUXPrototyp
                                        model; registers the trip notification category (stage S3)
   SystemPushRegistrar.swift            PushRegistering over the system notification permission
                                        and push registration (stage S3)
-  Info.plist                           Partial: the default server address and local networking
-                                       only; everything else is generated (stage S3)
+  SystemVehicleLocator.swift           VehicleLocating over the system location service, while
+                                       the app is in use: two instances, the traffic radar's
+                                       (during a trip only) and the start's (one read for
+                                       Current Location)
+  SystemRadarSpeaker.swift             RadarSpeaking over the system speech synthesizer, for the
+                                       radar's optional voice alerts
+  SystemRadarDisplayWaker.swift        RadarDisplayWaking over the system idle timer: the display
+                                       stays awake during a trip while the app is active
+  Info.plist                           Partial: the default server address, local networking, and
+                                       the sentence shown when the app asks for location
+                                       access while the app is in use; everything else is
+                                       generated (stage S3)
   WaitItOutUXPrototype.entitlements    aps-environment = development (stage S3)
   Assets.xcassets/                     App icon placeholder and accent color
 WaitItOutUXPrototypeUITests/           XCUITest bundle
   LaunchNavigationUITests.swift        Launch, tab navigation, sample schedule, detail sheet
+  TabBarQuery.swift                    app.floatingTabBar: the floating tab bar by its identifier
   ActivityEditingUITests.swift         Validation, picker creation, drag creation, series edit
                                        and delete, unsaved-change bar (step 0004)
   DepartureUITests.swift               Map setup action, read-only leave-home lines, Settings
@@ -113,7 +136,8 @@ WaitItOutUXPrototypeUITests/           XCUITest bundle
 Packages/WaitItOutUX/                  Local Swift package with all reusable feature code
   Package.swift                        swift-tools-version 5.9, platform iOS 17, Swift 5 mode
   Sources/WaitItOutUX/                 Library target "WaitItOutUX"
-    WaitItOutRootView.swift            Public root view (TabView: Map, Calendar, Settings)
+    WaitItOutRootView.swift            Public root view (TabView: Map, Calendar, Settings, with
+                                       the floating tab bar drawn over it; 2026-12-03)
     WaitItOutModel.swift               Shared @Observable feature state used by every tab
                                        (visible week, selected day, calendar scroll row, activities)
     WeekCalculator.swift               Pure Sunday-Saturday week math (DST-safe), day ranges and indices
@@ -171,6 +195,10 @@ Packages/WaitItOutUX/                  Local Swift package with all reusable fea
                                        CommutePlaces (tolerant decoding, sample pair)
       PlaceInput.swift                 Typed name and strict decimal-degree parsing and validation
       WaitItOutModel+Places.swift      Places, campus resolution, apply/set/reset, request building
+      PlaceSearch.swift                PlaceSuggestion, PlaceSearching, PlaceSearchQuery,
+                                       PlaceSearchState, PlaceSearchText (2026-12-03)
+      WaitItOutModel+PlaceSearch.swift The Map's From and To search: debounce, token guard,
+                                       Try Again, choosing a place (2026-12-03)
     Map/                               Pure map geometry (step 0006) and the route state (stage S1)
       MapCameraFit.swift               CoordinateRegion, camera fit, distance and midpoint helpers
       RouteGeometry.swift              RouteGeometry, RouteProviding, RouteState, MapRouteText
@@ -184,6 +212,7 @@ Packages/WaitItOutUX/                  Local Swift package with all reusable fea
       BackendClient.swift              Requests, status and error mapping
       BackendCommuteProvider.swift     CommuteEstimating over the backend's verdict
       BackendRouteProvider.swift       RouteProviding over the backend's route geometry
+      BackendPlaceSearch.swift         PlaceSearching over the backend's GET /places (2026-12-03)
       BackendSession.swift             TripMonitoring over the backend's device and trip
                                        endpoints: registration, snapshot revisions, push
                                        reporting, monitored answers (stage S2)
@@ -223,22 +252,46 @@ Packages/WaitItOutUX/                  Local Swift package with all reusable fea
                                        ReminderPreview
       WaitItOutModel+Reminders.swift   Reminder wish, reconciliation, Try Again, foreground
       OccurrenceFormatter+Reminders.swift  Reminder time, title, and message text
-    Design/                            Spacing, colors, DemoBadge, accessibility IDs
+    Radar/                             Traffic Awareness Radar (2026-12-04): the pure engine
+                                       (RadarRoute, VehicleTracker, CongestionZone,
+                                       RouteCongestion, RadarTraffic, RadarReading, RadarLamp,
+                                       RadarScene, RadarRange, RadarAnnouncer, RadarText,
+                                       RadarSimulation, RadarPresentation), the driving map's
+                                       values (RouteGuidance, DrivingHighlights, DrivingLight,
+                                       DrivingDirections, DrivingArrival, DrivingPresentation),
+                                       the boundaries the host fills (VehicleLocating,
+                                       RadarSpeaking, RadarDisplayWaking) and
+                                       WaitItOutModel+Radar
+    Design/                            Spacing, colors, DemoBadge, accessibility IDs;
+                                       FloatingTabBar (FloatingTabBarLayout), TabBarAccessibility,
+                                       TabBarSafeArea: the floating tab bar (2026-12-03)
     Screens/                           MapScreen, CalendarScreen, SettingsScreen
       Calendar/                        DayStripView, TimeGridView (+DayColumnView),
                                        OccurrenceBlockView (+ArrivalMarkerView, CurrentTimeLineView),
                                        OccurrenceDetailView, DraftBarView (unsaved-change bar)
       Editor/                          ActivityEditorView, WeekdayRepeatPicker
       Departure/                       DepartureRows: read-only leave-home rows (details, editor, Map)
-      Map/                             NextTripCard (next trip or a setup action), MapPlacesCard
-                                       (home and campus, schematic note, fit and Settings actions),
-                                       DemoEstimateLabel (navigation-bar label in the Demo data
-                                       mode), LiveDataLabel (its Live counterpart, stage S3)
+      Map/                             MapTripBar (the From and To bar), PlaceSearchView (the
+                                       backend place search sheet), NextTripCard (next trip or a
+                                       setup action), MapPlacesCard (the route section: schematic
+                                       note or route, traffic, Show Both), DemoEstimateLabel (in
+                                       the From and To bar in the Demo data mode), LiveDataLabel
+                                       (its Live counterpart, stage S3)
+        Driving/                       The driving map's parts (2026-12-04): DrivingTrafficLight
+                                       (+DrivingLightCard), DrivingTurnBanner (+DrivingLayout,
+                                       DrivingBottomBar), RadarClock (the radar's one clock,
+                                       run by MapScreen during a trip)
       Monitoring/                      MonitoringStatusView (Settings and the Map card in Live
                                        mode) and TripDepartedControl ("I've Left") (stage S3)
-      Settings/                        PlaceEditorView (place editor sheet), PlacesSettingsSection
+      Settings/                        PlaceEditorView (place editor sheet, opened from the Map)
       Reminders/                       ReminderPreviewView (Settings and the Map card; always
                                        prints the preview-only disclosure)
+      Radar/                           TrafficRadarScreen (the trip's scan sheet, opened from the
+                                       driving map), RadarTrafficLight, RadarReadingBlock, RadarScope
+                                       (+Canvas, Layout, ProgressLayer, RangeLayer),
+                                       RadarOptionsBar (range and voice, only while stopped),
+                                       RadarSimulationPanel (development builds only),
+                                       RadarPalette, RadarScreenText
     PreviewFixtures.swift              Preview-only model fixtures (never used by the host)
   Tests/WaitItOutUXTests/              XCTest target "WaitItOutUXTests" (unit tests);
     Support/                           Test doubles: ManualWallClock, ScriptedActivityRepository,
@@ -267,7 +320,21 @@ Packages/WaitItOutUX/                  Local Swift package with all reusable fea
                                        the review fixes add RealBackendShapesTests (bodies
                                        captured from the real backend, verbatim),
                                        WaitItOutModelMonitoringStateTests, WaitItOutModelLiveDraftTests
+                                       2026-12-03 adds PlaceSearchTests (GET /places, the search
+                                       state, the From and To bar's words and layout caps) and
+                                       FloatingTabBarLayoutTests (the tab bar's geometry and icons)
+                                       2026-12-04 adds DrivingMapTests, WaitItOutModelDrivingTests
+                                       and RouteGuidanceWireTests (the driving map and guidance)
 scripts/check_project_structure.py     Static consistency and product-contract check (not a build)
+scripts/blender/build_radar_assets.py  Headless Blender build of the radar's traffic lights
+                                       (horizontal and compact), arrow and diamond
+                                       (design/radar/README.md)
+design/radar/                          Radar design sources: WaitItOutRadar.blend, state
+                                       previews, the React Native exports, simulator screenshots
+scripts/blender/build_navigation_assets.py  Headless Blender build of the tab icons and the bar
+                                       study (design/navigation/README.md)
+design/navigation/                     Tab bar design sources: WaitItOutNavigation.blend, flat
+                                       SVGs, previews, measured proportions (2026-12-03)
 docs/                                  Design and handoff documents
   BACKEND_INTEGRATION.md               The backend requests, data sent, states and wording,
                                        configuration, push setup, what was verified (stage S3)
@@ -276,14 +343,20 @@ docs/                                  Design and handoff documents
   REMINDERS.md                         ReminderScheduling contract, server-side monitoring, and
                                        the local-notification recipe
   TEAM_INTEGRATION.md                  Handoff: entry points, state owner, adapters, schema (step 0008)
+  TRAFFIC_RADAR.md                     The Traffic Awareness Radar's contract for the backend, both
+                                       apps and the Blender art, and its integration status
 AGENTS.md                              Working conventions for later work
 ```
 
 ## Host versus package boundary
 
 - The **app host** (`WaitItOutUXPrototype`) owns the process entry point, the composition,
-  and the two system APIs the package never names: notification permission with push
-  registration, and the application delegate's callbacks. `AppDependencies.makeGraph()` chooses
+  and the system APIs the package never names: notification permission with push
+  registration, the application delegate's callbacks, and, in Live mode, the location service
+  (`SystemVehicleLocator`, one instance for the traffic radar and one for the current-location
+  start), the radar's speech synthesizer
+  (`SystemRadarSpeaker`), and in both data modes the display's idle timer
+  (`SystemRadarDisplayWaker`). `AppDependencies.makeGraph()` chooses
   the concrete clock, preferences store, activity repository, commute provider, reminder
   adapter, calendar, sample campus and home, and bundle info, and, unless the launch asks for
   the standalone demo, the live backend graph. `AppComposition.shared` builds the one shared
@@ -310,7 +383,7 @@ Integration boundaries present after step 0007:
 | File I/O for both stores | `FileAccessing` | `LocalFileAccess` (`FileManager`, atomic writes); tests inject an in-memory fake with read, write, and move failures |
 | Reminders | `ReminderScheduling` | `PreviewReminderScheduler`: in-app previews only, no permission, no system notification, deterministic failure simulation ([`docs/REMINDERS.md`](docs/REMINDERS.md)) |
 | Commute estimation | `CommuteEstimating` | `TestCommuteProvider` (simulated: the Settings test duration shaped by the Prototype testing scenario, Normal, Slow, Unavailable, or Error; labeled TEST DATA) |
-| Home and campus | `PreferencesStoring` (`UserPreferences.places`) | Typed `CommutePlace` values entered in Settings and kept by the settings store with the other preferences; the labeled samples until edited. No location permission, geocoding, or network lookup |
+| Home and campus | `PreferencesStoring` (`UserPreferences.places`) | Typed `CommutePlace` values set from the Map's From and To bar (Settings has no places section since 2026-12-03) and kept by the settings store with the other preferences; the labeled samples until edited. No location permission, geocoding, or network lookup in the Demo data mode; in Live mode a place can also be picked from the team backend's place search (`PlaceSearching`, `BackendPlaceSearch`, 2026-12-03), and the start is by default the device's current location (`UserPreferences.startsAtCurrentLocation`, `LiveBackend.startLocator`, 2026-12-04), stored as a place named "Current Location" |
 
 No route-display adapter or routing framework was built in step 0006: the Map draws a
 schematic straight line between the two configured places, which needs only their
@@ -406,7 +479,7 @@ Stage S3 makes the backend the running app's normal flow.
   environment composes the standalone prototype with no backend at all; every existing UI test
   sets it, so those tests exercise exactly the deterministic demo they were written for. The
   default server address is `WAIT_IT_OUT_BACKEND_URL` when set, else the Info.plist key
-  `WaitItOutBackendURL` (`http://localhost:3000`). An unusable environment address leaves the
+  `WaitItOutBackendURL` (`https://wait-it-out-api.onrender.com`, the team backend on Render). An unusable environment address leaves the
   app "Not configured" instead of falling back to another server.
 - **Settings.** A "Data source" section after "Saved data" (only with a live backend): the
   "Traffic data" choice between "Live (team backend)" and "Demo (simulated)", the server
@@ -415,15 +488,17 @@ Stage S3 makes the backend the running app's normal flow.
   the server's monitoring (`MonitoringStatusView`) instead of a preview, and "Saved data" and
   "Prototype information" no longer claim that nothing leaves the device. "Prototype testing"
   appears only in the Demo data mode.
-- **Map and Calendar.** "Team backend" in the Map's navigation bar; the next-trip card and the
+- **Map and Calendar.** "Team backend" in the Map's navigation bar (since 2026-12-03 in the
+  From and To bar, the navigation bar being hidden); the next-trip card and the
   Calendar details show the monitoring state for the trip and "I've Left" while the server
   monitors it; a tapped notification opens the trip's details in the Calendar.
 - **Notifications.** `AppDelegate` forwards the push token and notification responses to the
   model. The "I've left" action opens the app, which tells the server and shows the outcome;
   nothing is sent from the background and no background mode is declared.
 - **Project.** `WaitItOutUXPrototype.entitlements` carries `aps-environment` = `development`, and
-  a partial `Info.plist` (merged with the generated one) holds the default server address and
-  `NSAllowsLocalNetworking`. No `DEVELOPMENT_TEAM` is set: simulator builds need none. A device
+  a partial `Info.plist` (merged with the generated one) holds the default server address,
+  `NSAllowsLocalNetworking`, and `NSLocationWhenInUseUsageDescription`, the sentence the system
+  shows when the app asks for location access (the start's current location, or the traffic radar). No `DEVELOPMENT_TEAM` is set: simulator builds need none. A device
   build does, and because of the entitlement it has to be a team whose App ID has the Push
   Notifications capability (see "Requirements").
 - **Checker.** See "Static checks".
@@ -500,7 +575,7 @@ Settings has two explicit actions under "Sample schedule": **Load sample activit
 
 anchored to the Monday and Tuesday of the week containing today, in the sample campus time
 zone (`America/Los_Angeles`), at the campus (since step 0006 the campus id resolves to the
-campus set in Settings). They have fixed ids and
+campus currently set, on the Map since 2026-12-03). They have fixed ids and
 `source == .sample`, so loading twice adds nothing, and they carry a SAMPLE badge and the
 word "Sample" in their titles wherever they show. Clearing removes only activities whose
 source is `sample`; the user's own activities, past or future, stay.
@@ -601,7 +676,8 @@ them on a time grid; see "Calendar UX (step 0003)" below.
 ### The editor
 
 The compact editor keeps one order: title; destination (read-only in the editor; since step
-0006 it is the campus set in Settings, with a SAMPLE badge while that is the sample campus);
+0006 it is the campus currently set, on the Map since 2026-12-03, with a SAMPLE badge while
+that is the sample campus);
 **1. Activity time** with "Starts" and "Ends" (date and
 time each), the duration, and a note when the activity ends the next day; **2. Ideal campus
 arrival** with "Arrive by", the lead time before the start, and a note when the arrival falls
@@ -706,12 +782,21 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
 
 ## Map, home and campus, and prototype testing (step 0006)
 
-### Home and campus (Settings)
+### Home and campus
 
-- **Home and campus** is a Settings section placed after "Prototype information". Each row
-  shows the place's name, its coordinates with four decimals ("38.5610, -121.4237"), and a
-  SAMPLE badge while it holds the labeled sample value; tapping a row opens the place editor.
-  **Reset to Sample Locations** restores both samples and is disabled while they are in use.
+- Since 2026-12-03 home and campus are set only from the Map's **From and To bar** (see
+  "From and To bar" below); the Home and campus section that Settings had after "Prototype
+  information" is gone, and Prototype information only says "Sample locations", "Your own
+  places", which one is still the sample ("Your own home, sample campus"), or, while the start
+  follows the device, "Current location, sample campus" ("Current location not known yet, ..."
+  before a position is read). Each row in the bar shows the place's name and a SAMPLE badge while it holds the
+  labeled sample value. In the Demo data mode a row opens the place editor; with the team
+  backend it opens the place search, where **Enter Coordinates Instead** opens the editor and
+  **Use Sample Campus** (shown only for a destination that is not the sample) puts the sample
+  back at once. With the team backend and a location source the start has no sample: the From
+  row reads **Current Location** (or "Finding your location…", or why access is off), and the
+  search's **Current Location** row replaces Use Sample Home. In the Demo data mode the start
+  is still the labeled Sample home.
 - The samples are `SampleLocation.demoHome` ("Sample home", 38.4088, -121.3716: a coarse point
   near central Elk Grove, CA, not a real address) and `SampleLocation.demoCampus` ("Sample
   campus", 38.5610, -121.4237, Sacramento State area).
@@ -720,7 +805,8 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   a valid, changed value and applies the whole place at once (`applyPlaceInput`), so a
   half-typed coordinate never reaches a commute request. Cancel discards; the sheet cannot be
   swiped away with unsaved changes. **Use Sample Home** or **Use Sample Campus** fills in the
-  sample values; nothing changes until Save.
+  sample values; nothing changes until Save. Saving a start here, as picking one in the search
+  does, turns Current Location off.
 - Parsing (`PlaceInput.parseDegrees`) is strict: an optional sign, digits, and at most one
   decimal separator, either a period or a single decimal comma. Surrounding spaces are
   ignored and a typographic minus counts as a minus. Exponents, hexadecimal, "nan", "inf",
@@ -731,8 +817,16 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   `PlaceRole`) is part of `UserPreferences.places`, so the settings store keeps it with the
   appearance and test settings. Tolerant decoding replaces a missing or unusable stored place
   with its sample and keeps the other one.
-- No location permission, device location, geocoding, address search, or network lookup is
-  involved.
+- The destination never comes from the device's location, and setting a place by hand asks
+  for no permission. Only the start does, in Live mode with a location source and Current
+  Location on (the default): the position is read once at launch (after stored settings load), when the Map is shown or
+  the app returns to the foreground, when Current Location is chosen in the search, when a trip ends,
+  and from a trip's first accurate fix (once per trip, no re-routing after that). Fixes less accurate than 100 m
+  and moves under 100 m are ignored. Until a position is known, or while location access or
+  Precise Location is off, the start is pending: nothing is routed, planned, or monitored, and
+  the Map shows only the destination. In the Demo data mode nothing is located or looked up (a
+  stored Current Location start goes back to the Sample home); in Live mode the Map's From and
+  To bar can also pick a place from the team backend's place search (see "From and To bar").
 
 ### Campus activities and the commute request
 
@@ -749,14 +843,48 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
 ### The Map tab
 
 - **Pins and line.** Home and campus are map markers ("Home: Sample home" in teal, "Campus:
-  Sample campus" in indigo) joined by a dashed, straight `MapPolyline`. The map labels the line
+  Sample campus" in indigo) joined by a dashed, straight `MapPolyline`. A start that is the
+  device's position reads "Current Location" with a location glyph (and "Start" on the driving
+  map); while the start is pending only the destination pin is drawn. The map labels the line
   "Schematic line, not a route" at its midpoint, and the places card repeats it in words. The
   line ignores roads; it only shows which two places a trip connects.
+- **Route line colored by traffic (2026-12-04).** Once the team backend gives a driving route
+  with its congestion (`POST /route`'s `congestion`, current by the radar's rule of 10 minutes
+  after receipt or 15 after the service's check), the whole line is colored, on a dark casing so
+  yellow reads on light tiles (`RouteLineColoring`, `WaitItOutModel.routeCongestion`). The line
+  never looks better than the traffic row: its worst color is never better than the trip's
+  level (green light, yellow moderate, red heavy). On a light trip, or when the backend sends
+  no usable minor-stretch extension, the base color is the trip's level and the backend's
+  congested zones can only make a stretch worse (red over a heavy zone on a yellow line,
+  yellow over a moderate zone on a green one). On a moderate or heavy trip whose congestion
+  also carries `minorStretches` and `unmarkedLevel`, checked with the same reading, the zones
+  and the minor stretches are marked and the rest of the line takes the backend's level for
+  the delay no stretch carries, so a trip slowed on a few stretches is green between them; if
+  nothing marked is as slow as the trip on its own, the marks are raised to the trip's color.
+  With nothing marked the whole line keeps the trip's color. While the row is neutral (no
+  reading, a fallback route, an out-of-date reading, the demo) the line stays its usual blue.
+  Congestion is used only while current and only for the route it came with. The Route card
+  adds a legend under the traffic row (`map.trafficLegend`): the trip's level and delay, what
+  the marks and the rest of the line mean, and up to three stretches by road name (heavy,
+  then moderate, then minor), marked as test data unless the source is TomTom. The app never
+  grades a level or a severity; the radar and the driving map still use zones alone.
 - **Camera.** `MapCameraFit` (pure) returns the region: the smallest box holding both places,
   taking the short way around the 180th meridian, enlarged 1.6 times (`paddingFactor`), never
   smaller than 0.02 degrees (`minimumSpan`, about 2.2 km of latitude), and kept inside the
   poles. Identical home and campus are centered with the minimum span. The Map fits when it
-  opens, re-fits whenever home or campus changes, and on **Show Home and Campus**.
+  opens, re-fits whenever home or campus changes, and on **Show Both**. Until the
+  user moves the map it also fits again whenever the space between the cards changes (a card
+  growing or shrinking, or a turn between portrait and landscape, which builds the map again,
+  on an iPad too); a map the user moved keeps its center and camera height through a turn (the
+  shorter landscape map then takes in more around it) and is back where it was after turning
+  back, and closing the place search or editor without a change leaves it where it is.
+- **Directions card (2026-12-04).** The top of the trip panel: "From <start> to <destination>"
+  ("To <destination>" while the start is pending), the driving route's length and time with
+  traffic once the backend gave one (or "Finding your location…", or why location is off),
+  **Start Directions** (shown when the radar can run), which starts a trip on the driving map
+  at once, and the optional
+  **Add to Calendar**, which opens the Calendar with a new activity at this destination. No
+  calendar activity is needed to start a trip.
 - **Next trip card.** The next saved activity that has not started (within 7 days): its title
   and SAMPLE badge, the event day and start with the ideal arrival ("Monday, November 2: arrive
   by 8:15 AM for the 9:00 AM start"), the read-only leave-home time, the formula ("Ideal
@@ -766,25 +894,66 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   drive 1 hour 30 minutes (1 hour plus 50%), Slow scenario"; "Test drive 1 hour set; Error
   scenario gives no estimate"). An empty schedule still offers Add Activity and a schedule
   with nothing in the next 7 days Open Calendar (step 0005).
-- **Places card.** Both places in words with their SAMPLE badges; the note "The dashed line is
-  a schematic connection, not a driving route. Straight-line distance ..." (great-circle
-  distance in the locale's road unit, about 17.5 km for the samples); whether both pins are in
-  view or the map was panned away; **Show Home and Campus**; and **Edit in Settings**, which
-  switches to the Settings tab.
-- **Demo estimate label.** An always-visible, unobtrusive capsule in the navigation bar while
+- **From and To bar (2026-12-03).** Across the top of the Map: the start (home) and the
+  destination (campus), each with its SAMPLE badge, the data source label under them, and the
+  map style menu. With the team backend, tapping a row opens the place search: typing at least
+  three characters asks the backend's `GET /places` once typing pauses, the results list their
+  addresses and their distance from the trip's other end, and picking one makes it home or
+  campus, which re-fits the map and asks every leave-home time and the route again. "Enter
+  Coordinates Instead" opens the place editor, and "Use Sample Campus" (or "Use Sample Home"
+  when the start cannot follow the device) puts a changed place back to its sample; with a
+  location source the start's search lists **Current Location** first instead. In the Demo data mode, which looks nothing up, the
+  rows open the place editor directly. This bar is the only place to set home and campus.
+- **Route section** (formerly the places card). Under the next trip in the same panel: the
+  note "The dashed line is a schematic connection, not a driving route. Straight-line
+  distance ..." (or the driving route's source and length), the traffic level, whether both
+  pins are in view or the map was panned away, and **Show Both** (VoiceOver reads "Show Both";
+  Voice Control also takes "Show Home and Campus"). The places themselves are in the From and
+  To bar.
+- **Demo estimate label.** An always-visible, unobtrusive capsule in the From and To bar while
   the test provider is in use: "Demo estimate", or "Demo estimate · Slow" (and so on) when the
   scenario is not Normal. VoiceOver reads "Demo estimate, Normal scenario. Commute times are
   simulated, not live traffic."
-- **Layout.** The two cards sit in a bottom safe-area inset capped at 60% of the screen height
-  (and 560 points wide) and scroll when they need more, as at accessibility text sizes, so the
-  map stays visible above them. The style menu (Standard, Hybrid, Satellite), compass, and
-  scale remain.
+- **Layout.** The navigation bar is hidden on the Map. The From and To bar is a top safe-area
+  inset (capped at 40% of the height) and the Directions card, next trip and route share one floating panel in
+  a bottom inset capped at 58% of the height left under the bar (both 560 points wide at
+  most), each as tall as its content and scrolling only when it needs more than its cap, so
+  the map between them stays visible and the camera fits the pins into that space. On an
+  iPhone in landscape, too short for both, the bar and the panel move into one scrolling
+  column beside the map. At accessibility text sizes the bar's rows stack so the place name
+  wraps instead of being cut off. The Map ignores the keyboard, and re-fits after the search
+  sheet closes. The style menu (Standard, Hybrid, Satellite), compass, and scale remain.
 - **Without map tiles.** The cards are plain SwiftUI outside the map content, so the trip
   summary, places, and labels stay readable when tiles cannot load. SwiftUI's `Map` has no
   tile-failure callback, so the app cannot detect missing tiles; the places card says that
   tiles need a network connection and that the trip summary works without them.
 - The Map's minute tick (`MapScreen.runClock`, from step 0005) also refreshes stale
-  estimates. There is no location permission, routing, geocoding, or traffic data.
+  estimates. Outside a trip the Map reads the device's location only for the current-location
+  start (once per showing, in Live mode); during a trip the traffic radar of its driving map
+  reads it, and in the demo there is no location, routing, geocoding, or traffic data.
+- **Departure signal and traffic light (submission polish).** When there is a next trip, the
+  next-trip card shows a lit clock with one line of words just before the leave-home rows
+  (`map.nextTripSignal`; without a next trip there is no signal row, as there is nothing to
+  signal): red
+  "Wait it out", yellow "Get ready to leave" from 10 minutes (`DepartureSignal.prepareLead`)
+  before the recommended departure, green "Time to leave" only when the backend says leave
+  now (or, in the Demo data mode, from the simulated leave-home time on), and a gray "No
+  departure signal" while loading, out of date, failed, or not plannable. A planned time that
+  passes stays yellow until the backend itself says leave now. The places card shows a lit
+  traffic light (`map.traffic`): only the lamp for the backend's level is lit (left light,
+  middle moderate, right heavy) with "Light traffic", "Moderate traffic", or "Heavy traffic"
+  and "TomTom, checked 7:20 AM"; fixture readings add " (test data)". Without a current reading
+  (the Demo data mode, no route, none reported, or older than 10 minutes on the device clock,
+  then "Out of date") it is gray, "Traffic level unavailable". The Map's minute tick asks the
+  backend again for an out-of-date reading (with a backoff after a transient failure, not at
+  all after another failure) and takes only the new reading from that answer: the route on
+  screen, and so the camera, stay as they are even if the backend now draws another path or
+  falls back to a route without traffic (then the light is gray). Both indicators are drawn in code from one tint per
+  state; only their brightness moves, slowly, and not at all with Reduce Motion. The route's
+  midpoint shows the supplied vehicle art (`Resources/Navigation.xcassets`), turned to the
+  road's direction there. The art was reused as supplied (Blender was not available to
+  re-render it); the supplied destination and arrow art are not used: the Map draws no live
+  device-location dot (a current-location start is an ordinary pin).
 
 ### Prototype testing (Settings)
 
@@ -975,11 +1144,79 @@ no compile error and no query that cannot match. It fixed what it found:
 | Loading, current, refreshing, kept out of date, unavailable, not yet plannable, arrival no longer reachable | `WaitItOutModelBackendTests`, `RecommendationTextTests`, `BackendWireTests` |
 | Data mode and server address; the demo unchanged | `BackendConfigurationTests`, `DataSourceWordingTests`, `BackendConnectionTests`, `BackendLaunchOptionsTests`, `LiveModeUITests`; the 21 earlier UI tests and `EndToEndDemoTests` for the demo |
 | Route geometry and the schematic fallback | `BackendRouteProviderTests`, `WaitItOutModelRouteTests`, `LiveModeUITests` |
+| From and To place search: request encoding, failures, stale answers, choosing a place, never in the Demo data mode | `PlaceSearchWireTests`, `WaitItOutModelPlaceSearchTests`, `LiveModeUITests` (an unreachable server), `FixtureBackendEndToEndUITests` (the fixture server's search, opt-in) |
 | Trip synchronization, pending, failed, withdrawal, one answer everywhere | `BackendSessionTests`, `TripWireTests`, `WaitItOutModelMonitoringTests`, `WaitItOutModelLiveMonitoringTests` |
 | Honest delivery wording, permission states, "I've Left" | `MonitoringTextTests`, `MonitoringPresentationTests`, `WaitItOutModelMonitoringScreenTests` |
 | Notification responses, including a dismissal and a cold start | `BackendLaunchOptionsTests` (reading the response), `WaitItOutModelMonitoringTests` (acting on it); the system delivering one is NOT covered |
 | Credentials per server, never logged or sent elsewhere | `BackendSessionTests`, `CredentialStoreTests` (the real Keychain test is skipped in the package host; the Keychain store was exercised once by hand in the simulator) |
 | No surprise permissions, network and notification APIs confined | `check_project_structure.py` |
+
+## Traffic radar (2026-12-04)
+
+The radar is the while-driving half of the app: Smart Departure says when to leave, the radar
+says what is ahead on the planned route. Its rules, wording, wire format, assets and
+integration status are in [`docs/TRAFFIC_RADAR.md`](docs/TRAFFIC_RADAR.md); this chapter says
+only where it lives in this project.
+
+- **Starting a trip.** The Map's Directions card, at the top of the trip panel, shows
+  **Start Directions** (`map.startTrip`) when `model.radarAvailability.canOpen`: in the Demo data mode always
+  (the simulated drive), in Live mode when the host supplied both a route provider and a
+  location source. Start opens the radar's session and, in the Demo data mode, starts the
+  simulated drive moving. The Map itself becomes the driving map; there is no other screen.
+  End (`driving.endTrip`) ends the trip and the Map frames home and campus again.
+- **The driving map** (`docs/TRAFFIC_RADAR.md` section 4.8). A turn banner across the top
+  (the next maneuver from the routing service's directions, or "Follow the route" when there
+  are none; a turn is never guessed from the line). The route, gray behind the vehicle and
+  highlighted ahead of it within the scan distance: green where confirmed clear, yellow and
+  red over the zones, the usual colour beyond the scan and wherever traffic is unknown. The
+  app's vehicle art on the route. A small vertical traffic light at the right edge with the
+  road and a short status ("Moderate · 8.4 mi ahead", "Heavy · 1.2 mi remaining", "Clear ·
+  next 5 mi", or dimmed lamps and "Traffic unavailable"). A bottom bar with the arrival time,
+  the minutes and miles left, "Simulated traffic" or "Test traffic data" when the traffic is
+  not live, Scan and End. The camera follows the vehicle heading-up at a fixed zoom; moving
+  the map stops that until Re-center.
+- **The scan sheet.** Scan (`driving.scan`) opens `TrafficRadarScreen` as a sheet: a
+  horizontal traffic light (red, yellow, green, one lit, or none when traffic is unknown),
+  four lines of words (heading, road, distance, detail), and a scope with the vehicle arrow
+  fixed at the bottom, distance arcs, the route ahead coloured by congestion (gray when
+  unknown) and a diamond with its distance at the start of each zone ahead, plus the range
+  and voice options. The trip keeps running under it; Close returns to the driving map.
+- **Where it is drawn from.** `model.drivingPresentation` and `model.radarPresentation`, which
+  the model rebuilds together on every tick of the radar's clock (`RadarClock`, run by
+  `WaitItOutRootView` above the tabs during a trip).
+- **Where the data comes from.** Live mode: the same `POST /route` the Map uses, whose answer
+  now carries `congestion` (zones with severity, delay, road name and direction, and when the
+  traffic service was read) and `guidance` (the routing service's turn-by-turn steps). The
+  device places the vehicle on that route from its own location and never sends that
+  location anywhere. Demo mode: a simulated drive on a made-up route with made-up turns,
+  labeled "Simulated traffic" on the driving map and "Simulated drive, not live traffic" on
+  a line of the scan sheet that cannot scroll away. The simulated routes are formula lines,
+  not snapped to real roads.
+- **Unknown is never green.** No route, no answer yet, a failed request, a fallback route, an
+  answer that cannot be read in full, an answer more than 10 minutes old, no location access,
+  approximate location only, no position, a weak signal, or a vehicle off the route or
+  driving it backwards: no lamp is lit, the route is gray or absent on the scan sheet, and the
+  detail line says which of these it is. On the driving map every lamp is dim, the light says
+  "Traffic unavailable" with that line under it, and the route ahead keeps its usual colour
+  with no highlight.
+- **Range.** 1 to 25 miles: Automatic (from speed, the nearest zone and the miles left) or a
+  preset. The control and the voice switch work only while the vehicle is stopped.
+- **Voice alerts.** Optional and off by default: once when a zone becomes the next one ahead
+  and once on entering it, never twice for the same zone, never within 30 seconds of another.
+- **Development simulation.** Start sets the simulated drive moving in every build. In a Debug
+  build the scan sheet also has a panel to start, pause, reset, step and scrub the drive, set
+  speed and pace, change a zone's severity, switch congestion and traffic data on and off, and
+  recalculate the route. A Release build has no panel.
+- **Art.** The horizontal light's housing, the driving map's compact vertical housing
+  (`RadarLightHousingCompact`), the lens, gloss and glow, the arrow and the diamond are
+  rendered by `scripts/blender/build_radar_assets.py` into `Resources/Radar.xcassets`
+  ([`design/radar/README.md`](design/radar/README.md)). No text or state is in any image; the
+  lamp colour is a tint applied in code.
+- **Host.** Three small adapters: `SystemVehicleLocator` (location during a trip; a second
+  instance reads the current-location start),
+  `SystemRadarSpeaker` (speech) and `SystemRadarDisplayWaker` (keeps the display awake during
+  a trip while the app is active). `Info.plist` carries the sentence the system shows when
+  location is asked for.
 
 ## Manual demo checklist
 
@@ -1025,13 +1262,35 @@ WaitItOutUXPrototype, Run). To start from empty data, delete the app from the si
     size: the Calendar shows one day, cards scroll, nothing essential is cut off. With
     VoiceOver: blocks read title, time, arrival, and repeat; resize handles adjust in
     15-minute steps; Add Activity and the editor pickers replace every gesture.
+13. **A simulated trip on the Map** (the traffic radar, `docs/TRAFFIC_RADAR.md` section 4.8).
+    Map: tap Start Directions on the Directions card under the map. The Map turns into
+    the driving map and the simulated drive starts moving by itself; the whole drive takes
+    under a minute. Watch:
+    - the turn banner at the top counting down to the next made-up turn ("Bear left onto
+      Stockton Boulevard", then "Turn right onto US-50 East", "Turn left onto I-80 East");
+    - the route gray behind the vehicle and, ahead of it within the scan distance, green
+      where clear, yellow over the US-50 East stretch and red over the I-80 East stretch;
+      beyond the scan it keeps its usual colour;
+    - the small light at the right edge: yellow with "US-50 East" and "Moderate · 8.4 mi
+      ahead" counting down, "remaining" once inside the stretch, then red for I-80 East,
+      and green with "Clear · next ..." after it;
+    - the bottom bar: "Arrive <time>", the minutes and miles left, and "Simulated traffic".
+      No permission alert appears.
+
+    Scan opens the radar scope as a sheet, labeled "Simulated drive, not live traffic"; Close
+    returns to the same drive, still moving. Drag the map: it stops following and Re-center
+    appears; tap it. In a Debug build, on the scan sheet: "Recalculate route" moves the
+    highlights to the new route (one heavy Business 80 East stretch) and the banner to "Keep
+    left onto Capital City Freeway"; turning "Traffic data available" off dims every lamp,
+    says "Traffic unavailable" and leaves the route ahead in its usual colour, never green. End: the Map
+    frames home and campus again.
 
 ## Manual live-mode checklist
 
 Steps 1 to 5 need no server. What this stage actually ran is recorded under "Validation
 status"; steps 4, 8, and 9 have not been walked by hand.
 
-1. **Launch with no server running.** The Map says "Team backend". The places card says the
+1. **Launch with no server running.** The Map says "Team backend". The route section says the
    driving route could not be loaded, and the dashed line stays labeled "Schematic line, not a
    route". No permission alert appears.
 2. **Load the sample activities** (Settings). On the Map, when the next sample arrival is
@@ -1053,7 +1312,32 @@ status"; steps 4, 8, and 9 have not been walked by hand.
    simulator): Try Again, or relaunch. The card shows the recommended departure, the predicted
    arrival, the backend's reason, the traffic source it named, and its confidence; the status
    row reads "Connected to <host>. Last answer <time>."; when the server provides routes the
-   line becomes solid and is labeled "Route via <source>".
+   line becomes solid and is labeled "Route via <source>". The start is Current Location by
+   default: allow location access when asked and give the simulator a location (Features >
+   Location), or pick a start from the From row; until the start is known nothing is planned
+   and the Map shows only the destination.
+6a. **Search for a start and a destination** (team backend running). Tap the To row at the
+   top of the Map, type "sac state": after a short pause "Sacramento State, 6000 J Street"
+   is listed with its distance from home. Pick it: the sheet closes, the To row and the
+   campus pin say "Sacramento State", the map re-fits, and the route and leave-home times are
+   asked again. Tap the To row again: "Use Sample Campus" puts the labeled sample back. Text
+   the backend does not know says "No places match ..."; with no server running the sheet
+   says the team backend could not be reached, with Try Again. The fixture
+   server knows only the short names in `backend/places/aliases.ts` (such as "sac state",
+   "sfsu", "ucla"); a real server also searches addresses.
+6b. **Start a trip** (team backend running; `docs/TRAFFIC_RADAR.md` section 4.8). iOS asks
+   for location access while the app is in use the first time the Map is shown, for the
+   Current Location start (or, if that was not answered, when the trip starts). Tap
+   **Start Directions** on the Map's Directions card; no calendar activity is needed. Until the vehicle is placed on the route the banner shows the reason line, such as
+   "Checking traffic on your route" or "Waiting for your position", every lamp is dim with "Traffic unavailable", and the route has no highlight.
+   Set the simulator's location to a point on the route (Features > Location > Custom
+   Location): the vehicle appears on the route, the camera follows it heading-up, and the
+   light and highlights show the backend's traffic, or the light says in words why there is
+   none. Without directions in the answer the
+   banner says "Follow the route" and never shows a turn. Against the fixture server, `POST
+   /fixture/congestion` and `POST /fixture/guidance` set made-up stretches and turns, and the
+   bottom bar says "Test traffic data". End returns to the Map's overview. This step is not
+   recorded as walked by hand.
 7. **Leave-home reminders in Live mode.** Turn the toggle on: iOS asks for notification
    permission the first time. The section shows "Waiting for the server to confirm
    monitoring.", then either the sentence that the server will try to alert you or the exact
@@ -1106,9 +1390,12 @@ status"; steps 4, 8, and 9 have not been walked by hand.
    of date for about 3 seconds, then shows 6:45 AM or 9:45 AM; Unavailable explains that there
    is no estimate; only Error offers Try Again, which keeps failing until you choose another
    scenario. "Reset to Normal, 60 Minutes" restores the defaults. To edit home or campus, tap
-   its row under Home and campus (the Map's "Edit in Settings" switches to Settings), type a name and
-   decimal-degree coordinates, and Save: the Map re-fits both pins and every leave-home time
-   recalculates. "Reset to Sample Locations" restores the samples.
+   the From or To row at the top of the Map (in the Demo data mode it opens the place editor
+   directly; with the team backend it opens the place search, whose "Enter Coordinates
+   Instead" opens the editor), type a name and decimal-degree coordinates, and Save: the Map
+   re-fits both pins and every leave-home time recalculates. "Use Sample Home" or "Use Sample
+   Campus" in the editor, then Save, restores a sample. With the team backend, saving a start
+   turns Current Location off; the search's Current Location row turns it back on.
 7. To see persistence: load the samples, change a setting, then stop the app in Xcode and run
    it again; the schedule and settings are still there.
 8. To see reminder previews: with the samples loaded, Settings > Leave-home reminders, turn on
@@ -1181,10 +1468,14 @@ each allow-listed file to exist, and refuses the API in every other host or pack
 | --- | --- |
 | The system networking session and the types named after it (stage S1) | `Packages/WaitItOutUX/Sources/WaitItOutUX/Backend/URLSessionTransport.swift` |
 | The system notification center, its framework import, and the authorization request (stage S3) | `WaitItOutUXPrototype/AppDelegate.swift`, `WaitItOutUXPrototype/SystemPushRegistrar.swift` |
-| The application singleton, and in the host any registration with the push service | `WaitItOutUXPrototype/SystemPushRegistrar.swift` |
+| The application singleton | `WaitItOutUXPrototype/SystemPushRegistrar.swift`, `WaitItOutUXPrototype/SystemRadarDisplayWaker.swift` |
+| In the host, any registration with the push service | `WaitItOutUXPrototype/SystemPushRegistrar.swift` |
+| The display's idle timer (kept awake during a trip on the driving map) | `WaitItOutUXPrototype/SystemRadarDisplayWaker.swift` |
 | Loading the contents of a URL (`Data(contentsOf:)` and its relatives) | `Packages/WaitItOutUX/Sources/WaitItOutUX/Persistence/FileAccessing.swift`, for files |
 | The Network framework, web views, `AsyncImage`, raw streams and sockets | Nowhere |
-| Location and calendar permission APIs, a Calculate control | Nowhere |
+| The location manager and the request for location access while the app is in use | `WaitItOutUXPrototype/SystemVehicleLocator.swift` |
+| These other location APIs, by name: access at all times, background updates, region, significant-change, visit and beacon monitoring, the newer update, session and monitor types, the map's own user location (shown, followed or read), the system's location button. The list in the script is what is enforced; a way to a position that is not on it is not caught | Nowhere |
+| Calendar permission APIs, a Calculate control | Nowhere |
 
 Comments are ignored, and "//" inside a string literal is not taken for a comment, so an API
 named after a URL on the same line is still seen. The package's unit tests may not name the
@@ -1193,7 +1484,9 @@ of the opt-in fixture server on this machine.
 
 Since stage S3 it reads the host's property lists as well:
 
-- `WaitItOutUXPrototype/Info.plist`: no `*UsageDescription` key, no `UIBackgroundModes`,
+- `WaitItOutUXPrototype/Info.plist`: no `*UsageDescription` key except
+  `NSLocationWhenInUseUsageDescription` (a non-empty string, required exactly when
+  `SystemVehicleLocator.swift` exists), no `UIBackgroundModes`,
   `NSAppTransportSecurity` with nothing but `NSAllowsLocalNetworking`, and a
   `WaitItOutBackendURL` that is https or on this machine, without a path.
 - `WaitItOutUXPrototype/WaitItOutUXPrototype.entitlements`: only `aps-environment`, and
@@ -1232,17 +1525,24 @@ that the app behaves: a passing run is not a build or a test pass.
 | 0006 (re-run, 2026-11-02) | Linux host without Xcode (`xcodebuild`, `swift`, `xcrun`, `plutil` absent) | Re-verified the step 0006 deliverables on the finished prototype: the Map tab built around the saved next trip (event day and start, ideal arrival, read-only leave-home time with its formula, the test drive and scenario line, the estimate's source and age), the always-visible "Demo estimate" label, home and campus markers joined by the dashed straight line labeled "Schematic line, not a route", the pure `MapCameraFit` camera, the trip and places cards outside the map content (they stay readable without tiles), the Settings Home and campus rows and place editor (`PlaceInput` strict decimal degrees, inline issues, Save only for a valid change, Use Sample, Reset to Sample Locations), Prototype testing (Normal, Slow, Unavailable, and Error injected through `TestCommuteProvider` and applied by `commuteSettingsDidChange()`, `.refreshing` keeping the earlier time marked out of date, Try Again only for `.error`, `EstimateFreshness`), and the provider replacement notes in `docs/COMMUTE_ESTIMATION.md` and `docs/TEAM_INTEGRATION.md` against the code; the four step 0006 unit test files (45 test methods before this re-run) and `MapScenarioUITests` (3 UI tests), all still NOT RUN here. Re-derived 324 expectations of those four files with an independent Python model of the production code (0 mismatches; 5 deliberately wrong expectations were all caught; scripts kept outside the repo). No production code change. Three weak tests in `WaitItOutModelMapTests` were fixed: the Map and Calendar consistency test compared the Map's next trip with the very call that produced it, so it could not fail; it now finds the block through the Calendar's own path (`selectDay`, `occurrences(on:)`) and checks that it equals the Map's trip (so its detail sheet reads the same state, which must be the stored calculation) after an edit, a duration change, a scenario switch (including the out-of-date time while the Slow answer is pending), and deleting the next event, which must also leave the Calendar. The Slow cancellation test switched back before any Slow request had started, so it passed even without cancellation; it now holds the in-flight Slow requests and asserts that switching back cancels them and ends their 5-second pause early. The freshness test now checks synchronously that a 9-minute-old estimate is kept. The late-answer test now also asserts that the superseded request is cancelled. One new test (11 methods now): the editor's leave-home preview follows Slow (out of date, then 6:45 AM), Error (Try Again asks again and keeps failing), Unavailable (no Try Again, nothing asked again), and Reset (7:15 AM) without editing the draft; `check_project_structure.py` (0 errors, 0 warnings; 68 package sources, 43 package tests), `xmllint` on the scheme | `xcodebuild build`, `xcodebuild test` (unit + UI, including the new and changed `WaitItOutModelMapTests`), simulator launch, previews, screenshots, map tiles and offline behavior, camera framing with the bottom inset, VoiceOver and large-text manual checks |
 | 0007 (re-run, 2026-11-02) | Linux host without Xcode (`xcodebuild`, `swift`, `xcrun`, `plutil` absent) | Re-verified the step 0007 deliverables on the finished prototype: JSON persistence behind the existing boundaries (`FileActivityRepository` and `FilePreferencesStore` actors over the injected `FileAccessing`, atomic writes in `LocalFileAccess`, Application Support through `PrototypeStorageLocation` with the validated `WAIT_IT_OUT_STORAGE_FOLDER` override, the `VersionedJSONFile` envelope with schema version 1, damaged, newer-format, read, and write failures, writes refused while a file is unreadable, Try Again and the confirmed Keep a Copy and Start Over that renames and never deletes, tolerant per-field settings decoding, departures and reminders never stored), the `ReminderScheduling` boundary with `PreviewReminderScheduler` (in-app only, no permission, the "Preview only - no system notification will be sent." disclosure wherever a reminder shows, deterministic failure simulation and Try Again), `ReminderPlan`, `ReminderChanges`, and `ReminderPreview` (saved trips within 7 days that have not started, current estimates only, due after now, at most 20, keyed by `OccurrenceID`, every gap explained), the reconciliation triggers (save, edit, delete, estimates, toggles, launch and relaunch, foreground), the separate wish and delivery state, the Settings Leave-home reminders and Saved data sections, the Map's compact preview, and `docs/REMINDERS.md` against the code; the four step 0007 unit test files (78 test methods before this re-run) and `PersistenceReminderUITests` (3 UI tests), all still NOT RUN here. The key date expectations (the five sample leave-home times, the 25-trip and 20-reminder bound, passed and falling-due reminders) were re-checked by hand; an independent Python re-derivation was started but stopped by a usage limit before it reported, so it is not counted. No production code change. Two new tests: `WaitItOutModelPersistenceTests` (11 methods now) makes writes fail after the samples, the reminder wish, and the settings were saved, and checks that saving, deleting, and a setting change are refused with their messages, both files stay byte-for-byte unchanged, the calendar and its five reminder previews stay on the last saved schedule, a relaunch reads exactly that data, and the next save after writing works again is stored; `WaitItOutModelReminderTests` (17 methods now) switches to a 45-minute test commute and checks that each of the five reminders is kept, marked out of date, while the trips are asked again, then moves to 7:30 AM or 10:30 AM in place with the same occurrence ids, no duplicates, and nothing cancelled on the way. Docs: `docs/REMINDERS.md` now says what reconciliation does while the settings file cannot be read (defaults apply, so reminders count as off), and a new known limitation notes that Settings has no minute tick; `check_project_structure.py` (0 errors, 0 warnings; 68 package sources, 43 package tests), `xmllint` on the scheme | `xcodebuild build`, `xcodebuild test` (unit + UI, including the two new tests), simulator launch and relaunch, previews, screenshots, file behavior on a device (atomic replace, Application Support location, the renamed backup), VoiceOver and large-text manual checks |
 | 0008 (re-run, 2026-11-02) | Linux host without Xcode (`xcodebuild`, `swift`, `xcrun`, `plutil` absent) | Re-verified the step 0008 deliverables on the finished prototype: the clean-checkout launch path (thin `@main` host, `AppDependencies.makeModel()`, `WaitItOutRootView` loading settings and then activities and re-planning on foreground), the local package reference (`Packages/WaitItOutUX`), the iOS 17.0 deployment target, signing-free simulator settings, the shared scheme (app, `WaitItOutUXTests`, `WaitItOutUXPrototypeUITests`), and no user data or build products in the checkout; `docs/TEAM_INTEGRATION.md` against the code (every type, method, protocol requirement, initializer, and test double it names exists with that signature); the manual demo checklist against the screens' labels; the known limitations. An independent static read of all 18 screen files, `EndToEndDemoTests` (3 tests), and all six UI test files (21 UI tests) checked every model call, binding, `switch`, identifier, and element type against its declaration and found no compile error, no query that cannot match, and no assertion that cannot fail; the 7:15 AM and 10:15 AM sample departures at 60 minutes were re-checked by hand against `SampleActivities` (ideal arrivals 8:15 AM and 11:15 AM). Re-ran the product-contract injection: 13 violations, each injected alone into a temporary copy outside the repo (tab order, a departure property on `Activity` and on `ActivityDraft`, a Calculate button, notification and location permission APIs, `URLSession`, a privacy usage string, a Python file in the package, a UI test without the storage folder, a force unwrap and a TODO in package tests, a host file outside its target), all caught; the clean copy passes. Fixes: the out-of-date leave-home time shown while an estimate refreshes keeps its TEST DATA badge and spoken "Simulated test data" (`DepartureRows`, `OccurrenceFormatter.staleDepartureAccessibilityLabel`, three new assertions in `DepartureTextTests`; 474 unit test methods in total, unchanged); the editor, detail, and place editor sheets are each one accessibility container, so their identifiers cannot replace their controls' identifiers; `DepartureUITests` and `MapScenarioUITests` replace text after tapping the right-aligned field's trailing edge; `docs/TEAM_INTEGRATION.md` schema instants corrected (they decoded to 10:00, 10:50, and 8:30 AM instead of 9:00, 9:50, and 8:15 AM) and CoreGraphics listed; README directory layout gains `Persistence/`, `Reminders/`, `Screens/Reminders/`, and the test doubles. `check_project_structure.py` (0 errors, 0 warnings; 68 package sources, 43 package tests), `xmllint` on the scheme | `xcodebuild build`, `xcodebuild test` (unit + UI, including the changed `DepartureTextTests`, `DepartureUITests`, and `MapScenarioUITests`), simulator launch from a clean checkout and relaunch, the manual demo checklist, previews, screenshots, VoiceOver and large-text manual checks |
+| Traffic radar (2026-12-04) | This Mac: Xcode and the iPhone 17e simulator; React Native and backend test runners | iOS unit tests (1323 executed, 1 skipped, 0 failures); iOS UI `TrafficRadarUITests` and `LiveModeUITests` (6, 0 failures); `check_project_structure.py` (0 errors, 0 warnings); React Native `npm test` (68 suites, 1441 tests), typecheck, lint and prettier on the changed files; backend Node test runner (813 passed, 0 failed) | Full iOS UI bundle, live TomTom traffic, the team backend in the simulator, a physical device, React Native on a device, audible speech, Blender determinism re-check. See `docs/TRAFFIC_RADAR.md` section 8 |
+| Driving map and route guidance (2026-12-04) | This Mac, iPhone 17e simulator | Package tests: 1388 run, 1 skipped, 0 failures (includes `VehicleTrackerFastDriveTests`, `DrivingMapTests`, `WaitItOutModelDrivingTests`, `RouteGuidanceWireTests`, and the 8 `DrivingTrafficLightPixelTests` beside the 7 radar pixel tests). `TrafficRadarUITests`: 4 of 4 passed. Backend: Jest 715 passed (`npx jest backend` from the repository root; the whole root Jest run, 1062 tests, passed too), the Node test runner 823 passed (including the `guidance.test.ts` files), typecheck clean. `check_project_structure.py`: 0 errors, 0 warnings. A trip was driven by hand on the Map tab in Demo mode and in Live mode against the fixture server (`npm run serve:fixture`), with the simulator's location stepped along the route: the turn banner counted down, the light went from yellow "Moderate · 0.5 mi ahead" to "450 ft ahead" to "0.5 mi remaining", then to red "Heavy · 2.2 mi ahead" after the stretch | Seven UI tests fail here, and the same seven fail on the build from before this change: `ActivityEditingUITests.testEditCancelAndDeleteSeries`, `DepartureUITests.testNextTripFollowsTheTestCommuteAndDetailsShowTheLeaveHomeSection`, `DepartureUITests.testSettingsTestCommuteRejectsInvalidMinutesAndKeepsTheLastValidValue`, `LaunchNavigationUITests.testEachTabShowsItsContent`, `LaunchNavigationUITests.testTappingABlockShowsDetailsWithEditAndDelete`, `PersistenceReminderUITests.testEnablingRemindersShowsPreviewOnly` and `PersistenceReminderUITests.testReminderFailureSimulationOffersTryAgain`. `LaunchNavigationUITests.testSampleScheduleLoadsOnlyFromSettingsAndShowsOnCalendar` failed once and passed when run again. Not checked: TomTom's coded instructions against the live service. Do not replay a drive with `simctl location start` on the fixture route: its positions drift about 100 m to the side for every mile, so after about 0.7 mi they are farther than the 75 m off-route limit and the light reads "You are off the planned route", which is correct for those positions (measured by logging every position the app received). Step the location with `simctl location set` instead. See `docs/TRAFFIC_RADAR.md` section 8 |
 | Backend integration, stage S1 (2026-11-19) | Mac with Xcode 27.2 (Swift 6.4.2, Swift 5 language mode), iOS Simulator | Package side of the team backend integration: `DepartureRecommendation` and the `.recommendation` / `.notYet` answers, `CommuteProviderFailure`, the `.stale` and `.notYetPlannable` states, backend-aware `EstimateFreshness`, automatic retry with backoff, `DataMode` and the server address in `UserPreferences`, `BackendConfiguration`, `HTTPTransport` / `URLSessionTransport`, `BackendClient`, `BackendCommuteProvider`, `BackendRouteProvider`, `LiveBackend`, the route state, the recommendation rows and mode-dependent wording, and the `TripMonitoring` declarations. The host still passes no `LiveBackend`, so the running app is the unchanged demo. Executed: `check_project_structure.py` (0 errors, 0 warnings; 82 package sources, 52 package tests; the new networking allow-list was also confirmed, in a scratch copy, to fail on the session named in another package file, in a host file, and on a missing transport file); `xcodebuild test -only-testing:WaitItOutUXTests` on the iPhone 17 simulator with `CODE_SIGNING_ALLOWED=NO`: 587 unit tests, 0 failures (the 474 earlier tests unchanged and passing, plus 113 new ones in `DepartureRecommendationTests`, `RecommendationTextTests`, `BackendConfigurationTests`, `BackendWireTests`, `BackendCommuteProviderTests`, `BackendRouteProviderTests`, `WaitItOutModelBackendTests`, and `WaitItOutModelRouteTests`, all against a scripted transport with no network); a UI-test subset on the iPhone 18 Pro simulator (`DemoAccessibilityUITests`, `DepartureUITests`, `LaunchNavigationUITests`, `MapScenarioUITests`: 12 tests, 7 passed and 5 failed, the same 7 and the same 5 with the same failure messages as the run on the unmodified project) | The other two UI test classes (`ActivityEditingUITests`, `PersistenceReminderUITests`), any request to a real backend or third-party service, the app running in Live mode (no host composes it yet), a device build, previews, screenshots, VoiceOver and large-text manual checks of the new recommendation rows and the route line |
 | Backend integration, stage S2 (2026-11-19) | Mac with Xcode 27.2 (Swift 6.4.2, Swift 5 language mode), iOS Simulator | Package side of server-side trip monitoring: `BackendSession` (device registration, snapshot revisions, push reporting, monitored answers, one credential and one state per server origin), `CredentialStoring` with the in-memory and Keychain stores, the device and trip wire shapes, `TripNotificationPayload`, `MonitoredTrip` valid by construction, `MonitoringStatus` / `MonitoringObstacle` / `MonitoringSummary` / `MonitoringText`, the model's `reconcileMonitoring` (wanted trips, pending until acknowledged, retry, pause, withdrawal, refresh, re-resolving only changed departures), notification permission and push plumbing, "I've left", `openTrip`, `handleNotificationAction`, `prepareForNotificationResponse`, and `loadStoredState`. In Live mode the preview reminder adapter is no longer used. The host still passes no `LiveBackend`, so the running app is the unchanged demo. Executed: `check_project_structure.py` (0 errors, 0 warnings; 88 package sources, 59 package tests); `xcodebuild test -only-testing:WaitItOutUXTests` on the iPhone 17 simulator with `CODE_SIGNING_ALLOWED=NO`: 716 unit tests, 0 failures, 1 skipped (the 587 earlier tests unchanged and passing, plus 129 new ones in `BackendSessionTests` (50), `CredentialStoreTests` (6), `TripWireTests` (10), `MonitoringTextTests` (12), `WaitItOutModelMonitoringTests` (39), and `WaitItOutModelLiveMonitoringTests` (12), all against scripted transports and an in-memory stand-in for the backend's device and trip endpoints, with no network). Two batches of deliberately wrong code (11 small changes: the revision rule, the supersede rule, the old-server withdrawal, the load guard, the Live-mode reminder rule, the snapshot lifetime, the phase rule, the removal call, the old-address guard, the changed-trip rule, and the pending-after-an-outdated-acknowledgement rule) made the tests that cover each rule fail, except the last, which only shortens a state no screen can observe; the changes were reverted | The system Keychain: `CredentialStoreTests.testTheSystemKeychainStoresReplacesAndDeletes` is skipped on this test host (status -34018, no entitlement without an application host), so `SystemKeychain` has not run; the UI tests (not part of this stage); any request to a real backend, the push service, or a third-party service; the app running in Live mode (no host composes it yet); a device build; real notification permission, device tokens, and notification delivery; previews, screenshots, VoiceOver and large-text manual checks |
 | Backend integration, stage S3 (2026-11-19) | Mac with Xcode 27.2 (Swift 5 language mode), iOS Simulator (iPhone 17) | The screens, the host, and the checker for the backend integration. Package: `MonitoringPresentation` and `MonitoringStatusView`, `TripDepartedControl`, `BackendConnection`, `DataSourceWording`, `LiveDataLabel`, the Settings "Data source" section and the mode-dependent wording, the Calendar's notification sheet, `BackendLaunchOptions`, and `TripNotificationPayload.response`. Host: `AppDependencies.makeGraph()` with `AppComposition`, `AppDelegate`, `SystemPushRegistrar`, the partial `Info.plist`, the entitlements file, and their project registration. UI tests: every existing test launches the standalone demo composition (`WAIT_IT_OUT_DATA_MODE=demo`); new `LiveModeUITests`. Executed: `check_project_structure.py` (0 errors, 0 warnings; 94 package sources, 64 package tests; its new rules were also confirmed, in a scratch copy, to fail on each of 22 injected violations: notification APIs outside the two allow-listed files, a missing allow-listed file, usage descriptions, background modes, arbitrary loads, an unsafe default address, a malformed plist, extra or mismatched entitlements, UI tests without a data mode or naming a real server, stray property lists, the networking session in the host, a hard-coded team); `xcodebuild test -only-testing:WaitItOutUXTests` with `CODE_SIGNING_ALLOWED=NO`: 776 unit tests, 0 failures, 1 skipped (the 716 tests of stage S2 unchanged and passing, plus 46 for the screens in `MonitoringPresentationTests`, `DataSourceWordingTests`, `BackendConnectionTests`, and `WaitItOutModelMonitoringScreenTests`, and 14 in `BackendLaunchOptionsTests`; no existing unit test was edited, and the six existing UI test files each gained only the launch-environment line that selects the demo composition); `xcodebuild test -only-testing:WaitItOutUXPrototypeUITests` with `CODE_SIGNING_ALLOWED=NO`, run twice with the same outcome: 23 UI tests, 15 passed and 8 failed. Of the 21 earlier UI tests the same 13 pass and the same 8 fail, with the same failure messages, as on the unmodified project (that baseline ran on the iPhone 18 Pro simulator; the 8 are `ActivityEditingUITests.testEditCancelAndDeleteSeries`, both `DepartureUITests` that type into the test commute field, `LaunchNavigationUITests.testTappingABlockShowsDetailsWithEditAndDelete`, `MapScenarioUITests.testMapShowsDemoLabelPlacesAndSchematicNote` and `testScenariosRecalculateAutomaticallyAndOnlyErrorOffersTryAgain`, and `PersistenceReminderUITests.testEnablingRemindersShowsPreviewOnly` and `testReminderFailureSimulationOffersTryAgain`); both new `LiveModeUITests` pass. `xcodebuild build` for the simulator with signing left on and no team: BUILD SUCCEEDED, signed to run locally, with the push entitlement and the merged Info.plist. That build was launched on the simulator in Live mode with nothing listening at its server address (the Map showed "Live data", "The backend could not be reached. Check the connection. No leave-home time is shown." with Try Again, and the route failure with the schematic label; no permission alert), and against a throwaway stand-in server on the same Mac that answers with fixture values (a recommendation was shown as given, labeled as fixture data; with reminders on the app registered once, synchronized its trips, reused its Keychain credential after a relaunch, and removed itself when reminders were off) | Any request to the team backend, deployed or local; anything involving Apple's push service (no notification permission was granted, so no device token, no push report with a token, and no received, tapped, or answered notification: the `AppDelegate` token and response handlers and the permission request have never been called by the system); a physical device; a build signed with a team; a Release or distribution build; background delivery and a cold start from a notification; turning reminders on by tapping the toggle in Live mode (the saved setting was edited between launches instead); typing a server address by hand; the 8 UI tests that fail were not repaired; previews, VoiceOver and large-text manual checks of the new screens |
 | Backend integration, review fixes (2026-11-19) | Mac with Xcode 27.2 (Swift 5 language mode), iOS Simulator (iPhone 17) | Fixes from an adversarial review of stages S1 to S3. Package: `EstimateFreshness.nearLifetime` (a nearby departure is asked again one backend slot after it was asked); `MonitoredTripState.currentPlan` (the server's plan is shown only while the server keeps it current) used by `BackendSession.answer(for:)` and the model; the two 503 codes; `unregister` keeping the credential unless the removal is confirmed; `TripMonitoring.withdrawTrips()` and `serversLeftBehind()`, `CredentialStoring.origins()`; `MonitoringStatus.settingsUnreadable`; per-trip server problems, the coverage line, the local push registration failure, and the reworked alert lines in `MonitoringSummary`, `MonitoringText`, `MonitoringPresentation`, and `OccurrenceFormatter+Monitoring`; trips sent without a start time and a destination name; the editor's next-occurrence preview and its debounce; the Settings minute tick; the Map label "Team backend". UI tests: `LiveModeUITests` accepts every honest outcome; `FixtureBackendEndToEndUITests` keeps its screenshots as attachments and restores the default storage. Checker: the tightened rules in "Static checks". Executed: `check_project_structure.py` (0 errors, 0 warnings; 94 package sources, 67 package tests; in 12 scratch copies with injected violations every one produced an error, and the clean copy passed: the application singleton and a push registration in another host file, the networking session after a URL string on the same line and its configuration type in a package source, a UI test application created without its storage folder and data mode, a live one without a server address, the session in a unit test and in another UI test file, the Info.plist or the entitlements missing from the Release configuration only, the Network framework, `NWConnection`, `Data(contentsOf:)`, and `AsyncImage` together in a package source, and the named bare launch removed without its entry); `xcodebuild test -only-testing:WaitItOutUXTests` with `CODE_SIGNING_ALLOWED=NO`: 845 unit tests, 0 failures, 1 skipped (the real-Keychain test). Of the 776 tests of stage S3, these were changed because the intended behaviour changed: the near-departure lifetime in `DepartureRecommendationTests`, `BackendConnectionTests`, and two `WaitItOutModelBackendTests`; a monitored plan after its departure (`DepartureRecommendationTests`); a stale server plan is no longer answered (`BackendSessionTests`, `WaitItOutModelLiveMonitoringTests`); the trip body and `MonitoredTrip` without start and destination name (`BackendSessionTests`, `TripWireTests`, `WaitItOutModelMonitoringTests`); the local registration failure (`BackendSessionTests`); the withdrawal fallback, the forced retry of a server without monitoring, and the footer (`WaitItOutModelMonitoringTests`, `WaitItOutModelMonitoringScreenTests`); the planned-phase lines, the footers, and a recorded departure that no longer outlives the server's phase (`MonitoringTextTests`, `MonitoringPresentationTests`, `DataSourceWordingTests`). New: `RealBackendShapesTests` (14), `WaitItOutModelMonitoringStateTests` (14), `WaitItOutModelLiveDraftTests` (6), and tests added to the existing files. Five of the new regression tests were also run with their fix disabled and failed as they should. `xcodebuild test -only-testing:WaitItOutUXPrototypeUITests` with `CODE_SIGNING_ALLOWED=NO`, one complete run: 25 UI tests, 15 passed, 8 failed, 2 skipped. The 13 earlier tests that pass on the unmodified project pass, the same 8 fail with the same messages, both `LiveModeUITests` pass, and the 2 `FixtureBackendEndToEndUITests` were skipped because no fixture server was running | Any request from the app to a running backend in this stage (the fixture end-to-end tests were skipped; the bodies decoded by `RealBackendShapesTests` were captured beforehand and supplied as files); the closed-app notification test; anything through Apple's push service; a physical device; a build signed with a team; the `CODE_SIGN_ENTITLEMENTS` override for a personal team mentioned in the docs; `SystemKeychain`'s listing of accounts (its test is skipped in this test host); manual checks of the changed screens, VoiceOver, and large text; the 8 UI tests that fail were not repaired |
+| Submission polish: lighting (2026-12-03) | Mac with Xcode 27.2 (Swift 5 language mode), iOS Simulator (iPhone 17e) | Package only: the optional `traffic` reading on POST /route (`WireTraffic`, `TrafficReading`, `RouteAnswer`, `RouteProviding.routeAnswer` with its default), `routeTraffic` with `refreshTrafficIfDue(at:)` on the Map's minute tick, `DepartureSignal`, `TrafficStatus`, `LightingStyle`, `LitIndicator` with the clock and traffic-light glyphs, the next-trip signal row and places-card traffic row, the vehicle art at the route's middle point (`RouteHeading`), and a lighting preview gallery. `xcodebuild test -only-testing:WaitItOutUXTests`: 889 tests, 0 failures, 1 skipped (the existing Keychain test; 845 before this change; 883 before the review fixes: a traffic re-ask updates only the reading and keeps the route on screen even for other geometry or a fallback, a fallback route on screen keeps the indicator neutral, a forced foreground route request replaces a running traffic re-ask, no automatic re-ask after a non-transient failure, "Out of date" wording, the indicator loop restarts after leaving and returning, hue-based yellow detection with a faint-glow positive control, the vehicle sized with Dynamic Type), including the new `DepartureSignalTests`, `TrafficReadingTests`, `WaitItOutModelTrafficTests`, and `LitIndicatorPixelTests` (`ImageRenderer` static frames: no yellow pixel in a green indicator, also after the same renderer drew prepare). `check_project_structure.py`: 0 errors, 0 warnings. `-only-testing:WaitItOutUXPrototypeUITests` on iPhone 17e: 25 tests, 2 skipped, 9 failures, the same 9 tests failing at the same line with the same message as on this branch before the change. The app on the iPhone 17e simulator against the fixture backend (`WAIT_IT_OUT_BACKEND_URL=http://localhost:3100`): the vehicle on the route, "Heavy traffic (test data)" with the red lamp pulsing (still pulsing after switching tabs and back), the neutral traffic row with no route, and the neutral departure clock for a trip beyond the forecast. | Previews opened in Xcode, a device, the lit departure states (wait, prepare, leave) and the Prepare to Leave change in the running app (seen only in rendered previews and tests), VoiceOver and large-text checks of the new rows, the Reduce Motion toggle on screen, and the traffic reading against live TomTom. Blender was not available, so the supplied vehicle art was reused as supplied. |
+| From and To place search and Map layout (2026-12-03) | Mac with Xcode 27.2 (Swift 5 language mode), iOS Simulator (iPhone 17e) | Package, the host's Live composition (it now passes `BackendPlaceSearch` to `LiveBackend`) and two host comments, UI tests, and documents: the team backend's `GET /places` (`BackendClient`, the place wire shapes in `BackendWire`, `BackendPlaceSearch`, `LiveBackend`), `PlaceSearch` and `WaitItOutModel+PlaceSearch` (350 ms pause, at least 3 characters, cut to 100 Unicode scalars, token-guarded requests, Try Again only for a failure that can clear), the Map's From and To bar (`MapTripBar`) and search sheet (`PlaceSearchView` with Use Sample Home or Campus and Enter Coordinates Instead), the reworked Map layout (`CappedScrollView`, `MapFreeArea`, a user-moved camera kept through a rotation, `fitAfterSheet`, the map rebuilt when its shape changes), and Settings without its Home and campus section (`placesSummary` in Prototype info). `xcodebuild test -only-testing:WaitItOutUXTests`: 919 tests, 0 failures, 1 skipped (the existing Keychain test; 889 before this change), including the new `PlaceSearchWireTests` and `WaitItOutModelPlaceSearchTests` (30 tests in `PlaceSearchTests.swift`: the request and failure tests against a scripted transport, the model tests against a scripted place search) and new assertions in `DataSourceWordingTests` and `WaitItOutModelMapTests`. `check_project_structure.py`: 0 errors, 0 warnings. `MapScenarioUITests`, `LiveModeUITests`, `FixtureBackendEndToEndUITests`, and `DemoAccessibilityUITests` with the fixture server on 127.0.0.1:3100: 10 tests, 9 passed, 1 skipped (the closed-app test, which needs `E2E_CLOSED_APP`), including the search, pick, and Use Sample Campus of checklist step 6a and the home editor opened from the From row; run again with the same results after a review of the change (Show Both's spoken name now matches its text, plus comments and documents). `-only-testing:WaitItOutUXPrototypeUITests` on iPhone 17e with the fixture server running: 27 tests, 19 passed, 1 skipped, 7 failures. The 7 are among the 9 that failed in the lighting record, each at the same line with the same message; the other 2 of those 9 (`MapScenarioUITests.testMapShowsDemoLabelPlacesAndSchematicNote` and `testScenariosRecalculateAutomaticallyAndOnlyErrorOffersTryAgain`, which found two elements with one identifier) now pass, and the 2 new tests pass. The app on the iPhone 17e simulator: the Map in portrait and landscape, both again at the largest accessibility text size, a turn to landscape and back with the pins framed each time, a map moved by hand kept through a turn and back to the same view, Show Both framing both pins again afterwards, and Settings with no places section. | An iPad (simulator access was not granted, so the iPad turn, which keeps its size classes, is not verified), a device, VoiceOver, a search against the team's real or deployed backend (only the fixture server's few campus aliases were searched), and previews opened in Xcode. |
+| Floating tab bar and Blender tab icons (2026-12-03) | Mac with Xcode 27.2 (Swift 5 language mode), Blender 5.3, iOS Simulator (iPhone 17e, iPad Air 11-inch (M4)) | Package, UI tests, the project file, design sources, and documents: the floating tab bar (`FloatingTabBarLayout`, `FloatingTabBar`, `TabBarAccessibility`, `TabBarSafeArea` with `TabBarLink`, `AccessibilityID.tabBar`, the root view's hidden system bar) and the `TabMap`, `TabCalendar`, and `TabSettings` imagesets built by `scripts/blender/build_navigation_assets.py` (see `design/navigation/README.md`). `xcodebuild test -scheme WaitItOutUX` from `Packages/WaitItOutUX`: 932 tests, 0 failures, 1 skipped (the existing Keychain test; 919 before this change), including the new `FloatingTabBarLayoutTests`. `check_project_structure.py`: 0 errors, 0 warnings. `xmllint` on the three SVGs. The Blender script run repeatedly with the same measurements in `previews/metrics.txt`. `-only-testing:WaitItOutUXPrototypeUITests` on iPhone 17e (every `app.tabBars.firstMatch` now `app.floatingTabBar`, plus the new `LaunchNavigationUITests.testTappingTheSelectedTabScrollsItToTheTop`): 28 tests, 20 passed, 1 skipped, 7 failures. The 7 are the 7 failures of the place search record above, each with the same message (the two in `LaunchNavigationUITests` 22 lines lower, below the new test). 5 of them also failed on a worktree of HEAD with only the uncommitted `CalendarScreen` and `LitIndicator` edits applied, and the 2 in `LaunchNavigationUITests` on clean HEAD. Found and fixed during validation: `MapScenarioUITests.testScenariosRecalculateAutomaticallyAndOnlyErrorOffersTryAgain` failed because the 5-point strips at the bar's ends belonged to no tab, so XCTest's hit point for a row behind the bar fell there and the Reset tap was taken by the bar (the tab frames now cover the whole bar); choosing the selected tab again did not scroll it to the top as the system bar did on the same iPad simulator (it does now). `ActivityEditingUITests.testPressAndHoldBlockShowsUnsavedBarAndCancelRestores` failed once in one run and passed in every other. The app on the simulators: the Map, Calendar, and Settings tabs in light and dark appearance, content ending at the bar's top edge, the bar at the largest accessibility text size, the iPad in portrait (bar capped at 400 points, Settings scrolled back to the top by choosing its tab again) and in landscape (bar clear of the home indicator). | VoiceOver (the tab phrasing and touch exploration over the bar), the large content viewer, iOS 17 and 18 (only iOS 27 simulators; the bar material and gray unselected tabs there were compiled, not seen), a build with Xcode 16, a device, iPhone landscape, and previews opened in Xcode. |
 
 The rows up to "0008 (re-run, 2026-11-02)" record work done on a host without Xcode: for
 those steps nothing was compiled or run at the time. From stage S1 on, the project is built
 and its tests run on a Mac, and each row says exactly what ran. Eight of the 21 UI tests
-written during the prototype steps fail on that Mac setup; they had never been run before,
+written during the prototype steps failed on that Mac setup; they had never been run before,
 their failures have the same messages on the unmodified project, and they have not been
-repaired. The
+repaired. On the iPhone 17e simulator (2026-12-03) a ninth,
+`LaunchNavigationUITests.testEachTabShowsItsContent`, fails too; with the Map's layout
+change the two `MapScenarioUITests` among the eight pass, so seven fail now. The
 expected instants in the step 0002 tests were derived with an independent tz database
 (Python `zoneinfo`) and must agree with Foundation on the Mac; a disagreement there points
 at the resolver policy, not at the fixtures.
@@ -1266,7 +1566,8 @@ at the resolver policy, not at the fixtures.
   a route", a camera fitted to both, the "Demo estimate" label in the navigation bar, the next
   trip card (event day and start, ideal arrival, read-only leave-home time, formula, source with
   estimate time and age, test drive and scenario line), and the places card (both places,
-  schematic note with the straight-line distance, Show Home and Campus, Edit in Settings), or
+  schematic note with the straight-line distance, Show Home and Campus, Edit in Settings; the
+  places are in the From and To bar since 2026-12-03), or
   Add Activity / Open Calendar when there is nothing to plan.
 - **Settings**, in order: Appearance, Sample schedule, Prototype information (now with "Home
   and campus" and "Commute estimates" rows), Home and campus (two rows that open the place
@@ -1275,7 +1576,7 @@ at the resolver policy, not at the fixtures.
 - **Calendar**: everything from 0005 (week header and day strip, time grid, blocks, arrival
   markers, Add Activity, drag creation, the editor, block adjustment, Edit and Delete with
   whole-series confirmation, the read-only "Leave home" section in details and line in the
-  editor). The destination shows the campus set in Settings, leave-home rows show the
+  editor). The destination shows the campus set in Settings (on the Map since 2026-12-03), leave-home rows show the
   estimate's age and the out-of-date state, and Try Again appears only after a failure. Blocks
   are unchanged: the departure is never a block or a resize.
 
@@ -1286,7 +1587,8 @@ event), "Calendar - week grid, landscape", "Calendar - large text" (accessibilit
 "Calendar - dark", plus the editor previews "Editor - new activity" and "Editor - sample
 series" (whole-series wording, SAMPLE note, Delete Series, leave-home line), the step 0005
 previews "Detail - sample class" (Leave home section), "Map - empty schedule", "Map - next
-trip, sample schedule", and "Map - large text" (cards scroll within their 60% cap), and the
+trip, sample schedule", and "Map - large text" (the From and To bar and the trip panel scroll
+within their height caps), and the
 step 0006 previews "Map - Slow scenario" (90-minute drive and Slow labels), "Map - Unavailable
 scenario" (no estimate, no Try Again), "Map - estimate failed" (Error scenario with Try Again),
 and "Place editor - sample home". Preview providers answer without a delay, so the loading and
@@ -1297,7 +1599,7 @@ drag (a creation preview follows the finger in 15-minute steps), quick swipes st
 grid, press and hold a block then drag it or its handles, the grid holds still during each of
 those drags and scrolls again afterwards (the scroll lock added in the 2026-11-02 re-run of
 step 0004), and VoiceOver swipes on a handle change it by 15 minutes. Map checks for step 0006: both pins stay clear of the bottom cards
-after a fit, Show Home and Campus re-frames after panning, the cards stay readable with the
+after a fit, Show Both re-frames after panning, the cards stay readable with the
 network off (tiles missing), and VoiceOver reads the pins, the Demo estimate label, and an
 out-of-date time as such.
 
@@ -1357,11 +1659,12 @@ out-of-date time as such.
   test:** the one test that uses the real Keychain is skipped in the package's test host.
   The rest of the credential store, including which origins it names, is tested against a
   stand-in.
-- **The Map's toolbar label** has little room on the iOS 27 simulator: "Team backend" keeps
-  its width, but the Demo data mode's "Demo estimate" capsule is cut down to its icon there
-  (its spoken label and the TEST DATA badges are unaffected).
-- **Eight earlier UI tests fail** on the Mac setup used here (see "Validation status"); they
-  were not repaired in this work.
+- **The Map's data-source label** was a navigation-bar item until 2026-12-03, where the iOS 27
+  simulator cut the Demo data mode's "Demo estimate" capsule down to its icon. The Map's
+  navigation bar is now hidden and the label sits in the From and To bar, so that no longer
+  applies.
+- **Seven earlier UI tests fail** on the Mac setup used here (see "Validation status" for
+  which, and how the count changed); they were not repaired in this work.
 - The live UI tests accept every honest outcome for the next sample trip (the failed request,
   the trip beyond the forecast, an ideal arrival that has just passed), because which one
   shows depends on the time of day.
@@ -1374,7 +1677,8 @@ out-of-date time as such.
 - Steps 0001 to 0008 were delivered without compiling or running anything; the step 0008
   review and its 2026-11-02 re-run were careful static reads. Since stage S1 the project is
   built and its unit and UI tests run on a Mac (see "Validation status"): the unit tests pass,
-  and 8 of the 21 UI tests of those steps fail there. On-device behavior is still unverified.
+  and 7 of the 21 UI tests of those steps fail there (see "Validation status" for which).
+  On-device behavior is still unverified.
 - Remaining integration work: a run against the deployed backend, push delivery on a device,
   and mapping to the team's storage and models
   ([`docs/TEAM_INTEGRATION.md`](docs/TEAM_INTEGRATION.md), section 11).
@@ -1385,19 +1689,23 @@ out-of-date time as such.
   whole series.
 - Drag creation, moving, and resizing stay within one day and snap to 15 minutes; use the
   editor's dates and pickers for anything else.
-- There is one campus: every activity goes to the campus set in Settings, and the editor
-  shows it read-only.
+- There is one campus: every activity goes to the campus set on the Map (the To row), and the
+  editor shows it read-only.
 - The campus time zone stays `America/Los_Angeles` (from the sample campus) regardless of the
   campus coordinates; moving the campus elsewhere does not change any time zone.
-- No geocoding or address search: home and campus are typed as decimal-degree coordinates.
+- In the Demo data mode there is no geocoding or address search: home and campus are typed
+  as decimal-degree coordinates. In Live mode the From and To bar searches the team backend,
+  whose results depend on the search services behind it; the backend's fixture server knows
+  only a few campus aliases, and address search was not tried against a real backend.
 - The Map's line is schematic and straight. It ignores roads, and a home and campus on either
   side of the 180th meridian get a line drawn the long way around, although the camera and the
   line's label take the short way.
 - Map tile failures cannot be detected: SwiftUI's `Map` reports none. The cards stay readable
   and say that tiles need a network connection.
-- Camera framing with the bottom safe-area inset is unverified on a device or simulator: the
-  fit is computed for both places, and whether both pins always stay clear of tall cards has
-  not been checked.
+- Camera framing between the From and To bar and the trip panel was checked on the iPhone 17e
+  simulator in portrait and landscape and at the largest text size (2026-12-03), not on a
+  device or an iPad. The route section's "both in view" counts the whole map, including the
+  parts under the floating cards, so a pin panned under a card still counts as in view.
 - In the Demo data mode, travel times come only from the labeled test provider, which
   ignores the coordinates: moving home farther away does not change the simulated time. Slow is a fixed +50% (rounded
   up to whole minutes, at most 12 hours), not traffic.
@@ -1420,8 +1728,10 @@ out-of-date time as such.
   keeps that time and shows the missed-target warning until the times are changed; other
   days start at 9:00 AM.
 - The departure and map scenario UI tests set `TZ=America/Los_Angeles` and an en_US locale and
-  accept either sample as the next trip, because the day they run varies. Four of them fail on
-  the Mac setup used for the backend integration (see "Validation status").
+  accept either sample as the next trip, because the day they run varies. Two of them (the
+  `DepartureUITests` that type into the test commute field) fail on the Mac setup used for the
+  backend integration; the two `MapScenarioUITests` that failed there pass since 2026-12-03
+  (see "Validation status").
 - The editing UI tests drive the compact pickers through picker wheels and force an en_US
   locale; five of the six pass on that setup.
 - In the seven-column layout during a daylight-saving week, the transition day labels its own

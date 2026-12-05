@@ -342,7 +342,7 @@ final class WaitItOutModelMonitoringTests: XCTestCase {
         model.setPlace(campus, for: .campus)
         await settle(model)
         sent = await monitor.lastSynchronized()
-        XCTAssertEqual(sent, [expectedTrip(for: activity, home: home.coordinate, campus: campus)], "A campus activity follows the campus set in Settings")
+        XCTAssertEqual(sent, [expectedTrip(for: activity, home: home.coordinate, campus: campus)], "A campus activity follows the campus set on the Map")
         XCTAssertEqual(sent?.first?.destination, campus.coordinate, "Only the coordinates are sent; the campus name stays on the device")
         let count = await monitor.synchronizeCount()
         XCTAssertEqual(count, 3)
