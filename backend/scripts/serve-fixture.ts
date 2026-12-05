@@ -20,7 +20,9 @@
  *     -H 'content-type: application/json' \
  *     -d '{"zones": [{"startFraction": 0.3, "endFraction": 0.4,
  *          "severity": "moderate", "delayMinutes": 6,
- *          "roadName": "US-50 East"}]}'
+ *          "roadName": "US-50 East"}],
+ *          "minorStretches": [{"startFraction": 0.6, "endFraction": 0.65,
+ *          "delayMinutes": 1.5, "roadName": "I-80 East"}]}'
  *   curl -X POST localhost:3100/fixture/guidance \
  *     -H 'content-type: application/json' \
  *     -d '{"steps": [{"atFraction": 0, "maneuver": "depart", "road": null},

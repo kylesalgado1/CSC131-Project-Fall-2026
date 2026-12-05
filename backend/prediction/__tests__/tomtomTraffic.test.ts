@@ -414,6 +414,7 @@ describe('TomTomTraffic congestion', () => {
       lengthMeters: expect.any(Number),
       zones: [],
       roads: [],
+      minorStretches: [],
     });
     expect(path.congestion!.lengthMeters).toBeGreaterThan(14_000);
   });
@@ -424,6 +425,40 @@ describe('TomTomTraffic congestion', () => {
       jam(2, 4, { magnitudeOfDelay: 1, delayInSeconds: 45 }),
     ]);
     expect(path.congestion?.zones).toEqual([]);
+  });
+
+  it('reports traffic too light to be a zone as minor stretches', async () => {
+    const path = await pathFor([
+      travelMode,
+      jam(2, 4, { magnitudeOfDelay: 1, delayInSeconds: 45, eventId: 'TTL-3' }),
+      jam(6, 7, { magnitudeOfDelay: 1 }),
+      // Too little delay to say, and not graded minor.
+      jam(9, 10, { magnitudeOfDelay: 0, delayInSeconds: 20 }),
+    ]);
+    const { zones, minorStretches, lengthMeters } = path.congestion!;
+    expect(zones).toEqual([]);
+    expect(minorStretches).toEqual([
+      {
+        id: 'TTL-3',
+        startMeters: expect.closeTo(lengthMeters * 0.2, 3),
+        endMeters: expect.closeTo(lengthMeters * 0.4, 3),
+        delaySeconds: 45,
+        roadName: null,
+        direction: 'north',
+        kind: 'jam',
+      },
+      {
+        id: `jam-${Math.round(lengthMeters * 0.6)}-${Math.round(
+          lengthMeters * 0.7,
+        )}`,
+        startMeters: expect.closeTo(lengthMeters * 0.6, 3),
+        endMeters: expect.closeTo(lengthMeters * 0.7, 3),
+        delaySeconds: null,
+        roadName: null,
+        direction: 'north',
+        kind: 'jam',
+      },
+    ]);
   });
 
   it('is unknown, not clear, when the answer had no sections at all', async () => {
@@ -1110,6 +1145,7 @@ describe('fallbacks', () => {
       lengthMeters: 1000,
       zones: [],
       roads: [],
+      minorStretches: [],
     };
     const serving = (id: number): RoutePathProvider => ({
       getPath: async () => ({ points: [], distanceMiles: id, congestion }),

@@ -98,7 +98,7 @@ describe('the fixture server', () => {
       now: START.toISOString(),
       driveMinutes: 25,
       live: { available: false, extraMinutes: 0 },
-      congestion: { zones: [] },
+      congestion: { zones: [], minorStretches: [] },
       pushes: 0,
       trips: [],
     });
@@ -495,6 +495,10 @@ describe('the fixture server', () => {
         source: 'fixture',
         zones: [],
         roads: [],
+        minorStretches: [],
+        // No live delay, so none of it is left without a stretch.
+        unmarkedDelaySeconds: 0,
+        unmarkedLevel: 'light',
       });
       // The length of the nine points sent, which is the straight line.
       near(lengthMeters, body.distanceMiles * 1609.344);
@@ -505,7 +509,9 @@ describe('the fixture server', () => {
       await post('/fixture/live', { available: true });
       const set = await post('/fixture/congestion', { zones: scenario });
       assert.equal(set.statusCode, 200);
-      assert.deepEqual(set.json(), { congestion: { zones: scenario } });
+      assert.deepEqual(set.json(), {
+        congestion: { zones: scenario, minorStretches: [] },
+      });
 
       const { congestion } = await route();
       const length = congestion.lengthMeters;
@@ -546,12 +552,17 @@ describe('the fixture server', () => {
     it('reports the zones it was given in its state', async () => {
       assert.deepEqual((await get('/fixture/state')).json().congestion, {
         zones: [],
+        minorStretches: [],
       });
       await post('/fixture/congestion', { zones: scenario });
       assert.deepEqual((await get('/fixture/state')).json().congestion, {
         zones: scenario,
+        minorStretches: [],
       });
-      assert.deepEqual((await fixture.state()).congestion, { zones: scenario });
+      assert.deepEqual((await fixture.state()).congestion, {
+        zones: scenario,
+        minorStretches: [],
+      });
     });
 
     it('keeps its zones to itself while live conditions are off', async () => {
@@ -590,7 +601,9 @@ describe('the fixture server', () => {
       assert.equal(congestion.zones[0].roadName, null);
 
       const cleared = await post('/fixture/congestion', { zones: [] });
-      assert.deepEqual(cleared.json(), { congestion: { zones: [] } });
+      assert.deepEqual(cleared.json(), {
+        congestion: { zones: [], minorStretches: [] },
+      });
       assert.deepEqual((await route()).congestion.zones, []);
     });
 
@@ -713,6 +726,276 @@ describe('the fixture server', () => {
       // What it had before a refusal, it still has.
       assert.deepEqual((await get('/fixture/state')).json().congestion, {
         zones: scenario,
+        minorStretches: [],
+      });
+    });
+
+    describe('minor stretches', () => {
+      const minorStretches = [
+        { startFraction: 0.1, endFraction: 0.15, roadName: 'I-80 East' },
+        { startFraction: 0.5, endFraction: 0.55, delayMinutes: 1.5 },
+      ];
+
+      it('takes them beside the zones, and shows them in its state', async () => {
+        const set = await post('/fixture/congestion', {
+          zones: scenario,
+          minorStretches,
+        });
+        assert.equal(set.statusCode, 200);
+        assert.deepEqual(set.json(), {
+          congestion: { zones: scenario, minorStretches },
+        });
+        assert.deepEqual((await get('/fixture/state')).json().congestion, {
+          zones: scenario,
+          minorStretches,
+        });
+      });
+
+      it('sends them as a real server would, with the zones as they were', async () => {
+        await post('/fixture/live', { available: true });
+        await post('/fixture/congestion', { zones: scenario });
+        const without = (await route()).congestion;
+        await post('/fixture/congestion', { zones: scenario, minorStretches });
+        const { congestion } = await route();
+        assert.deepEqual(congestion.zones, without.zones);
+        const length = congestion.lengthMeters;
+        assert.deepEqual(
+          congestion.minorStretches.map(
+            (m: { startMeters: number; endMeters: number }) => ({
+              ...m,
+              startMeters: 0,
+              endMeters: 0,
+            }),
+          ),
+          [
+            {
+              id: `jam-${Math.round(length * 0.1)}-${Math.round(
+                length * 0.15,
+              )}`,
+              startMeters: 0,
+              endMeters: 0,
+              // Left out, the delay stands for one graded minor without one.
+              delaySeconds: null,
+              roadName: 'I-80 East',
+              direction: 'east',
+              kind: 'jam',
+            },
+            {
+              id: `jam-${Math.round(length * 0.5)}-${Math.round(
+                length * 0.55,
+              )}`,
+              startMeters: 0,
+              endMeters: 0,
+              delaySeconds: 90,
+              roadName: null,
+              direction: 'east',
+              kind: 'jam',
+            },
+          ],
+        );
+        near(congestion.minorStretches[0].startMeters, length * 0.1);
+        near(congestion.minorStretches[1].endMeters, length * 0.55);
+        for (const stretch of congestion.minorStretches) {
+          assert.ok(!('severity' in stretch));
+        }
+      });
+
+      it('sends one with a zone’s delay as that zone, and one with too little as nothing', async () => {
+        await post('/fixture/live', { available: true });
+        await post('/fixture/congestion', {
+          zones: [],
+          minorStretches: [
+            { startFraction: 0.2, endFraction: 0.3, delayMinutes: 5 },
+            { startFraction: 0.6, endFraction: 0.7, delayMinutes: 0.25 },
+          ],
+        });
+        const { congestion } = await route();
+        assert.deepEqual(
+          congestion.zones.map(
+            (zone: { severity: string; delaySeconds: number }) => [
+              zone.severity,
+              zone.delaySeconds,
+            ],
+          ),
+          [['moderate', 300]],
+        );
+        assert.deepEqual(congestion.minorStretches, []);
+      });
+
+      it('clears them when a list leaves them out', async () => {
+        await post('/fixture/congestion', { zones: scenario, minorStretches });
+        const set = await post('/fixture/congestion', { zones: scenario });
+        assert.deepEqual(set.json().congestion.minorStretches, []);
+        assert.deepEqual(
+          (await get('/fixture/state')).json().congestion.minorStretches,
+          [],
+        );
+      });
+
+      it('refuses ones that make no sense, and keeps what it had', async () => {
+        await post('/fixture/congestion', { zones: scenario, minorStretches });
+        const good = { startFraction: 0.2, endFraction: 0.4 };
+        const refused: Array<[object, string | undefined]> = [
+          [
+            { zones: [], minorStretches: [{ ...good, startFraction: 0.4 }] },
+            'A minor stretch must end after it starts.',
+          ],
+          [
+            { zones: [], minorStretches: [{ ...good, startFraction: 0.5 }] },
+            'A minor stretch must end after it starts.',
+          ],
+          [{ zones: [], minorStretches: [{ startFraction: 0.2 }] }, undefined],
+          [
+            { zones: [], minorStretches: [{ ...good, endFraction: 1.2 }] },
+            undefined,
+          ],
+          [
+            { zones: [], minorStretches: [{ ...good, delayMinutes: 0 }] },
+            undefined,
+          ],
+          [
+            { zones: [], minorStretches: [{ ...good, delayMinutes: 601 }] },
+            undefined,
+          ],
+          [
+            { zones: [], minorStretches: [{ ...good, roadName: '' }] },
+            undefined,
+          ],
+          [{ zones: [], minorStretches: 'none' }, undefined],
+          [{ minorStretches: [good] }, undefined],
+          [
+            {
+              zones: [],
+              minorStretches: Array.from({ length: 21 }, () => good),
+            },
+            undefined,
+          ],
+        ];
+        for (const [payload, message] of refused) {
+          const res = await post('/fixture/congestion', payload);
+          assert.equal(res.statusCode, 400, JSON.stringify(payload));
+          assert.equal(res.json().error, 'bad_request');
+          if (message) {
+            assert.equal(res.json().message, message);
+          }
+        }
+        assert.deepEqual((await get('/fixture/state')).json().congestion, {
+          zones: scenario,
+          minorStretches,
+        });
+      });
+
+      it('refuses a property it does not know, at the top or on a minor stretch, and keeps what it had', async () => {
+        await post('/fixture/live', { available: true, extraMinutes: 10 });
+        await post('/fixture/congestion', { zones: scenario, minorStretches });
+        const good = { startFraction: 0.2, endFraction: 0.3 };
+        const refused: Array<[object, string]> = [
+          [
+            {
+              zones: [],
+              minorStretches: [{ ...good, severity: 'heavy' }],
+            },
+            'Unknown property on a minor stretch: severity.',
+          ],
+          [
+            {
+              zones: [],
+              minorStretches: [good, { ...good, kind: 'closure' }],
+            },
+            'Unknown property on a minor stretch: kind.',
+          ],
+          // Dropped, it would leave as a minor stretch with no delay.
+          [
+            { zones: [], minorStretches: [{ ...good, delayMinute: 5 }] },
+            'Unknown property on a minor stretch: delayMinute.',
+          ],
+          // Dropped, it would clear every minor stretch.
+          [
+            { zones: [], minorStretchs: [{ ...good, delayMinutes: 5 }] },
+            'Unknown property: minorStretchs.',
+          ],
+        ];
+        for (const [payload, message] of refused) {
+          const res = await post('/fixture/congestion', payload);
+          assert.equal(res.statusCode, 400, JSON.stringify(payload));
+          assert.equal(res.json().error, 'bad_request');
+          assert.equal(res.json().message, message);
+        }
+        assert.deepEqual((await get('/fixture/state')).json().congestion, {
+          zones: scenario,
+          minorStretches,
+        });
+      });
+
+      it('still leaves a malformed body to the schema, which refuses it', async () => {
+        const malformed: object[] = [
+          { zones: [], minorStretches: 'none' },
+          { zones: [], minorStretches: [null, 3] },
+          { zones: [], minorStretches: [[]] },
+        ];
+        for (const payload of malformed) {
+          const res = await post('/fixture/congestion', payload);
+          assert.equal(res.statusCode, 400, JSON.stringify(payload));
+          assert.equal(res.json().error, 'bad_request');
+        }
+        for (const raw of ['[]', 'null', '"zones"']) {
+          const res = await fixture.app.inject({
+            method: 'POST',
+            url: '/fixture/congestion',
+            headers: { 'content-type': 'application/json' },
+            payload: raw,
+          });
+          assert.equal(res.statusCode, 400, raw);
+          assert.equal(res.json().error, 'bad_request');
+        }
+      });
+
+      it('still drops a property it does not know on a zone, as before', async () => {
+        const set = await post('/fixture/congestion', {
+          zones: [{ ...scenario[0], note: 'extra' }],
+        });
+        assert.equal(set.statusCode, 200);
+        assert.deepEqual(set.json().congestion.zones, [scenario[0]]);
+      });
+
+      it('never sends a severity on a minor stretch', async () => {
+        await post('/fixture/live', { available: true });
+        await post('/fixture/congestion', {
+          zones: [],
+          minorStretches: [{ startFraction: 0.2, endFraction: 0.3 }],
+        });
+        const { congestion } = await route();
+        assert.deepEqual(congestion.zones, []);
+        assert.equal(congestion.minorStretches.length, 1);
+        assert.ok(!('severity' in congestion.minorStretches[0]));
+        assert.equal(congestion.minorStretches[0].kind, 'jam');
+      });
+
+      it('leaves what no stretch accounts for to follow the live delay', async () => {
+        await post('/fixture/live', { available: true, extraMinutes: 10 });
+        const level = async () => {
+          const body = await route();
+          return [
+            body.traffic.level,
+            body.congestion.unmarkedDelaySeconds,
+            body.congestion.unmarkedLevel,
+          ];
+        };
+        // Ten minutes on a 25-minute drive, none of it on a stretch.
+        assert.deepEqual(await level(), ['moderate', 600, 'moderate']);
+        // A 6-minute zone accounts for some of it: 4 minutes are left, but
+        // that is less than a fifth of the drive.
+        await post('/fixture/congestion', { zones: [scenario[0]] });
+        assert.deepEqual(await level(), ['moderate', 240, 'light']);
+        await post('/fixture/live', { available: true, extraMinutes: 20 });
+        assert.deepEqual(await level(), ['heavy', 840, 'heavy']);
+      });
+
+      it('sends no congestion at all while live conditions are off', async () => {
+        await post('/fixture/congestion', { zones: scenario, minorStretches });
+        const body = await route();
+        assert.equal(body.congestion, null);
+        assert.equal(body.traffic, null);
       });
     });
 

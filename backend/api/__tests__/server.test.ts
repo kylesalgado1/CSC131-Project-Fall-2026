@@ -10,6 +10,7 @@ import {
 } from '../server';
 import {
   CongestionZone,
+  MinorStretch,
   pathOffsets,
   RouteCongestion,
 } from '../../prediction/congestion';
@@ -714,12 +715,14 @@ describe('POST /route', () => {
       points: LatLng[],
       zones: CongestionZone[] = [],
       roads: RouteCongestion['roads'] = [],
+      minorStretches: MinorStretch[] = [],
     ): RouteCongestion => ({
       checkedAt: NOW.toISOString(),
       source: 'tomtom',
       lengthMeters: pathOffsets(points)[points.length - 1],
       zones,
       roads,
+      minorStretches,
     });
     const zone = (
       id: string,
@@ -808,6 +811,10 @@ describe('POST /route', () => {
               name: 'I-80 East',
             },
           ],
+          minorStretches: [],
+          // No traffic level was read, so nothing to set the zones against.
+          unmarkedDelaySeconds: null,
+          unmarkedLevel: null,
         },
         guidance: null,
       });
@@ -874,6 +881,9 @@ describe('POST /route', () => {
         lengthMeters: pathOffsets(points)[2],
         zones: [],
         roads: [],
+        minorStretches: [],
+        unmarkedDelaySeconds: null,
+        unmarkedLevel: null,
       });
     });
 
@@ -961,6 +971,107 @@ describe('POST /route', () => {
       assert.equal(lost.points.length, MAX_ROUTE_POINTS);
       // Not a list without it, which would read as clear there.
       assert.equal(lost.congestion, null);
+    });
+
+    describe('the delay no stretch accounts for', () => {
+      const minorStretch = (
+        id: string,
+        startMeters: number,
+        endMeters: number,
+        delaySeconds: number | null,
+      ): MinorStretch => ({
+        id,
+        startMeters,
+        endMeters,
+        delaySeconds,
+        roadName: null,
+        direction: 'east',
+        kind: 'jam',
+      });
+      // 75 minutes live against 48 with no traffic: 1620 s of delay.
+      const traffic = (checkedAt = NOW.toISOString()) => ({
+        level: 'moderate' as const,
+        liveMinutes: 75,
+        freeFlowMinutes: 48,
+        checkedAt,
+        source: 'tomtom' as const,
+      });
+
+      it('is worked out on the stretches sent, after thinning', async () => {
+        // As above: the server does not send the detour, nor what is on it.
+        const out = straight(2)[1];
+        const points = [trip.origin, out, ...straight(797)];
+        const offsets = pathOffsets(points);
+        const body = (
+          await ask(
+            withPaths(
+              serving({
+                points,
+                distanceMiles: 120,
+                source: 'tomtom',
+                traffic: traffic(),
+                congestion: congestionOn(
+                  points,
+                  [zone('zone', offsets[600], offsets[700], 'moderate')],
+                  [],
+                  [
+                    minorStretch('on the detour', 0, offsets[1], 90),
+                    minorStretch('later', offsets[400], offsets[500], 60),
+                  ],
+                ),
+              }),
+            ),
+          )
+        ).json();
+        assert.equal(body.points.length, MAX_ROUTE_POINTS);
+        assert.deepEqual(
+          body.congestion.minorStretches.map((m: MinorStretch) => m.id),
+          ['later'],
+        );
+        // 1620 s less the zone's 360 and the minor stretch's 60. The 90 s on
+        // the detour is not on any stretch sent, so it is left over too.
+        assert.equal(body.congestion.unmarkedDelaySeconds, 1200);
+        assert.equal(body.congestion.unmarkedLevel, 'moderate');
+      });
+
+      it('is graded against the traffic level sent beside it', async () => {
+        const points = straight(5);
+        const offsets = pathOffsets(points);
+        const answer = async (checkedAt: string) =>
+          (
+            await ask(
+              withPaths(
+                serving({
+                  points,
+                  distanceMiles: 40,
+                  source: 'tomtom',
+                  traffic: traffic(checkedAt),
+                  congestion: congestionOn(
+                    points,
+                    [
+                      {
+                        ...zone('zone', offsets[1], offsets[2], 'heavy'),
+                        delaySeconds: 1200,
+                      },
+                    ],
+                    [],
+                    [minorStretch('minor', offsets[3], offsets[4], null)],
+                  ),
+                }),
+              ),
+            )
+          ).json().congestion;
+        const same = await answer(NOW.toISOString());
+        assert.equal(same.unmarkedDelaySeconds, 420);
+        // 420 s is over four minutes, but not a fifth of 48 minutes.
+        assert.equal(same.unmarkedLevel, 'light');
+        // A level read at another time says nothing about these stretches.
+        const other = await answer('2026-10-21T15:05:00.000Z');
+        assert.equal(other.unmarkedDelaySeconds, null);
+        assert.equal(other.unmarkedLevel, null);
+        assert.equal(other.zones.length, 1);
+        assert.equal(other.minorStretches.length, 1);
+      });
     });
 
     it('labels fixture congestion as the fixture', async () => {
@@ -1091,8 +1202,11 @@ describe('POST /route', () => {
       assert.deepEqual(Object.keys(body.congestion).sort(), [
         'checkedAt',
         'lengthMeters',
+        'minorStretches',
         'roads',
         'source',
+        'unmarkedDelaySeconds',
+        'unmarkedLevel',
         'zones',
       ]);
       assert.deepEqual(Object.keys(body.congestion.zones[0]).sort(), [
@@ -1220,6 +1334,11 @@ describe('POST /route', () => {
           roads: [
             { startMeters: 0, endMeters: offsets[10], name: 'I-80 East' },
           ],
+          minorStretches: [],
+          // 60 minutes live against 48 with no traffic: 720 s, 660 of them
+          // on the zone.
+          unmarkedDelaySeconds: 60,
+          unmarkedLevel: 'light',
         });
         // One request to TomTom served it all.
         assert.equal(asked.length, 1);
@@ -1278,6 +1397,46 @@ describe('POST /route', () => {
         // One light stretch is still light traffic: known, and no zone.
         const light = await congestionFor(traffic(2, 4, minor));
         assert.deepEqual(light.congestion.zones, []);
+      });
+
+      it('sends minor stretches beside the zones, never with a severity', async () => {
+        const body = await congestionFor(
+          traffic(2, 4, { magnitudeOfDelay: 3, delayInSeconds: 600 }),
+          traffic(6, 7, { magnitudeOfDelay: 1, delayInSeconds: 45 }),
+          traffic(8, 9, { magnitudeOfDelay: 1 }),
+        );
+        const offsets = pathOffsets(body.points);
+        for (const sent of body.congestion.zones) {
+          assert.equal(Object.keys(sent).length, 8);
+          assert.ok(['moderate', 'heavy'].includes(sent.severity));
+        }
+        assert.deepEqual(body.congestion.minorStretches, [
+          {
+            id: `jam-${Math.round(offsets[6])}-${Math.round(offsets[7])}`,
+            startMeters: offsets[6],
+            endMeters: offsets[7],
+            delaySeconds: 45,
+            roadName: null,
+            direction: 'east',
+            kind: 'jam',
+          },
+          {
+            id: `jam-${Math.round(offsets[8])}-${Math.round(offsets[9])}`,
+            startMeters: offsets[8],
+            endMeters: offsets[9],
+            delaySeconds: null,
+            roadName: null,
+            direction: 'east',
+            kind: 'jam',
+          },
+        ]);
+        for (const stretch of body.congestion.minorStretches) {
+          assert.ok(!('severity' in stretch));
+        }
+        // 720 s of delay, 645 of it on the zone and the minor stretches.
+        assert.equal(body.congestion.unmarkedDelaySeconds, 75);
+        assert.equal(body.congestion.unmarkedLevel, 'light');
+        assert.equal(body.traffic.level, 'moderate');
       });
 
       it('grades two moderate stretches of one jam on their summed delay', async () => {

@@ -87,6 +87,7 @@ describe('remeasureGuidance through the kept points of POST /route', () => {
       lengthMeters: full[full.length - 1],
       zones: [],
       roads: [{ startMeters: step, endMeters: end, name: 'US-50 East' }],
+      minorStretches: [],
     };
     const guidance = guidanceOn(points, 'tomtom', [
       { atMeters: step, maneuver: 'ramp_right', road: 'US-50' },

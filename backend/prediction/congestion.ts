@@ -16,9 +16,18 @@ import {
   projectorAround,
 } from '../util/geo';
 import { cumulativeDistances } from './providers/routing/routeMatch';
-import { HEAVY_DELAY_MINUTES, MODERATE_DELAY_MINUTES } from './traffic';
+import {
+  HEAVY_DELAY_MINUTES,
+  MODERATE_DELAY_MINUTES,
+  TrafficLevel,
+  trafficLevel,
+  TrafficReading,
+} from './traffic';
 
-/** How bad a congested stretch is. Anything lighter is not reported at all. */
+/**
+ * How bad a congested stretch is. A stretch lighter than moderate is never a
+ * zone: it is reported, if at all, as a minor stretch.
+ */
 export type CongestionSeverity = 'moderate' | 'heavy';
 
 /** A direction of travel, to the nearest quarter of the compass. */
@@ -51,6 +60,20 @@ export interface CongestionZone {
   kind: CongestionKind;
 }
 
+/**
+ * A stretch of a route with traffic too light to be a zone: one the traffic
+ * service graded minor, or one with a delay of at least
+ * MIN_MINOR_DELAY_SECONDS that is still short of a moderate one. Where a zone
+ * cuts it in pieces, each piece keeps only its share of that delay, which
+ * can be less (see resolveMinorStretches). It has every
+ * field of a zone but the severity, which it never has: whether it is worth
+ * showing apart from the rest of the route is decided here, and a client
+ * never grades it. Its delay is null when the service graded it minor
+ * without giving one. Its kind is never 'closure', since a closure is always
+ * a heavy zone.
+ */
+export type MinorStretch = Omit<CongestionZone, 'severity'>;
+
 /** A stretch of a route and the name of the road it follows there. */
 export interface RoadStretch {
   /** Where the stretch starts, in meters along the path from its first point. */
@@ -63,9 +86,10 @@ export interface RoadStretch {
 
 /**
  * The congestion a traffic service reported on a route. An empty `zones`
- * means the service was asked and reported none: the route is confirmed
- * clear as of `checkedAt`. Not knowing is null in place of this object,
- * never an empty list.
+ * means the service was asked and reported nothing moderate or heavy: the
+ * route is confirmed clear of zones as of `checkedAt`, though it may still
+ * have minor stretches. Not knowing is null in place of this object, never
+ * an empty list.
  */
 export interface RouteCongestion {
   /** When the traffic service was read, as an ISO-8601 string. */
@@ -78,6 +102,42 @@ export interface RouteCongestion {
   zones: CongestionZone[];
   /** The roads the route follows, sorted by where they start. None overlap. */
   roads: RoadStretch[];
+  /**
+   * The stretches with traffic too light to be zones, sorted by where they
+   * start. None overlaps another or any zone, and no id is used both here and
+   * in `zones`. Empty when there are none; never absent.
+   */
+  minorStretches: MinorStretch[];
+}
+
+/**
+ * The congestion as POST /route sends it: with how much of the trip's delay
+ * is not tied to any zone or minor stretch, read against the traffic level
+ * the same answer carries. See attributeDelay.
+ */
+export interface CongestionAnswer extends RouteCongestion {
+  /**
+   * The trip's delay, in whole seconds and never below 0, less the delay of
+   * every zone and minor stretch. Null when the answer has no traffic level,
+   * or one read at another time than the congestion.
+   */
+  unmarkedDelaySeconds: number | null;
+  /**
+   * The level the trip would have from `unmarkedDelaySeconds` alone, by the
+   * thresholds of traffic.ts. Never worse than the answer's traffic level.
+   * Null exactly when `unmarkedDelaySeconds` is.
+   */
+  unmarkedLevel: TrafficLevel | null;
+}
+
+/**
+ * A stretch with traffic too light to be a zone by itself, as it was read and
+ * before it is joined to its neighbours: what resolveCongestion works from.
+ * Its delay is null when none was reported.
+ */
+export interface LighterStretch extends MinorStretch {
+  /** True when the traffic service graded it minor (magnitude 1). */
+  gradedMinor: boolean;
 }
 
 /**
@@ -135,6 +195,13 @@ export const MERGE_GAP_METERS = 150;
 
 /** A zone or a stretch of road shorter than this is not reported. */
 export const MIN_STRETCH_METERS = 1;
+
+/**
+ * The least delay, in seconds, that makes a stretch the service did not
+ * grade minor a minor stretch. Anything less reads as "0 min" wherever a
+ * delay is put into words.
+ */
+export const MIN_MINOR_DELAY_SECONDS = 30;
 
 /** A part of a path, by its offsets in meters. */
 interface Span {
@@ -530,6 +597,144 @@ export function resolveZones(zones: CongestionZone[]): CongestionZone[] {
   });
 }
 
+/** A lighter stretch in the shape of a zone, so that it joins as zones do. */
+const asZone = (stretch: LighterStretch): CongestionZone => ({
+  id: stretch.id,
+  startMeters: stretch.startMeters,
+  endMeters: stretch.endMeters,
+  // A stand-in, so that every lighter stretch joins every other one. It
+  // never leaves: a joined stretch is graded again on its delay.
+  severity: 'moderate',
+  delaySeconds: stretch.delaySeconds,
+  roadName: stretch.roadName,
+  direction: stretch.direction,
+  kind: stretch.kind,
+});
+
+/**
+ * The minor stretches of a route, from its stretches too light to be zones
+ * and the zones as they are reported (from resolveZones). Sorted by where
+ * they start, none overlapping another or any zone, no id used twice or used
+ * by a zone.
+ *
+ * - Only a stretch the service graded minor, or one with a delay, can be
+ *   part of one. A stretch with neither still carries the join of lighter
+ *   stretches into a zone, but says nothing about where the delay is.
+ * - Those that overlap, touch, or are no more than MERGE_GAP_METERS apart
+ *   are joined as zones are: their delays add (null when none has one), the
+ *   first road name is kept with its direction, and the id is the earlier
+ *   one's. A joined stretch counts as graded minor when any part of it was.
+ * - A joined stretch is kept when it was graded minor, or when its delay
+ *   comes to MIN_MINOR_DELAY_SECONDS or more. Otherwise its delay is simply
+ *   not placed anywhere.
+ * - A zone always wins: what a zone covers is cut out, and each piece left
+ *   keeps the share of the delay that its length is of the whole stretch's,
+ *   at least a second, as resolveZones shares a moderate zone's. A piece
+ *   shorter than MIN_STRETCH_METERS is dropped. Lighter stretches whose
+ *   delays add up to a zone's are that zone already (resolveCongestion
+ *   joins them over the same gaps and more), so they are cut out whole and
+ *   nothing is reported twice.
+ * - A piece whose id is already used, by a zone or by an earlier piece, has
+ *   "~2" added to it, the next "~3", as resolveZones does.
+ */
+export function resolveMinorStretches(
+  lighter: LighterStretch[],
+  zones: CongestionZone[],
+): MinorStretch[] {
+  const groups: Array<{ stretch: CongestionZone; gradedMinor: boolean }> = [];
+  const candidates = lighter
+    .filter(stretch => stretch.gradedMinor || stretch.delaySeconds !== null)
+    .map(stretch => ({
+      stretch: asZone(stretch),
+      gradedMinor: stretch.gradedMinor,
+    }))
+    .sort((a, b) => byStart(a.stretch, b.stretch));
+  for (const candidate of candidates) {
+    const last = groups[groups.length - 1];
+    if (
+      last &&
+      candidate.stretch.startMeters - last.stretch.endMeters <= MERGE_GAP_METERS
+    ) {
+      last.stretch = joined(last.stretch, candidate.stretch);
+      last.gradedMinor = last.gradedMinor || candidate.gradedMinor;
+    } else {
+      groups.push({ ...candidate });
+    }
+  }
+
+  const cuts = [...zones].sort(byStart);
+  const used = new Set(zones.map(zone => zone.id));
+  const out: MinorStretch[] = [];
+  for (const { stretch, gradedMinor } of groups) {
+    const { delaySeconds } = stretch;
+    if (
+      !gradedMinor &&
+      !(
+        delaySeconds !== null &&
+        Math.round(delaySeconds) >= MIN_MINOR_DELAY_SECONDS
+      )
+    ) {
+      continue;
+    }
+    for (const piece of cutOut(stretch, cuts)) {
+      let id = stretch.id;
+      for (let copy = 2; used.has(id); copy++) {
+        id = `${stretch.id}~${copy}`;
+      }
+      used.add(id);
+      out.push({
+        id,
+        startMeters: piece.startMeters,
+        endMeters: piece.endMeters,
+        delaySeconds:
+          delaySeconds === null
+            ? null
+            : Math.max(
+                1,
+                Math.round(
+                  (delaySeconds * lengthOf(piece)) / lengthOf(stretch),
+                ),
+              ),
+        roadName: stretch.roadName,
+        direction: stretch.direction,
+        kind: stretch.kind,
+      });
+    }
+  }
+  return out.sort(byStart);
+}
+
+/**
+ * The zones and minor stretches of a route, from the stretches the service
+ * graded moderate or heavy and the ones too light to be zones by themselves.
+ * Live answers and the fixture's both go through here, so the same report
+ * leaves the same way from either.
+ *
+ * Lighter stretches that overlap, touch, or are no more than
+ * MERGE_GAP_METERS apart are joined, their delays added, and the joined
+ * stretch graded on that sum by the delay thresholds alone, so one slow
+ * corridor reported as several minor stretches is still a zone. Lighter
+ * stretches join only each other, and every one of them takes part, with a
+ * delay or without. The zones are then resolveZones of the graded ones and
+ * these, and the minor stretches are resolveMinorStretches of the lighter
+ * ones around those zones.
+ */
+export function resolveCongestion(
+  graded: CongestionZone[],
+  lighter: LighterStretch[],
+): { zones: CongestionZone[]; minorStretches: MinorStretch[] } {
+  const added = joinNeighbours(lighter.map(asZone).sort(byStart)).flatMap(
+    stretch => {
+      const severity = congestionSeverity({
+        delaySeconds: stretch.delaySeconds,
+      });
+      return severity ? [{ ...stretch, severity }] : [];
+    },
+  );
+  const zones = resolveZones([...graded, ...added]);
+  return { zones, minorStretches: resolveMinorStretches(lighter, zones) };
+}
+
 /** A stretch of road that still knows its name's parts, for naming zones. */
 interface NamedStretch extends Span {
   /** The road's name in parts, to be shown with a zone's own direction. */
@@ -631,9 +836,10 @@ const delayOf = ({ delaySeconds }: TrafficSection): number | null =>
  * The sections with a second report of the same event over the same points
  * left out, so its delay is counted once when delays are added up. Of two
  * such reports that differ, the worse one is kept: the heavier grade, then
- * the longer delay. Sections without an event id are all kept.
+ * the longer delay. Sections without an event id are all kept. Exported
+ * so the check-trip diagnostic adds up section delays the same way.
  */
-function withoutRepeats(sections: TrafficSection[]): TrafficSection[] {
+export function withoutRepeats(sections: TrafficSection[]): TrafficSection[] {
   const kept = new Map<string, TrafficSection>();
   sections.forEach((section, order) => {
     const key = section.eventId
@@ -659,7 +865,8 @@ function withoutRepeats(sections: TrafficSection[]): TrafficSection[] {
  * Null (unknown) when the service said nothing about stretches at all
  * (`sections` is absent), when the path has no length to measure along, or
  * when the time it was read is not a time. With `sections` present and no
- * traffic in it, the answer has an empty `zones`: confirmed clear.
+ * traffic in it, the answer has empty `zones` and `minorStretches`:
+ * confirmed clear.
  *
  * Null as well when the service graded a stretch moderate or heavy and it
  * cannot be put on the path: its indexes are not whole numbers, run
@@ -668,12 +875,12 @@ function withoutRepeats(sections: TrafficSection[]): TrafficSection[] {
  * would send the route as confirmed clear. A stretch only partly off the
  * path is pulled back onto it and kept.
  *
- * A stretch too light to be a zone by itself is not dropped at once.
- * Lighter stretches that overlap, touch, or are no more than
- * MERGE_GAP_METERS apart are joined, their delays added, and the joined
- * stretch graded on that sum by the delay thresholds alone, so one slow
- * corridor reported as several minor stretches is still a zone. Lighter
- * stretches join only each other; one that cannot be placed is left out.
+ * A stretch too light to be a zone by itself is not dropped at once: see
+ * resolveCongestion, which turns lighter stretches that add up into zones
+ * and reports what is left of them as minor stretches. One that is graded
+ * minor (magnitude 1) counts as graded minor there. A lighter stretch that
+ * cannot be placed is left out, and its delay with it, so it is part of the
+ * delay attributeDelay finds tied to no stretch.
  *
  * A zone's road is the one `roadOf` gives. Its direction is the way the path
  * runs over the ground the zone covers on that road, so a zone that starts
@@ -698,8 +905,7 @@ export function routeCongestion(
   }
   const roads = resolveRoads(points, offsets, sections.roads);
   const graded: CongestionZone[] = [];
-  // Each as a zone, so that they join as zones do; the grade comes after.
-  const lighter: CongestionZone[] = [];
+  const lighter: LighterStretch[] = [];
   for (const section of withoutRepeats(sections.traffic)) {
     const severity = congestionSeverity(section);
     const at = spanOf(section, offsets);
@@ -722,32 +928,46 @@ export function routeCongestion(
           pointAtOffset(points, offsets, Math.min(endMeters, road.endMeters)),
         )
       : compassDirection(points[at.start], points[at.end]);
-    (severity ? graded : lighter).push({
-      id: zoneId(kind, startMeters, endMeters, section.eventId),
-      startMeters,
-      endMeters,
-      severity: severity ?? 'moderate',
-      // A delay of nothing says no more than no delay at all.
-      delaySeconds: delayOf(section),
-      roadName: road ? displayRoadName(road.road, direction) : null,
-      direction,
-      kind,
-    });
+    const id = zoneId(kind, startMeters, endMeters, section.eventId);
+    // A delay of nothing says no more than no delay at all.
+    const delaySeconds = delayOf(section);
+    const roadLabel = road ? displayRoadName(road.road, direction) : null;
+    if (severity) {
+      graded.push({
+        id,
+        startMeters,
+        endMeters,
+        severity,
+        delaySeconds,
+        roadName: roadLabel,
+        direction,
+        kind,
+      });
+    } else {
+      lighter.push({
+        id,
+        startMeters,
+        endMeters,
+        delaySeconds,
+        roadName: roadLabel,
+        direction,
+        kind,
+        gradedMinor: section.magnitudeOfDelay === 1,
+      });
+    }
   }
-  const added = joinNeighbours(lighter.sort(byStart)).flatMap(stretch => {
-    const severity = congestionSeverity({ delaySeconds: stretch.delaySeconds });
-    return severity ? [{ ...stretch, severity }] : [];
-  });
+  const { zones, minorStretches } = resolveCongestion(graded, lighter);
   return {
     checkedAt: checkedAt.toISOString(),
     source,
     lengthMeters,
-    zones: resolveZones([...graded, ...added]),
+    zones,
     roads: roads.map(({ startMeters, endMeters, name }) => ({
       startMeters,
       endMeters,
       name,
     })),
+    minorStretches,
   };
 }
 
@@ -764,8 +984,10 @@ export function routeCongestion(
  * projection. With every point kept nothing moves.
  *
  * Only the fields of the wire contract are copied, whatever else a provider
- * attached. A stretch of road that thinning leaves shorter than
- * MIN_STRETCH_METERS is dropped. Null when the thinned path has no length,
+ * attached. A stretch of road or a minor stretch that thinning leaves
+ * shorter than MIN_STRETCH_METERS is dropped; a dropped minor stretch's delay
+ * then counts as tied to no stretch (see attributeDelay), which is what it
+ * is on the path sent. Null when the thinned path has no length,
  * or when an index is not one of the path's. Null as well when thinning
  * leaves a zone shorter than MIN_STRETCH_METERS: without it the answer would
  * say the route is clear where a zone was reported.
@@ -858,5 +1080,64 @@ export function remeasureCongestion(
           ]
         : [];
     }),
+    minorStretches: congestion.minorStretches.flatMap(stretch => {
+      const span = moved(stretch);
+      return kept(span)
+        ? [
+            {
+              id: stretch.id,
+              startMeters: span.startMeters,
+              endMeters: span.endMeters,
+              delaySeconds: stretch.delaySeconds,
+              roadName: stretch.roadName,
+              direction: stretch.direction,
+              kind: stretch.kind,
+            },
+          ]
+        : [];
+    }),
+  };
+}
+
+/**
+ * The congestion with how much of the trip's delay no zone or minor stretch
+ * accounts for, read against `traffic`, the level the same answer carries.
+ *
+ * The trip's delay is the live drive time less the no-traffic time, in whole
+ * seconds as trafficLevel compares them. The delay placed is the sum of the
+ * delays of every zone and minor stretch, a stretch without one counting as
+ * none. What is left, `unmarkedDelaySeconds`, is the difference rounded to
+ * a whole second, and 0 when more was placed than the trip's delay. Its
+ * level, `unmarkedLevel`, is trafficLevel of the no-traffic time with only
+ * that delay on top, so it is never worse than `traffic.level`: the
+ * thresholds only get easier to miss as the delay shrinks. The thresholds
+ * are the whole trip's, so a leftover delay graded light can still be just
+ * under MODERATE_DELAY_MINUTES, or just under a fifth of the no-traffic time
+ * when that is more (on a 24-minute drive, some 4.8 minutes): the same
+ * allowance that lets a whole trip be called light.
+ *
+ * Both are null when there is no traffic level, or when it was read at
+ * another time than the congestion: two readings cannot be set against each
+ * other. Call it on the congestion as it is sent, after remeasureCongestion,
+ * so that a stretch thinning dropped counts as not placed.
+ */
+export function attributeDelay(
+  congestion: RouteCongestion,
+  traffic: TrafficReading | null,
+): CongestionAnswer {
+  if (!traffic || traffic.checkedAt !== congestion.checkedAt) {
+    return { ...congestion, unmarkedDelaySeconds: null, unmarkedLevel: null };
+  }
+  const free = Math.round(traffic.freeFlowMinutes * 60);
+  const trip = Math.round(traffic.liveMinutes * 60) - free;
+  const placed = [...congestion.zones, ...congestion.minorStretches].reduce(
+    (sum, stretch) => sum + (stretch.delaySeconds ?? 0),
+    0,
+  );
+  const unmarked = Math.max(0, Math.round(trip - placed));
+  return {
+    ...congestion,
+    unmarkedDelaySeconds: unmarked,
+    unmarkedLevel: trafficLevel((free + unmarked) / 60, free / 60),
   };
 }

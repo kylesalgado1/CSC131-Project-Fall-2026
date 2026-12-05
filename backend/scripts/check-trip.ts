@@ -9,6 +9,10 @@
  *   --times "07:00,18:00"   departure times on the local clock (default shown)
  *   --round-trip            times at or after 12:00 drive back, to -> from
  *   --date 2026-10-21       the day (default: next Wednesday)
+ *   --sections              also sum up where TomTom puts today's traffic:
+ *                           its traffic sections by grade, their delay, and
+ *                           how much of the delay right now the zones and
+ *                           minor stretches the app would get account for
  *
  * Needs TOMTOM_API_KEY in backend/.env. With DATABASE_URL set it also shows
  * the PeMS-based model, which adds PeMS delay to TomTom's no-traffic time.
@@ -41,6 +45,7 @@ import {
   nextWednesday,
   parseCoordinate,
   parseTimes,
+  sectionsSummary,
 } from './checkTrip';
 
 const minutes = (value: number) => `${Math.round(value)} min`.padStart(8);
@@ -53,6 +58,7 @@ async function main() {
       times: { type: 'string', default: '07:00,18:00' },
       date: { type: 'string' },
       'round-trip': { type: 'boolean', default: false },
+      sections: { type: 'boolean', default: false },
     },
   });
   if (!values.from || !values.to) {
@@ -95,6 +101,14 @@ async function main() {
       )} miles, ` +
         `TomTom no-traffic time ${Math.round(first.noTrafficMinutes)} min.\n`,
     );
+    if (values.sections) {
+      // The route just fetched is a "now" route, the only kind with sections.
+      console.log('Traffic right now, out:');
+      for (const line of sectionsSummary(first, new Date())) {
+        console.log(`  ${line}`);
+      }
+      console.log('');
+    }
     console.log('depart  direction  TomTom typical  PeMS model');
     for (const minute of times) {
       const reverse = values['round-trip'] && minute >= 12 * 60;

@@ -209,8 +209,11 @@ export class TomTomTraffic
 
   /**
    * Where on a "now" route the traffic is, read at the same moment as its
-   * traffic level. Null when TomTom's answer said nothing about the
-   * stretches of the path, rather than a made-up "clear".
+   * traffic level: its zones, and its minor stretches, the ones too light to
+   * be zones. Null when TomTom's answer said nothing about the stretches of
+   * the path, rather than a made-up "clear". How much of the delay no
+   * stretch accounts for is not worked out here: POST /route does that
+   * (attributeDelay), on the thinned path it sends.
    */
   private congestionOf({
     route,

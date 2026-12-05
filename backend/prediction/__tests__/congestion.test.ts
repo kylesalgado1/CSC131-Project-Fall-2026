@@ -1,4 +1,5 @@
 import {
+  attributeDelay,
   compassDirection,
   congestionKind,
   congestionSeverity,
@@ -7,7 +8,9 @@ import {
   isRoadNumber,
   MERGE_GAP_METERS,
   MIN_DIRECTION_METERS,
+  MIN_MINOR_DELAY_SECONDS,
   MIN_STRETCH_METERS,
+  MinorStretch,
   pathOffsets,
   pointAtOffset,
   remeasureCongestion,
@@ -18,7 +21,13 @@ import {
   RouteSections,
   zoneId,
 } from '../congestion';
-import { HEAVY_DELAY_MINUTES, MODERATE_DELAY_MINUTES } from '../traffic';
+import {
+  HEAVY_DELAY_MINUTES,
+  MODERATE_DELAY_MINUTES,
+  TrafficLevel,
+  trafficLevel,
+  TrafficReading,
+} from '../traffic';
 import { LatLng } from '../types';
 
 const NOW = new Date('2026-12-04T15:00:00.000Z');
@@ -848,6 +857,366 @@ describe('routeCongestion', () => {
     });
   });
 
+  describe('minor stretches', () => {
+    const minor = (
+      startPointIndex: number,
+      endPointIndex: number,
+      delaySeconds?: number,
+      rest: object = {},
+    ) =>
+      jam(startPointIndex, endPointIndex, {
+        magnitudeOfDelay: 1,
+        delaySeconds,
+        ...rest,
+      });
+    const ungraded = (
+      startPointIndex: number,
+      endPointIndex: number,
+      delaySeconds?: number,
+      rest: object = {},
+    ) =>
+      jam(startPointIndex, endPointIndex, {
+        magnitudeOfDelay: 0,
+        delaySeconds,
+        ...rest,
+      });
+    const answerFor = (traffic: object[], points = path) =>
+      read(
+        { traffic: traffic as RouteSections['traffic'], roads: [] },
+        points,
+      )!;
+    /** Where each minor stretch runs, to the meter, with its id and delay. */
+    const minorOf = (traffic: object[], points = path) =>
+      answerFor(traffic, points).minorStretches.map(m => [
+        m.id,
+        Math.round(m.startMeters),
+        Math.round(m.endMeters),
+        m.delaySeconds,
+      ]);
+
+    it('reports a stretch graded minor, with its road, direction and kind', () => {
+      const congestion = read({
+        traffic: [
+          minor(10, 20, 90, { eventId: 'TTL-7' }),
+          minor(50, 60, 60, { simpleCategory: 'ROAD_WORK' }),
+        ],
+        roads: [
+          {
+            startPointIndex: 0,
+            endPointIndex: 100,
+            importance: 0,
+            roadNumbers: ['US-50'],
+          },
+        ],
+      })!;
+      expect(congestion.zones).toEqual([]);
+      expect(congestion.minorStretches).toEqual([
+        {
+          id: 'TTL-7',
+          startMeters: expect.closeTo(1000, 6),
+          endMeters: expect.closeTo(2000, 6),
+          delaySeconds: 90,
+          roadName: 'US-50 East',
+          direction: 'east',
+          kind: 'jam',
+        },
+        {
+          id: 'road_work-5000-6000',
+          startMeters: expect.closeTo(5000, 6),
+          endMeters: expect.closeTo(6000, 6),
+          delaySeconds: 60,
+          roadName: 'US-50 East',
+          direction: 'east',
+          kind: 'road_work',
+        },
+      ]);
+      // It has no severity: it is not a zone, and no client grades it.
+      expect('severity' in congestion.minorStretches[0]).toBe(false);
+    });
+
+    it('keeps a stretch graded minor with no delay, as no delay', () => {
+      expect(minorOf([minor(10, 20)])).toEqual([
+        ['jam-1000-2000', 1000, 2000, null],
+      ]);
+      // A delay of nothing is no delay.
+      expect(minorOf([minor(10, 20, 0)])).toEqual([
+        ['jam-1000-2000', 1000, 2000, null],
+      ]);
+    });
+
+    it('keeps a stretch the service did not grade only when its delay is worth saying', () => {
+      expect(MIN_MINOR_DELAY_SECONDS).toBe(30);
+      expect(minorOf([ungraded(10, 20, 20)])).toEqual([]);
+      expect(minorOf([ungraded(10, 20, 100)])).toEqual([
+        ['jam-1000-2000', 1000, 2000, 100],
+      ]);
+      // Compared in whole seconds.
+      expect(minorOf([ungraded(10, 20, 29.4)])).toEqual([]);
+      expect(minorOf([ungraded(10, 20, 29.6)])).toEqual([
+        ['jam-1000-2000', 1000, 2000, 30],
+      ]);
+      // With no grade given at all, the same.
+      expect(
+        minorOf([
+          jam(10, 20, { magnitudeOfDelay: undefined, delaySeconds: 45 }),
+        ]),
+      ).toEqual([['jam-1000-2000', 1000, 2000, 45]]);
+      // With neither a grade of minor nor a delay, there is nothing to say.
+      expect(minorOf([ungraded(10, 20)])).toEqual([]);
+    });
+
+    it('adds up the delays of stretches no more than 150 m apart', () => {
+      // 100 m apart: 35 s in all, which is worth saying.
+      expect(minorOf([ungraded(10, 20, 15), ungraded(21, 30, 20)])).toEqual([
+        ['jam-1000-2000', 1000, 3000, 35],
+      ]);
+      // 200 m apart: neither is.
+      expect(minorOf([ungraded(10, 20, 15), ungraded(22, 30, 20)])).toEqual([]);
+    });
+
+    it('keeps stretches more than 150 m apart apart', () => {
+      // A point every meter, to measure the gap closely.
+      const fine = eastward(601, 1);
+      expect(minorOf([minor(0, 100), minor(249, 300)], fine)).toEqual([
+        ['jam-0-100', 0, 300, null],
+      ]);
+      expect(minorOf([minor(0, 100), minor(251, 300)], fine)).toEqual([
+        ['jam-0-100', 0, 100, null],
+        ['jam-251-300', 251, 300, null],
+      ]);
+    });
+
+    it('counts a joined stretch as graded minor when any part of it was', () => {
+      expect(minorOf([minor(10, 20), ungraded(20, 30, 10)])).toEqual([
+        ['jam-1000-2000', 1000, 3000, 10],
+      ]);
+      expect(minorOf([ungraded(10, 20, 10), ungraded(20, 30, 10)])).toEqual([]);
+    });
+
+    it('leaves stretches that add up to a zone as the zone, and nothing more', () => {
+      const congestion = answerFor([
+        minor(10, 20, 130, { eventId: 'TTL-1' }),
+        ungraded(20, 30),
+        minor(30, 40, 130),
+        minor(60, 62, 45),
+      ]);
+      // Exactly the zones the code before minor stretches sent.
+      expect(congestion.zones).toEqual([
+        {
+          id: 'TTL-1',
+          startMeters: 1000.0000000004565,
+          endMeters: 4000.0000000005875,
+          severity: 'moderate',
+          delaySeconds: 260,
+          roadName: null,
+          direction: 'east',
+          kind: 'jam',
+        },
+      ]);
+      // Only the stretch too far away to join is a minor one.
+      expect(
+        congestion.minorStretches.map(m => [
+          m.id,
+          Math.round(m.startMeters),
+          Math.round(m.endMeters),
+          m.delaySeconds,
+        ]),
+      ).toEqual([['jam-6000-6200', 6000, 6200, 45]]);
+    });
+
+    it('lets a stretch with neither a grade nor a delay carry the join to a zone, never a minor stretch', () => {
+      const congestion = answerFor([
+        minor(10, 20, 130),
+        ungraded(20, 30),
+        ungraded(30, 40, 115),
+        ungraded(70, 80),
+      ]);
+      // As the code before minor stretches sent it.
+      expect(congestion.zones).toEqual([
+        {
+          id: 'jam-1000-2000',
+          startMeters: 1000.0000000004565,
+          endMeters: 4000.0000000005875,
+          severity: 'moderate',
+          delaySeconds: 245,
+          roadName: null,
+          direction: 'east',
+          kind: 'jam',
+        },
+      ]);
+      expect(congestion.minorStretches).toEqual([]);
+    });
+
+    describe('around zones', () => {
+      it('trims one back from a heavy zone, with its share of the delay', () => {
+        const congestion = answerFor([
+          minor(10, 30, 120),
+          jam(20, 40, { magnitudeOfDelay: 3 }),
+        ]);
+        expect(
+          congestion.zones.map(z => [
+            Math.round(z.startMeters),
+            Math.round(z.endMeters),
+            z.severity,
+          ]),
+        ).toEqual([[2000, 4000, 'heavy']]);
+        expect(
+          congestion.minorStretches.map(m => [
+            m.id,
+            Math.round(m.startMeters),
+            Math.round(m.endMeters),
+            m.delaySeconds,
+          ]),
+        ).toEqual([['jam-1000-3000', 1000, 2000, 60]]);
+      });
+
+      it('splits one around a zone inside it, the second piece with a new id', () => {
+        expect(
+          minorOf([
+            minor(10, 40, 90, { eventId: 'TTL-5' }),
+            jam(20, 30, { magnitudeOfDelay: 2 }),
+          ]),
+        ).toEqual([
+          ['TTL-5', 1000, 2000, 30],
+          ['TTL-5~2', 3000, 4000, 30],
+        ]);
+      });
+
+      it('keeps a second of delay on a piece that would round to none', () => {
+        expect(
+          minorOf([minor(10, 40, 2), jam(11, 40, { magnitudeOfDelay: 3 })]),
+        ).toEqual([['jam-1000-4000', 1000, 1100, 1]]);
+      });
+
+      it('keeps no delay as no delay on every piece', () => {
+        expect(
+          minorOf([minor(10, 40), jam(20, 30, { magnitudeOfDelay: 2 })]),
+        ).toEqual([
+          ['jam-1000-4000', 1000, 2000, null],
+          ['jam-1000-4000~2', 3000, 4000, null],
+        ]);
+      });
+
+      it('is cut by a zone graded heavy on its summed delay', () => {
+        const congestion = answerFor([
+          minor(10, 35, 100),
+          jam(20, 25, { delaySeconds: 360 }),
+          jam(25, 30, { delaySeconds: 360 }),
+        ]);
+        expect(congestion.zones.map(z => [z.severity, z.delaySeconds])).toEqual(
+          [['heavy', 720]],
+        );
+        expect(
+          congestion.minorStretches.map(m => [
+            Math.round(m.startMeters),
+            Math.round(m.endMeters),
+            m.delaySeconds,
+          ]),
+        ).toEqual([
+          [1000, 2000, 40],
+          [3000, 3500, 20],
+        ]);
+      });
+
+      it('drops a piece shorter than a meter', () => {
+        // A point half a meter past the one at 1 km.
+        const points = [at(0), at(1000), at(1000.5), at(2000), at(3000)];
+        expect(
+          minorOf(
+            [minor(1, 3, 90), jam(2, 3, { magnitudeOfDelay: 3 })],
+            points,
+          ),
+        ).toEqual([]);
+        expect(
+          minorOf(
+            [minor(0, 3, 90), jam(2, 3, { magnitudeOfDelay: 3 })],
+            points,
+          ),
+        ).toEqual([['jam-0-2000', 0, 1001, 45]]);
+      });
+
+      it("never takes a zone's id, and leaves the zone's id as it was", () => {
+        const congestion = answerFor([
+          jam(20, 30, { magnitudeOfDelay: 3, eventId: 'TTL-9' }),
+          minor(50, 60, 90, { eventId: 'TTL-9' }),
+        ]);
+        expect(congestion.zones.map(z => z.id)).toEqual(['TTL-9']);
+        expect(congestion.minorStretches.map(m => m.id)).toEqual(['TTL-9~2']);
+      });
+    });
+
+    it('leaves out a minor stretch it cannot place, and still knows the rest', () => {
+      const congestion = answerFor([
+        minor(8, 4, 90),
+        minor(150, 180, 90),
+        minor(5, 5, 90),
+        minor(10, 20, 90, { eventId: 'placed' }),
+      ]);
+      expect(congestion).not.toBeNull();
+      expect(congestion.zones).toEqual([]);
+      expect(congestion.minorStretches.map(m => m.id)).toEqual(['placed']);
+    });
+
+    it('always answers sorted stretches that overlap nothing, whatever it is given', () => {
+      // A small repeatable generator: no test depends on the machine's dice.
+      let seed = 20261205;
+      const random = () => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+      };
+      const pick = <T>(choices: T[]): T =>
+        choices[Math.floor(random() * choices.length)];
+      for (let round = 0; round < 300; round++) {
+        const traffic = Array.from(
+          { length: Math.floor(random() * 10) },
+          () => {
+            const start = Math.floor(random() * 100);
+            return jam(start, start + 1 + Math.floor(random() * 8), {
+              simpleCategory: pick([
+                'JAM',
+                'ROAD_WORK',
+                'OTHER',
+                'ROAD_CLOSURE',
+              ]),
+              magnitudeOfDelay: pick([0, 1, 1, 2, 3, undefined]),
+              delaySeconds: pick([undefined, 10, 20, 45, 90, 130, 300, 700]),
+              eventId: random() < 0.3 ? pick(['E1', 'E2']) : undefined,
+            });
+          },
+        );
+        const congestion = answerFor(traffic);
+        const { zones, minorStretches } = congestion;
+        const all = [...zones, ...minorStretches].sort(
+          (a, b) => a.startMeters - b.startMeters,
+        );
+        expect(new Set(all.map(s => s.id)).size).toBe(all.length);
+        all.forEach((s, i) => {
+          expect(s.endMeters - s.startMeters).toBeGreaterThanOrEqual(1);
+          if (i > 0) {
+            expect(s.startMeters).toBeGreaterThanOrEqual(all[i - 1].endMeters);
+          }
+        });
+        minorStretches.forEach((m, i) => {
+          expect(Object.keys(m).sort()).toEqual([
+            'delaySeconds',
+            'direction',
+            'endMeters',
+            'id',
+            'kind',
+            'roadName',
+            'startMeters',
+          ]);
+          expect(m.kind).not.toBe('closure');
+          if (i > 0) {
+            expect(m.startMeters).toBeGreaterThan(
+              minorStretches[i - 1].startMeters,
+            );
+          }
+        });
+      }
+    });
+  });
+
   describe('indexes it cannot take on trust', () => {
     const answerFor = (
       startPointIndex: number,
@@ -1321,17 +1690,34 @@ describe('remeasureCongestion', () => {
       Math.round((i * (length - 1)) / (count - 1)),
     );
   const all = (length: number) => Array.from({ length }, (_, i) => i);
+  /** A minor stretch with only what a test cares about filled in. */
+  const minorStretch = (
+    startMeters: number,
+    endMeters: number,
+    rest: Partial<MinorStretch> = {},
+  ): MinorStretch => ({
+    id: `m${startMeters}`,
+    startMeters,
+    endMeters,
+    delaySeconds: null,
+    roadName: null,
+    direction: null,
+    kind: 'jam',
+    ...rest,
+  });
 
   const congestionOn = (
     points: LatLng[],
     zones: CongestionZone[],
     roads: RouteCongestion['roads'] = [],
+    minorStretches: MinorStretch[] = [],
   ): RouteCongestion => ({
     checkedAt: NOW.toISOString(),
     source: 'tomtom',
     lengthMeters: pathOffsets(points)[points.length - 1],
     zones,
     roads,
+    minorStretches,
   });
 
   it('moves nothing when every point is kept', () => {
@@ -1344,6 +1730,7 @@ describe('remeasureCongestion', () => {
         zone(offsets[90], offsets[100], { id: 'b', severity: 'heavy' }),
       ],
       [{ startMeters: 0, endMeters: offsets[100], name: 'US-50 East' }],
+      [minorStretch(offsets[50], offsets[60], { id: 'm', delaySeconds: 45 })],
     );
     expect(remeasureCongestion(given, points, all(101))).toEqual(given);
   });
@@ -1441,6 +1828,22 @@ describe('remeasureCongestion', () => {
     });
   });
 
+  it('lands a minor stretch where it is on the ground, as it does a zone', () => {
+    const given = congestionOn(
+      zigzag,
+      [zone(full[1000], full[1500], { id: 'a' })],
+      [],
+      [minorStretch(full[1600], full[1700], { id: 'm', delaySeconds: 90 })],
+    );
+    const out = remeasureCongestion(given, zigzag, kept)!;
+    const [moved] = out.minorStretches;
+    expect(Math.abs(moved.startMeters - 32_000)).toBeLessThan(1.5);
+    expect(Math.abs(moved.endMeters - 34_000)).toBeLessThan(1.5);
+    expect({ ...moved, startMeters: 0, endMeters: 0 }).toEqual(
+      minorStretch(0, 0, { id: 'm', delaySeconds: 90 }),
+    );
+  });
+
   it('pulls offsets off either end back onto the path', () => {
     const given = congestionOn(zigzag, [zone(-50, full[2500] + 900)]);
     const out = remeasureCongestion(given, zigzag, kept)!;
@@ -1473,6 +1876,25 @@ describe('remeasureCongestion', () => {
       expect(out.roads).toEqual([]);
     });
 
+    it('drops a minor stretch, and still knows the rest', () => {
+      const given = congestionOn(
+        detour,
+        [zone(offsets[2], offsets[3], { id: 'kept' })],
+        [],
+        [minorStretch(0, offsets[1], { id: 'gone', delaySeconds: 90 })],
+      );
+      const out = remeasureCongestion(given, detour, [0, 2, 3])!;
+      expect(out).not.toBeNull();
+      expect(out.zones.map(z => z.id)).toEqual(['kept']);
+      expect(out.minorStretches).toEqual([]);
+      // With the detour kept, so is the stretch on it.
+      expect(
+        remeasureCongestion(given, detour, [0, 1, 2, 3])!.minorStretches.map(
+          m => m.id,
+        ),
+      ).toEqual(['gone']);
+    });
+
     it('is unknown for a zone, which would otherwise be sent as clear', () => {
       const given = congestionOn(detour, [
         zone(0, offsets[1], { id: 'gone' }),
@@ -1499,6 +1921,13 @@ describe('remeasureCongestion', () => {
           lanes: 4,
         } as never,
       ],
+      [
+        {
+          ...minorStretch(500, 600),
+          severity: 'moderate',
+          magnitudeOfDelay: 1,
+        } as MinorStretch,
+      ],
     );
     const out = remeasureCongestion(
       { ...given, debug: true } as RouteCongestion,
@@ -1508,6 +1937,7 @@ describe('remeasureCongestion', () => {
     expect(Object.keys(out).sort()).toEqual([
       'checkedAt',
       'lengthMeters',
+      'minorStretches',
       'roads',
       'source',
       'zones',
@@ -1527,6 +1957,16 @@ describe('remeasureCongestion', () => {
       'name',
       'startMeters',
     ]);
+    // Never a severity on a minor stretch, whatever it came with.
+    expect(Object.keys(out.minorStretches[0]).sort()).toEqual([
+      'delaySeconds',
+      'direction',
+      'endMeters',
+      'id',
+      'kind',
+      'roadName',
+      'startMeters',
+    ]);
   });
 
   it('is unknown when the thinned path has nothing to measure along', () => {
@@ -1536,5 +1976,131 @@ describe('remeasureCongestion', () => {
     expect(remeasureCongestion(given, [START], [0])).toBeNull();
     expect(remeasureCongestion(given, [START, START], [0, 1])).toBeNull();
     expect(remeasureCongestion(given, points, [0, 99])).toBeNull();
+  });
+});
+
+describe('attributeDelay', () => {
+  /** The trip the radar's numbers come from: 2004 s live, 1446 s free. */
+  const reading = (
+    liveSeconds = 2004,
+    freeSeconds = 1446,
+    checkedAt = NOW.toISOString(),
+  ): TrafficReading => ({
+    level: trafficLevel(liveSeconds / 60, freeSeconds / 60),
+    liveMinutes: liveSeconds / 60,
+    freeFlowMinutes: freeSeconds / 60,
+    checkedAt,
+    source: 'tomtom',
+  });
+  /** Congestion with a zone and a minor stretch carrying the delays given. */
+  const congestionWith = (
+    zoneDelay: number | null,
+    minorDelay: number | null,
+  ): RouteCongestion => ({
+    checkedAt: NOW.toISOString(),
+    source: 'tomtom',
+    lengthMeters: 10_000,
+    zones: [zone(1000, 2000, { id: 'z', delaySeconds: zoneDelay })],
+    roads: [],
+    minorStretches: [
+      {
+        id: 'm',
+        startMeters: 3000,
+        endMeters: 4000,
+        delaySeconds: minorDelay,
+        roadName: null,
+        direction: null,
+        kind: 'jam',
+      },
+    ],
+  });
+  const leftover = (answer: ReturnType<typeof attributeDelay>) => [
+    answer.unmarkedDelaySeconds,
+    answer.unmarkedLevel,
+  ];
+
+  it('is what the zones and minor stretches leave of the trip delay, with its level', () => {
+    expect(reading().level).toBe('moderate');
+    // 558 s in all; 269 placed leaves 289, under a fifth of 1446 s.
+    expect(
+      leftover(attributeDelay(congestionWith(200, 69), reading())),
+    ).toEqual([289, 'light']);
+    // One second less placed leaves 290: a fifth or more, and four minutes.
+    expect(
+      leftover(attributeDelay(congestionWith(200, 68), reading())),
+    ).toEqual([290, 'moderate']);
+  });
+
+  it('is nothing, and light, when more was placed than the trip delay', () => {
+    expect(
+      leftover(attributeDelay(congestionWith(500, 100), reading())),
+    ).toEqual([0, 'light']);
+    // A trip faster than with no traffic has no delay to place.
+    expect(
+      leftover(attributeDelay(congestionWith(null, null), reading(1400))),
+    ).toEqual([0, 'light']);
+  });
+
+  it('counts a stretch without a delay as none', () => {
+    expect(
+      leftover(attributeDelay(congestionWith(null, 69), reading())),
+    ).toEqual([489, 'moderate']);
+    expect(
+      leftover(attributeDelay(congestionWith(200, null), reading())),
+    ).toEqual([358, 'moderate']);
+    expect(
+      leftover(attributeDelay(congestionWith(null, null), reading())),
+    ).toEqual([558, 'moderate']);
+  });
+
+  it('is in whole seconds, whatever the delays placed were', () => {
+    expect(
+      leftover(attributeDelay(congestionWith(100.4, 0.3), reading())),
+    ).toEqual([457, 'moderate']);
+  });
+
+  it('is unknown with no traffic level, or one read at another time', () => {
+    expect(leftover(attributeDelay(congestionWith(200, 69), null))).toEqual([
+      null,
+      null,
+    ]);
+    const later = reading(2004, 1446, '2026-12-04T15:05:00.000Z');
+    expect(leftover(attributeDelay(congestionWith(200, 69), later))).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it('changes nothing else about the congestion', () => {
+    const given = congestionWith(200, 69);
+    const copy = JSON.parse(JSON.stringify(given));
+    const { unmarkedDelaySeconds, unmarkedLevel, ...rest } = attributeDelay(
+      given,
+      reading(),
+    );
+    expect(unmarkedDelaySeconds).toBe(289);
+    expect(unmarkedLevel).toBe('light');
+    expect(rest).toEqual(copy);
+    expect(given).toEqual(copy);
+  });
+
+  it('never grades what is left worse than the whole trip', () => {
+    const rank: Record<TrafficLevel, number> = {
+      light: 0,
+      moderate: 1,
+      heavy: 2,
+    };
+    for (let free = 60; free <= 7200; free += 237) {
+      for (let delay = 0; delay <= 3600; delay += 59) {
+        const traffic = reading(free + delay, free);
+        for (const placed of [0, 1, 30, 239, 240, 600, delay, delay + 5]) {
+          const answer = attributeDelay(congestionWith(placed, null), traffic);
+          expect(answer.unmarkedDelaySeconds).toBe(Math.max(0, delay - placed));
+          expect(rank[answer.unmarkedLevel!]).toBeLessThanOrEqual(
+            rank[traffic.level],
+          );
+        }
+      }
+    }
   });
 });

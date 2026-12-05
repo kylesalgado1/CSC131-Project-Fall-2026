@@ -115,6 +115,13 @@ export interface TomTomRoute {
    */
   historicMinutes?: number;
   /**
+   * TomTom's own figure for the route's traffic delay, in seconds, when it
+   * gave one. Read only by `npm run check-trip -- --sections`, to set beside
+   * the live time less the no-traffic time; nothing that serves a trip uses
+   * it, since TomTom does not document whether it counts the same delay.
+   */
+  trafficDelaySeconds?: number;
+  /**
    * What TomTom said about the stretches of the path: where the traffic is
    * and which roads the route follows. Only a route asked for without a
    * departure time has it. Absent when TomTom's answer carried no sections,
@@ -456,6 +463,10 @@ function parseRoute(body: TomTomResponse, withSections: boolean): TomTomRoute {
       summary.historicTrafficTravelTimeInSeconds === undefined
         ? undefined
         : summary.historicTrafficTravelTimeInSeconds / 60,
+    // Left out when there is none, as guidance is. A diagnostic only.
+    ...(numberOf(summary.trafficDelayInSeconds) === undefined
+      ? {}
+      : { trafficDelaySeconds: summary.trafficDelayInSeconds }),
     // A prediction's answer may carry the travel-mode sections TomTom sends
     // unasked; they say nothing about traffic, so they are not read.
     sections: withSections ? parseSections(route.sections) : undefined,

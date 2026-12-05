@@ -10,7 +10,7 @@ import { getVerdict } from '../prediction';
 import { bearerToken, InvalidTokenError, TokenVerifier } from './auth';
 import { CONFIRMED_PAGE } from './confirmedPage';
 import { PlaceSearch, SearchError } from '../places/types';
-import { remeasureCongestion } from '../prediction/congestion';
+import { attributeDelay, remeasureCongestion } from '../prediction/congestion';
 import { remeasureGuidance } from '../prediction/guidance';
 import { PredictionProviders } from '../prediction/predict';
 import { NoBaselineCoverageError } from '../prediction/providers/pems/provider';
@@ -399,6 +399,11 @@ export function buildServer({
           throw new RoutingError('The routing service returned no path');
         }
         const kept = sampleIndices(path.points.length);
+        // Measured again along the points sent, so a stretch lands where the
+        // client draws it. Null is "unknown", which is not "clear".
+        const congestion = path.congestion
+          ? remeasureCongestion(path.congestion, path.points, kept)
+          : null;
         return {
           // Only the coordinates leave, whatever else a service attached.
           points: kept.map(i => {
@@ -409,11 +414,12 @@ export function buildServer({
           source: path.source ?? 'unknown',
           fallback: path.fallback === true,
           traffic: path.traffic ?? null,
-          // Measured again along the points sent, so a zone lands where the
-          // client draws it. Null is "unknown", which is not "clear".
-          congestion: path.congestion
-            ? remeasureCongestion(path.congestion, path.points, kept)
-            : null,
+          // With the delay no zone or minor stretch accounts for, against the
+          // very traffic level sent beside it. Worked out on what is sent, so
+          // a stretch thinning dropped counts as not placed. Live answers and
+          // the fixture's both pass through here.
+          congestion:
+            congestion && attributeDelay(congestion, path.traffic ?? null),
           // Turn-by-turn directions, measured again through the same kept
           // points, so a turn lands on the same measure as the congestion.
           // Null when the router gave none. Independent of traffic.

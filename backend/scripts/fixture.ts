@@ -7,9 +7,10 @@ import { CompositePlaceSearch } from '../places/compositePlaces';
 import {
   compassDirection,
   CongestionSeverity,
+  LighterStretch,
   pathOffsets,
   pointAtOffset,
-  resolveZones,
+  resolveCongestion,
   RouteCongestion,
   zoneId,
 } from '../prediction/congestion';
@@ -50,7 +51,10 @@ export const FIXTURE_DRIVE_MINUTES = 25;
 /** The farthest one request may move the fixture's clock while ticking. */
 export const MAX_TICKED_MINUTES = 24 * 60;
 
-/** The most congested stretches the fixture's route can be given at once. */
+/**
+ * The most congested stretches the fixture's route can be given at once, and
+ * separately the most minor stretches.
+ */
 export const MAX_FIXTURE_ZONES = 20;
 
 /** The most made-up turn-by-turn steps the fixture's route can be given. */
@@ -95,6 +99,33 @@ export interface FixtureCongestionZone {
 }
 
 /**
+ * One made-up stretch of traffic too light to be a zone by itself, as POST
+ * /fixture/congestion takes it and GET /fixture/state shows it. It leaves by
+ * the same rules as a real one (resolveCongestion): with no delay it stands
+ * for one the traffic service graded minor; with a delay it is a stretch the
+ * service did not grade. So one whose delay is too small is not sent at all,
+ * and one whose delay is four minutes or more, by itself or added up with
+ * the minor stretches it touches, is sent as a moderate or heavy zone. Any
+ * other property, such as a severity or a misspelt delayMinutes, is refused.
+ */
+export interface FixtureMinorStretch {
+  /** Where it starts, as a share of the route from 0 to 1. */
+  startFraction: number;
+  /** Where it ends, as a share of the route: after its start, at most 1. */
+  endFraction: number;
+  /** The delay to report for it. Left out, it is graded minor with none. */
+  delayMinutes?: number;
+  /** The display name to report, exactly as given. Left out, it has none. */
+  roadName?: string;
+}
+
+/** Everything POST /fixture/congestion was last given. */
+export interface FixtureCongestion {
+  zones: FixtureCongestionZone[];
+  minorStretches: FixtureMinorStretch[];
+}
+
+/**
  * One made-up turn-by-turn step of the fixture's route, as POST
  * /fixture/guidance takes it.
  */
@@ -112,10 +143,10 @@ export interface FixtureState {
   driveMinutes: number;
   live: { available: boolean; extraMinutes: number };
   /**
-   * The congested stretches the route is given. They are only sent with a
-   * route while live conditions are available.
+   * The congested and minor stretches the route is given. They are only
+   * sent with a route while live conditions are available.
    */
-  congestion: { zones: FixtureCongestionZone[] };
+  congestion: FixtureCongestion;
   /** How many alerts have been recorded. */
   pushes: number;
   /** Every stored trip as the monitor sees it. No coordinates or titles. */
@@ -261,9 +292,67 @@ const congestionSchema = {
           },
         },
       },
+      minorStretches: {
+        type: 'array',
+        maxItems: MAX_FIXTURE_ZONES,
+        items: {
+          type: 'object',
+          required: ['startFraction', 'endFraction'],
+          additionalProperties: false,
+          properties: {
+            startFraction: { type: 'number', minimum: 0, maximum: 1 },
+            endFraction: { type: 'number', minimum: 0, maximum: 1 },
+            delayMinutes: { type: 'number', exclusiveMinimum: 0, maximum: 600 },
+            roadName: { type: 'string', minLength: 1, maxLength: 80 },
+          },
+        },
+      },
     },
   },
 } as const;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Refuses a POST /fixture/congestion body with a property the schema does
+ * not know, at the top or on a minor stretch. It runs before the schema,
+ * which on every route quietly drops such a property; here dropping it would
+ * change what was meant without a word: a misspelt `delayMinutes` would turn
+ * a stretch with a delay into one graded minor with none, and a misspelt
+ * `minorStretches` would clear them all. Zones are left to the schema as
+ * before. A body or list too malformed to look into is left to the schema
+ * too, which refuses it.
+ */
+const refuseUnknownCongestionKeys = async (request: {
+  body: unknown;
+}): Promise<void> => {
+  const { body } = request;
+  if (!isObject(body)) {
+    return;
+  }
+  const unknown = (value: Record<string, unknown>, known: object) =>
+    Object.keys(value).find(key => !Object.hasOwn(known, key));
+  const top = unknown(body, congestionSchema.body.properties);
+  if (top !== undefined) {
+    throw new BadRequestError(`Unknown property: ${top}.`);
+  }
+  const { minorStretches } = body;
+  if (!Array.isArray(minorStretches)) {
+    return;
+  }
+  for (const stretch of minorStretches) {
+    const key = isObject(stretch)
+      ? unknown(
+          stretch,
+          congestionSchema.body.properties.minorStretches.items.properties,
+        )
+      : undefined;
+    if (key !== undefined) {
+      throw new BadRequestError(`Unknown property on a minor stretch: ${key}.`);
+    }
+  }
+};
 
 const guidanceSchema = {
   body: {
@@ -319,10 +408,15 @@ const add = (a: TickReport, b: TickReport): TickReport => ({
  * - POST /fixture/traffic  { driveMinutes }: the typical drive, from now on
  * - POST /fixture/live     { available, extraMinutes? }: live conditions
  * - POST /fixture/congestion { zones: [{ startFraction, endFraction,
- *                          severity, delayMinutes?, roadName? }] }: the
- *                          congested stretches of every route, as shares of
- *                          its length. They replace the ones before; an
- *                          empty list clears them.
+ *                          severity, delayMinutes?, roadName? }],
+ *                          minorStretches?: [{ startFraction, endFraction,
+ *                          delayMinutes?, roadName? }] }: the congested and
+ *                          minor stretches of every route, as shares of its
+ *                          length. Both lists replace the ones before; an
+ *                          empty or left-out minorStretches clears them, and
+ *                          an empty zones clears the zones. A property it
+ *                          does not know, at the top or on a minor stretch,
+ *                          is refused rather than dropped.
  * - POST /fixture/guidance { steps: [{ atFraction, maneuver, road }] }: the
  *                          made-up turn-by-turn steps of every route, at
  *                          shares of its length. They replace the ones
@@ -332,9 +426,11 @@ const add = (a: TickReport, b: TickReport): TickReport => ({
  * - GET  /fixture/pushes   every alert "sent" so far
  *
  * A route carries congestion only while live conditions are available: the
- * zones given, or none, which reads as confirmed clear. With live conditions
- * unavailable its congestion is null, which reads as unknown. It is always
- * labelled 'fixture'. Every route carries guidance, labelled 'fixture',
+ * zones and minor stretches given, or none, which reads as confirmed clear.
+ * How much of the delay no stretch accounts for is worked out by POST /route
+ * itself, as for a real answer, against the fixture's traffic level. With
+ * live conditions unavailable its congestion is null, which reads as
+ * unknown. It is always labelled 'fixture'. Every route carries guidance, labelled 'fixture',
  * whatever the live conditions: directions are not traffic.
  *
  * The clock starts at the given time (the real time, to the minute, unless
@@ -372,41 +468,77 @@ export async function buildFixture(
           'fixture',
         )
       : null;
-  const congestion: { zones: FixtureCongestionZone[] } = { zones: [] };
+  const congestion: FixtureCongestion = { zones: [], minorStretches: [] };
+  const copyOfCongestion = (): FixtureCongestion => ({
+    zones: congestion.zones.map(zone => ({ ...zone })),
+    minorStretches: congestion.minorStretches.map(stretch => ({ ...stretch })),
+  });
   // Read at the fixture's time, like the traffic level, and only while live
-  // conditions are on. The zones go through the same rules as real ones, so
-  // what leaves is sorted and never overlaps, whatever was asked for.
+  // conditions are on. The stretches go through the same rules as real ones,
+  // so what leaves is sorted and never overlaps, whatever was asked for.
   const fixtureCongestion = (points: LatLng[]): RouteCongestion | null => {
     const offsets = pathOffsets(points);
     const lengthMeters = offsets[offsets.length - 1];
     if (!live.available || !(lengthMeters > 0)) {
       return null;
     }
+    const placed = (stretch: {
+      startFraction: number;
+      endFraction: number;
+    }) => {
+      const startMeters = stretch.startFraction * lengthMeters;
+      const endMeters = stretch.endFraction * lengthMeters;
+      return {
+        id: zoneId('jam', startMeters, endMeters),
+        startMeters,
+        endMeters,
+        direction: compassDirection(
+          pointAtOffset(points, offsets, startMeters),
+          pointAtOffset(points, offsets, endMeters),
+        ),
+      };
+    };
+    const { zones, minorStretches } = resolveCongestion(
+      congestion.zones.map(zone => {
+        const { id, startMeters, endMeters, direction } = placed(zone);
+        return {
+          id,
+          startMeters,
+          endMeters,
+          severity: zone.severity,
+          delaySeconds:
+            zone.delayMinutes === undefined ? null : zone.delayMinutes * 60,
+          roadName: zone.roadName ?? null,
+          direction,
+          kind: 'jam' as const,
+        };
+      }),
+      congestion.minorStretches.map((stretch): LighterStretch => {
+        const { id, startMeters, endMeters, direction } = placed(stretch);
+        return {
+          id,
+          startMeters,
+          endMeters,
+          // In whole seconds, as TomTom reports a section's delay, and a
+          // delay that rounds to nothing is none, as it is for TomTom's.
+          delaySeconds:
+            stretch.delayMinutes === undefined
+              ? null
+              : Math.round(stretch.delayMinutes * 60) || null,
+          roadName: stretch.roadName ?? null,
+          direction,
+          kind: 'jam',
+          gradedMinor: stretch.delayMinutes === undefined,
+        };
+      }),
+    );
     return {
       checkedAt: now().toISOString(),
       source: 'fixture',
       lengthMeters,
-      zones: resolveZones(
-        congestion.zones.map(zone => {
-          const startMeters = zone.startFraction * lengthMeters;
-          const endMeters = zone.endFraction * lengthMeters;
-          return {
-            id: zoneId('jam', startMeters, endMeters),
-            startMeters,
-            endMeters,
-            severity: zone.severity,
-            delaySeconds:
-              zone.delayMinutes === undefined ? null : zone.delayMinutes * 60,
-            roadName: zone.roadName ?? null,
-            direction: compassDirection(
-              pointAtOffset(points, offsets, startMeters),
-              pointAtOffset(points, offsets, endMeters),
-            ),
-            kind: 'jam' as const,
-          };
-        }),
-      ),
+      zones,
       roads: [],
+      minorStretches,
     };
   };
 
@@ -517,7 +649,7 @@ export async function buildFixture(
       now: clock.toISOString(),
       driveMinutes: traffic.driveMinutes,
       live: { ...live },
-      congestion: { zones: congestion.zones.map(zone => ({ ...zone })) },
+      congestion: copyOfCongestion(),
       pushes: push.pushes.length,
       trips: stored.rows.map(row => ({
         id: row.client_id,
@@ -605,26 +737,52 @@ export async function buildFixture(
     },
   );
 
-  app.post<{ Body: { zones: FixtureCongestionZone[] } }>(
+  app.post<{
+    Body: {
+      zones: FixtureCongestionZone[];
+      minorStretches?: FixtureMinorStretch[];
+    };
+  }>(
     '/fixture/congestion',
-    { schema: congestionSchema },
+    {
+      schema: congestionSchema,
+      preValidation: refuseUnknownCongestionKeys,
+    },
     async request => {
-      const { zones } = request.body;
+      const { zones, minorStretches = [] } = request.body;
       if (zones.some(zone => zone.startFraction >= zone.endFraction)) {
         throw new BadRequestError('A zone must end after it starts.');
       }
+      if (
+        minorStretches.some(
+          stretch => stretch.startFraction >= stretch.endFraction,
+        )
+      ) {
+        throw new BadRequestError('A minor stretch must end after it starts.');
+      }
+      const optional = (stretch: {
+        delayMinutes?: number;
+        roadName?: string;
+      }) => ({
+        ...(stretch.delayMinutes === undefined
+          ? {}
+          : { delayMinutes: stretch.delayMinutes }),
+        ...(stretch.roadName === undefined
+          ? {}
+          : { roadName: stretch.roadName }),
+      });
       congestion.zones = zones.map(zone => ({
         startFraction: zone.startFraction,
         endFraction: zone.endFraction,
         severity: zone.severity,
-        ...(zone.delayMinutes === undefined
-          ? {}
-          : { delayMinutes: zone.delayMinutes }),
-        ...(zone.roadName === undefined ? {} : { roadName: zone.roadName }),
+        ...optional(zone),
       }));
-      return {
-        congestion: { zones: congestion.zones.map(zone => ({ ...zone })) },
-      };
+      congestion.minorStretches = minorStretches.map(stretch => ({
+        startFraction: stretch.startFraction,
+        endFraction: stretch.endFraction,
+        ...optional(stretch),
+      }));
+      return { congestion: copyOfCongestion() };
     },
   );
 

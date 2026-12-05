@@ -85,6 +85,30 @@ describe('TomTomClient', () => {
     expect(result.noTrafficReported).toBe(false);
   });
 
+  it("reads TomTom's own traffic delay only when it gives a number", async () => {
+    const [only] = body.routes;
+    const withDelay = (trafficDelayInSeconds: unknown) =>
+      fakeEnv([
+        {
+          status: 200,
+          body: {
+            routes: [
+              { ...only, summary: { ...only.summary, trafficDelayInSeconds } },
+            ],
+          },
+        },
+      ]);
+    const read = async (trafficDelayInSeconds: unknown) => {
+      const { fetchFn, options } = withDelay(trafficDelayInSeconds);
+      return new TomTomClient(KEY, fetchFn, options).route(route);
+    };
+    expect((await read(312)).trafficDelaySeconds).toBe(312);
+    expect((await read(0)).trafficDelaySeconds).toBe(0);
+    for (const missing of [undefined, null, '312', Infinity]) {
+      expect('trafficDelaySeconds' in (await read(missing))).toBe(false);
+    }
+  });
+
   it('asks for traffic and puts a departure time on the local clock', async () => {
     const { fetchFn, options, sent } = fakeEnv([{ status: 200 }]);
     await new TomTomClient(KEY, fetchFn, options).route(
