@@ -358,6 +358,7 @@ enum TestBackend {
         liveEstimator: any CommuteEstimating,
         demoEstimator: (any CommuteEstimating)? = nil,
         routeProvider: (any RouteProviding)? = nil,
+        placeSearch: (any PlaceSearching)? = nil,
         tripMonitor: (any TripMonitoring)? = nil,
         configuration: BackendConfiguration = BackendConfiguration(defaultBaseURL: TestBackend.baseURL),
         store: any PreferencesStoring = InMemoryPreferencesStore(),
@@ -376,6 +377,7 @@ enum TestBackend {
             liveBackend: LiveBackend(
                 commuteEstimator: liveEstimator,
                 routeProvider: routeProvider,
+                placeSearch: placeSearch,
                 tripMonitor: tripMonitor,
                 configuration: configuration
             )

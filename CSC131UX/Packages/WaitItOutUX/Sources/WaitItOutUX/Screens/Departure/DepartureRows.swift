@@ -47,6 +47,7 @@ struct DepartureRows: View {
             outOfDateTime(kept, label: formatter.unrefreshedDepartureAccessibilityLabel(for: kept))
             Label(formatter.departureMessage(for: state) ?? "", systemImage: "exclamationmark.triangle")
                 .font(.footnote)
+                .accessibilityLabelElement(formatter.departureMessage(for: state) ?? "")
                 .accessibilityIdentifier(AccessibilityID.departure(identifierPrefix, .message))
             retryButton
         case .success(let calculation):
@@ -83,6 +84,7 @@ struct DepartureRows: View {
             ForEach(Array((calculation.recommendation?.notes ?? []).enumerated()), id: \.offset) { _, note in
                 Label(note, systemImage: "info.circle")
                     .font(.footnote)
+                    .accessibilityLabelElement(note)
                     .accessibilityIdentifier(AccessibilityID.departure(identifierPrefix, .notes))
             }
             if let note = formatter.departureClockChangeNote(for: calculation) {
@@ -93,11 +95,13 @@ struct DepartureRows: View {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
                     .foregroundStyle(PrototypeColor.demo)
+                    .accessibilityLabelElement(warning)
                     .accessibilityIdentifier(AccessibilityID.departure(identifierPrefix, .status))
             }
         case .unavailable, .error:
             Label(formatter.departureMessage(for: state) ?? "", systemImage: state.isRetryable ? "exclamationmark.triangle" : "info.circle")
                 .font(.footnote)
+                .accessibilityLabelElement(formatter.departureMessage(for: state) ?? "")
                 .accessibilityIdentifier(AccessibilityID.departure(identifierPrefix, .message))
             if state.isRetryable {
                 retryButton

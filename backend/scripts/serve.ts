@@ -9,13 +9,14 @@
  * config/campus-breaks.json (or CAMPUS_BREAKS_FILE) and are treated like
  * holidays. TRAFFIC_SOURCE=pems skips TomTom
  * entirely, which is handy for comparing the two. OSRM is the public demo
- * server and is for development only. Rain comes from Open-Meteo. PORT
- * defaults to 3000.
+ * server and is for development only. Rain comes from Open-Meteo. With
+ * SUPABASE_URL set, GET /me checks Supabase sign-in tokens. PORT defaults
+ * to 3000.
  *
  * The device and trip routes for the iOS client need the tables of migration
- * 005 (npm run migrate) and answer 503 until they exist. Behind a host's
- * proxy, set TRUST_PROXY so new devices are limited per client and not per
- * proxy.
+ * 005 (npm run migrate) and answer 503 until they exist. TRUST_PROXY_HOPS
+ * (3 on Render) lets the rate limits, and the limit on new devices, count
+ * each caller and not the proxy.
  *
  * Trip monitoring (checking trips and sending alerts while the app is
  * closed) is opt-in: set MONITOR=on on the one deployment that should do it.
@@ -29,7 +30,8 @@
  * Retention (ending trips past their arrival time, deleting what is over)
  * runs on its own timer whether or not MONITOR is on.
  */
-import { buildServer, trustProxyFromEnv } from '../api/server';
+import { supabaseVerifier } from '../api/auth';
+import { buildServer } from '../api/server';
 import { loadCampusBreaks } from '../config/campusBreaks';
 import { buildProviders } from '../config/providers';
 import { databaseFromEnv } from '../db/pool';
@@ -66,6 +68,13 @@ async function main() {
 
   console.log(`Campus breaks loaded: ${campusBreaks.length}`);
 
+  const supabaseUrl = process.env.SUPABASE_URL;
+  console.log(
+    supabaseUrl
+      ? 'Accounts: Supabase sign-in tokens are checked'
+      : 'Accounts: off (SUPABASE_URL is not set)',
+  );
+
   const push = pushSenderFromEnv();
   const { enabled, alwaysOn } = monitorSwitchesFromEnv();
   const { monitor, trips, externalTick } = wireMonitoring({
@@ -84,7 +93,17 @@ async function main() {
     trips,
     tickSecret: process.env.MONITOR_TICK_SECRET,
     tick: externalTick,
-    trustProxy: trustProxyFromEnv(),
+    auth: supabaseUrl ? supabaseVerifier(supabaseUrl) : undefined,
+    // Errors only, so Render's logs show what failed (requests are not
+    // logged; see buildServer).
+    logger: { level: 'error' },
+    // On Render a request passes through three proxies (Cloudflare, then two
+    // of Render's), measured on the live server: the caller's address is the
+    // third X-Forwarded-For entry from the right. Trusting exactly those hops
+    // gives the caller's real address; anything earlier in the header is the
+    // caller's own claim and is ignored, so a made-up address does not get a
+    // fresh rate limit.
+    trustProxy: Number(process.env.TRUST_PROXY_HOPS ?? 3),
   });
   const port = Number(process.env.PORT ?? 3000);
   await app.listen({ port, host: '0.0.0.0' });

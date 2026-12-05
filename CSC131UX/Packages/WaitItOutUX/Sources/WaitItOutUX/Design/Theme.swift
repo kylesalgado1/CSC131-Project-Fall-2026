@@ -14,6 +14,26 @@ public enum Spacing {
 public enum CornerRadius {
     public static let card: CGFloat = 12
     public static let badge: CGFloat = 6
+    /// Floating panels over the map, such as the Map's From and To bar and its trip panel.
+    public static let panel: CGFloat = 22
+}
+
+extension View {
+    /// The Map's floating card look: material, rounded, with a soft shadow.
+    func floatingCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: CornerRadius.panel, style: .continuous)
+        return background(.regularMaterial, in: shape)
+            .clipShape(shape)
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+    }
+
+    /// Makes an icon-and-text `Label` one accessibility element read as its text alone, so an
+    /// identifier set after it names exactly one element. Without it, inside a scroll view the
+    /// icon and the text can each be exposed, and each carries the identifier.
+    func accessibilityLabelElement(_ text: String) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+    }
 }
 
 /// Semantic colors. Everything else uses system semantic colors so light and dark

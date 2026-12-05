@@ -12,8 +12,9 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Reusable code goes in `Packages/WaitItOutUX/Sources/WaitItOutUX/`; tests in
   `Packages/WaitItOutUX/Tests/WaitItOutUXTests/`. Membership is by folder.
 - The host (`WaitItOutUXPrototype/`) stays thin: the entry point, `AppDependencies` (with
-  `AppComposition`), `AppDelegate`, `SystemPushRegistrar`, the partial `Info.plist`, and the
-  entitlements file. New services are composed in `AppDependencies` and injected into
+  `AppComposition`), `AppDelegate`, `SystemPushRegistrar`, `SystemVehicleLocator`,
+  `SystemRadarSpeaker` and `SystemRadarDisplayWaker` (the traffic radar's position, voice and
+  kept-awake display), the partial `Info.plist`, and the entitlements file. New services are composed in `AppDependencies` and injected into
   `WaitItOutModel`; decisions belong in the package, where they are tested (see "Host rules").
 - Any new host or UI-test Swift file must be added to `project.pbxproj`; run
   `python3 scripts/check_project_structure.py` afterwards (0 errors required).
@@ -54,7 +55,7 @@ in `docs/BACKEND_INTEGRATION.md`.
   say "Sample", loaded and cleared solely by the explicit Settings actions. Never seed them
   on launch.
 - New activities default to `WaitItOutModel.campusTimeZone` and `campusDestination` (the campus
-  id with the campus set in Settings; step 0006); keep `timeZoneIdentifier` on every activity.
+  id with the campus set on the Map; step 0006); keep `timeZoneIdentifier` on every activity.
 
 ## Calendar rules (from step 0003)
 - Compute every on-grid position through `DayTimelineLayout` (offsets, hour rows, clipping),
@@ -151,7 +152,15 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Home and campus are `CommutePlace` values (valid by construction) in `UserPreferences.places`.
   Parse typed text only through `PlaceInput` (strict decimal degrees) and change places only
   through the model's `applyPlaceInput(_:for:)`, `setPlace(_:for:)`, and `resetPlacesToSample()`,
-  which persist the preferences and recalculate. No location permission, geocoding, or network lookup.
+  which persist the preferences and recalculate. A place never comes from the device's location
+  (only the traffic radar reads it, while a trip is under way in Live mode). The only lookup is the
+  team backend's place search from the Map's From and To bar (see "Place search rules").
+- Since 2026-12-03 home and campus are set only from the Map's From and To bar: Settings has no
+  places section. A row opens the place search (team backend) or the coordinate editor (Demo);
+  the search sheet offers "Enter Coordinates Instead" and, for a place that is not the labeled
+  sample, "Use Sample Home|Campus"; the editor offers "Use Sample". Do not add place controls
+  back to Settings. Settings' Prototype information only reports `placesSummary` ("Sample
+  locations", "Your own places", or which one of the two is still the sample).
 - Campus activities (destination id `sampleCampus.destinationID`, `demo-campus`) resolve
   through `resolvedDestination(_:)` when a request is made and when a screen shows them. Never
   rewrite stored destinations when the campus changes; the stored copy is a snapshot.
@@ -176,14 +185,33 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Keep the schematic labels ("Schematic line, not a route" on the map, "schematic connection,
   not a driving route" in the places card), the "Demo estimate" label, and the TEST DATA and
   SAMPLE badges. Real route geometry may replace the `MapPolyline` input only when a provider
-  supplies it (see `docs/COMMUTE_ESTIMATION.md`). Keep the trip summary in plain SwiftUI cards
-  in the bottom inset so it survives missing tiles.
-- Settings section order is Appearance, Sample schedule, Prototype information, Home and
-  campus, then Prototype testing last, because the launch UI tests read the top sections
-  without scrolling. Add new sections below the existing ones.
+  supplies it (see `docs/COMMUTE_ESTIMATION.md`). Keep the trip summary in plain SwiftUI in the
+  bottom inset so it survives missing tiles: since 2026-12-03 the next trip and the route
+  section (`MapPlacesCard`) share one floating panel capped at `MapScreen.panelHeightFraction`
+  of the height left under the From and To bar (`MapTripBar`, top inset, itself capped at
+  `MapScreen.tripBarHeightFraction`, both scrolling when larger), and the navigation bar is
+  hidden on the Map. In a compact vertical size class (iPhone landscape) the bar and the panel
+  move into one scrolling leading column, `MapScreen.sideColumnWidth` wide at most. At
+  accessibility text sizes the bar's rows stack so the place name wraps. The bar and the panel
+  are as tall as their content up to their caps (`CappedScrollView`); never wrap them in
+  `frame(maxHeight:)`, which stretches to the cap.
+- Camera follow-up: while the camera is the app's own fit, the Map fits again whenever the free
+  area between the cards changes (`MapFreeArea`). Once the user moves the map, `userCamera`
+  keeps where they left it and no automatic fit runs until a place, the route, or Show Both
+  fits again; closing the search or editor sheet fits again only while `userCamera` is `nil`
+  (`fitAfterSheet`). A turn between portrait and landscape rebuilds the map (`.id` on whether
+  the map is wider than tall, not on the size class, which an iPad turn keeps) and gives it
+  `userCamera` back when there is one. A fit equal to the current position goes through
+  `MapScreen.reapplied`, because an equal `MapCameraPosition` is dropped.
+- Settings section order is Appearance, Sample schedule, Prototype information, Leave-home
+  reminders, Saved data, Data source (only with a live backend), then Prototype testing last,
+  because the launch UI tests read the top sections without scrolling. Add new sections below
+  the existing ones. (The Home and campus section that followed Prototype information was
+  removed on 2026-12-03.)
 - Keep the step 0006 identifiers: `map.demoEstimateLabel`, `map.placesCard`,
-  `map.place.home|campus`, `map.schematicNote`, `map.nextTripSimulation`, `map.openSettings`,
-  `map.demoStatus`, `map.recenterButton`, `settings.place.home|campus`, `settings.resetPlaces`,
+  `map.place.home|campus` (the From and To rows since 2026-12-03), `map.schematicNote`,
+  `map.nextTripSimulation`,
+  `map.demoStatus`, `map.recenterButton`,
   `settings.testScenario.<normal|slow|unavailable|error>`, `settings.testScenarioDescription`,
   `settings.resetTesting`, and `placeEditor.sheet|name|latitude|longitude|issue|useSample|cancel|save`.
   `MapScenarioUITests` repeats them.
@@ -227,14 +255,89 @@ in `docs/BACKEND_INTEGRATION.md`.
   `ReminderPreview` and `ReminderGap` case.
 - The failure simulation exists only in `PreviewReminderScheduler` and is changed only through
   `setSimulatesReminderFailure(_:)` and `resetPrototypeTesting()`; views only label it.
-- Settings section order is now Appearance, Sample schedule, Prototype information, Home and
-  campus, Leave-home reminders, Saved data, Data source (stage S3, only when the host passed a
-  `LiveBackend`), then Prototype testing last (only in the Demo data mode).
+- Settings section order is now Appearance, Sample schedule, Prototype information, Leave-home
+  reminders, Saved data, Data source (stage S3, only when the host passed a `LiveBackend`),
+  then Prototype testing last (only in the Demo data mode). Home and campus followed
+  Prototype information until 2026-12-03; places are now set only on the Map.
 - Keep the step 0007 identifiers: `settings.remindersToggle`, `settings.reminderFailureToggle`,
   the reminder parts `<prefix>.time|title|message|disclosure|status|retry` under `reminders`
   (Settings) and `map.reminder` (Map card), `settings.storageIssue`, `settings.storageRetry`,
   `settings.storageStartOver`, `settings.storageMessage`, and `settings.storageLocation`.
   `PersistenceReminderUITests` repeats them.
+
+## Place search rules (2026-12-03)
+- The Map's From (home) and To (campus) rows open `PlaceSearchView` only while
+  `canSearchPlaces` (live backend in use and a `PlaceSearching` composed as
+  `LiveBackend.placeSearch`; the host composes `BackendPlaceSearch`). Otherwise they open the
+  coordinate editor: the Demo data mode never looks anything up.
+- Searches go only through `searchPlaces(_:for:debounce:)`, `retryPlaceSearch()`, and
+  `cancelPlaceSearch()`; a pick only through `choosePlace(_:for:)`, which ends the search and
+  calls `setPlace`. Only the result's name and coordinate are stored, so the settings file keeps
+  its keys. `placeSearch` is never stored. Requests wait `placeSearchDebounce` (350 ms, the team
+  app's value) inside their task, need `PlaceSearchQuery.minimumLength` (3) characters, are
+  ranked near the trip's other end, and are token-guarded: an answer for older text, another
+  field, or another source is dropped. `debounce: .zero` (the keyboard's Search key) sends a
+  request still in its pause at once. `dataSourceDidChange()` cancels the search.
+- Cut the query only with `PlaceSearchQuery.bounded`: at most 100 Unicode scalars, between
+  whole characters, because the backend's schema counts code points.
+- `BackendClient.places(query:near:)` is GET /places with a strictly percent-encoded query
+  (`BackendClient.url(base:path:query:)`), `lat` and `lng` both or neither. A 503
+  `search_unavailable` or a 404 without `not_found` is `PlaceSearchFailure.notSupported`, and
+  a 400 is `.refused` (neither offers Try Again); a 502 `search_unavailable` is a transient
+  server failure. Words live in `PlaceSearchText` and `MapTripBarText` and are tested. Wording
+  that mentions the search (`DataSourceWording.coordinateEntryNote`,
+  `PrototypeInfo.dataDisclosure`) takes `searchesPlaces: model.canSearchPlaces`, so a host
+  without a `PlaceSearching` never offers one.
+- The Map ignores the keyboard safe area and re-fits after the search or editor sheet closes,
+  so a camera is never fitted into the space the keyboard left; a sheet cancelled over a map
+  the user moved leaves the map where it is.
+- The Data source footer lists what is sent; with `searchesPlaces: model.canSearchPlaces` it
+  also names the place search (the typed text and the trip's other end). Keep it complete.
+- Try Again is offered for a failed search only when it can help
+  (`placeSearchCanBeRetried(after:)`): never for `PlaceSearchFailure` or a missing address.
+- Identifiers: `map.tripBar`, `map.stylePicker` (now the map style menu in the bar),
+  `placeSearch.sheet|field|status|retry|current|coordinates|useSample|cancel`, and
+  `placeSearch.result.<index>`. `LiveModeUITests` and `FixtureBackendEndToEndUITests` (both in
+  `LiveModeUITests.swift`) repeat every `placeSearch` identifier; no UI test reads
+  `map.tripBar` or `map.stylePicker` yet.
+
+## Floating tab bar rules (2026-12-03)
+- `WaitItOutRootView` keeps its `TabView` (per-tab state and navigation stacks, bound to
+  `model.selectedTab`) with the system bar hidden, and draws `FloatingTabBar` over it. Change
+  tabs only through `model.selectedTab`; do not add a second selection state or a custom
+  container that replaces the `TabView`.
+- The bar's geometry lives only in `FloatingTabBarLayout` (tested in
+  `FloatingTabBarLayoutTests`): 75% of the width within 264 to 400 points, height 58, corner
+  radius 20, indicator inset 5 with the concentric radius 15, three equal segments that are
+  also the touch targets, and the bottom placement above the home indicator. Views only place
+  what it returns. `scripts/blender/build_navigation_assets.py` reads these constants from the
+  Swift file by name, so rename or remove one only together with the script.
+- The screens keep the bar's space through `TabBarSafeArea`, which sets the tab bar controller's
+  `additionalSafeAreaInsets`. SwiftUI's `safeAreaInset` and `safeAreaPadding` on the tab content
+  or the `TabView` do not reach the screens' navigation stacks. Do not add bottom padding for
+  the bar inside a screen.
+- Keep the material: Liquid Glass (`glassEffect(.regular)`) on iOS 26 and later, the bar
+  material (`Material.bar`) before, with no shadow, gradient, or glow. Keep the glass call
+  inside `#if compiler(>=6.2)`: `#available` alone does not let Xcode 16 build it. The
+  indicator is `secondarySystemFill`; the selected tab takes the tint, the others the primary
+  color on iOS 26 and later and system gray before, as the system bar did. Its movement is
+  dropped under Reduce Motion. Icons and labels keep a fixed size, as the system bar's did.
+- Accessibility goes through `TabBarAccessibility`: one UIKit container with the tab bar trait
+  and the identifier `AccessibilityID.tabBar` ("tabBar"), holding exactly three elements
+  labeled Map, Calendar, and Settings, the selected one marked selected. The drawn buttons are
+  hidden from accessibility. UI tests find the bar through `app.floatingTabBar`
+  (`WaitItOutUXPrototypeUITests/TabBarQuery.swift`), never `app.tabBars`: XCTest lists the bar
+  as type Other.
+- The three tab elements' frames (`TabBarAccessibility.elementFrames`) must cover the whole
+  bar, ends included. A gap lets accessibility hit tests (VoiceOver, XCTest) reach the content
+  scrolled behind the bar while real taps there land on the bar.
+- Choosing the selected tab again scrolls it to the top through `TabBarLink`, as the system
+  bar did. Keep that path for taps and for VoiceOver's activate.
+- Tab icons are the `TabMap`, `TabCalendar`, and `TabSettings` template imagesets in
+  `Resources/Navigation.xcassets`, exported by the Blender script from
+  `design/navigation/WaitItOutNavigation.blend` (26 x 26 points, 1x/2x/3x, alpha only). Change
+  an icon in the script and run it again (see `design/navigation/README.md`); do not edit the
+  PNGs by hand or replace them with system symbols.
 
 ## Handoff rules (from step 0008)
 - `docs/TEAM_INTEGRATION.md` is the team handoff. Keep it in step with the real public API:
@@ -243,8 +346,9 @@ in `docs/BACKEND_INTEGRATION.md`.
   only, never a team API or a backend endpoint; the endpoints the backend adapter calls are
   listed in one place, `docs/BACKEND_INTEGRATION.md`.
 - `scripts/check_project_structure.py` also enforces the product contract (tab order, no
-  departure property, no location or calendar permission APIs, network and notification APIs
-  only in their allow-listed files, no Calculate control, no privacy strings, Swift-only
+  departure property, no calendar permission APIs, network, notification and location APIs
+  only in their allow-listed files, no Calculate control, no privacy string but the one for
+  location while the app is in use, Swift-only
   sources, the storage folder and the data mode for every application a UI test creates,
   hygiene in package tests). Keep 0 errors. The allow-lists are exact repo-relative files, and
   the checker fails when an allow-listed file is missing or when any other host or package
@@ -255,8 +359,17 @@ in `docs/BACKEND_INTEGRATION.md`.
   - the system notification center, its framework import, and the authorization request: only
     `WaitItOutUXPrototype/AppDelegate.swift` and `WaitItOutUXPrototype/SystemPushRegistrar.swift`
     (stage S3);
-  - the application singleton, and in the host any call that registers with the push
-    service: only `WaitItOutUXPrototype/SystemPushRegistrar.swift`;
+  - the application singleton: only `WaitItOutUXPrototype/SystemPushRegistrar.swift` and
+    `WaitItOutUXPrototype/SystemRadarDisplayWaker.swift`; in the host any call that registers
+    with the push service: only the first; the display's idle timer: only the second, which
+    does nothing else;
+  - the location manager and the request for location access while the app is in use: only
+    `WaitItOutUXPrototype/SystemVehicleLocator.swift`. A fixed list of other location APIs is
+    refused everywhere, that file included: access at all times, background updates, region,
+    significant-change, visit and beacon monitoring, the newer update, session and monitor
+    types, the map's own user location (shown, followed or read) and the system's location
+    button. The checker matches those names and nothing else, so when a new way to a position
+    is needed or appears in the SDK, add its name to `other_location` in the script;
   - loading the contents of a URL (`Data(contentsOf:)` and its relatives): only
     `Packages/WaitItOutUX/Sources/WaitItOutUX/Persistence/FileAccessing.swift`, for files;
   - the other ways onto the network (the Network framework, web views, `AsyncImage`, raw
@@ -267,7 +380,8 @@ in `docs/BACKEND_INTEGRATION.md`.
   `HTTPTransport` and `BackendClient`, and new notification code through `PushRegistering` and
   the model.
 - The checker also reads the host's `Info.plist` and entitlements (stage S3): no
-  `*UsageDescription` key, no `UIBackgroundModes`, `NSAppTransportSecurity` with nothing but
+  `*UsageDescription` key except `NSLocationWhenInUseUsageDescription` (a non-empty string,
+  required exactly when `SystemVehicleLocator.swift` exists), no `UIBackgroundModes`, `NSAppTransportSecurity` with nothing but
   `NSAllowsLocalNetworking`, a default server address that is https or on this machine, no
   entitlement other than `aps-environment`, and `SystemPushRegistrar.apnsEnvironment` agreeing
   with that entitlement. Every build configuration of the app target has to name both files.
@@ -462,7 +576,7 @@ in `docs/BACKEND_INTEGRATION.md`.
   `BackendConnection.resolve` (through `model.backendConnection`) for the Settings status row,
   `TripPresentationStep.resolve` (through `model.tripPresentationStep`) for the Calendar's
   notification sheet, and `DataSourceWording` / `PrototypeInfo.stepDescription(usesLiveBackend:)`
-  / `dataDisclosure(usesLiveBackend:)` for every sentence that would otherwise claim "nothing
+  / `dataDisclosure(usesLiveBackend:searchesPlaces:)` for every sentence that would otherwise claim "nothing
   leaves this device", "no network", or an in-app preview. The Demo wording is pinned byte for
   byte; do not edit it.
 - In Live mode the reminders section and the Map card show `MonitoringStatusView`; in the Demo
@@ -482,8 +596,9 @@ in `docs/BACKEND_INTEGRATION.md`.
 - The Calendar consumes `tripToPresent` on appear, on change, and when the schedule loads or
   the editor closes; it presents only while no editor session is open and clears the request
   only after the sheet is set or the trip no longer exists.
-- The Map toolbar shows `LiveDataLabel` in Live mode exactly where `DemoEstimateLabel` sits in
-  the Demo data mode; never both. Its words are "Team backend": they name where the answers
+- The Map's From and To bar (the navigation bar is hidden on the Map since 2026-12-03) shows
+  `LiveDataLabel` in Live mode exactly where `DemoEstimateLabel` sits in the Demo data mode;
+  never both. Its words are "Team backend": they name where the answers
   come from and must stay true for fixture, historical, and missing data alike, so do not
   word the label after the data's freshness.
 - A failure to register with the push service on this device goes into
@@ -520,7 +635,8 @@ in `docs/BACKEND_INTEGRATION.md`.
   third-party service.
 - The one exception is opt-in: `FixtureBackendEndToEndUITests` (in `LiveModeUITests.swift`)
   runs against the backend's fixture server on this machine and is skipped unless that server
-  answers on `127.0.0.1:3100` (`npm run serve:fixture` in `backend/`). Its two tests turn
+  answers on `127.0.0.1:3100` (`npm run serve:fixture` in `backend/`). Its two alert tests
+  (`testBackendRecommendationReachesTheMapAndTripsReachTheServer` and the closed-app test) turn
   leave-home alerts on and allow notifications, because registering and synchronizing is what
   they check, so the app registers with the system's push service as any user's would; no
   test sends anything through that service (the closed-app test's alert is put on the
@@ -547,9 +663,136 @@ in `docs/BACKEND_INTEGRATION.md`.
   `"sandbox"` for Debug and Release alike. Change both together for a distribution build (the
   checker compares them).
 - `Info.plist` is partial (`GENERATE_INFOPLIST_FILE` stays `YES`): it holds only the default
-  server address and `NSAllowsLocalNetworking`, which lets a development server on this
+  server address, the sentence the system shows when the traffic radar asks for location access
+  while the app is in use, and `NSAllowsLocalNetworking`, which lets a development server on this
   machine or the local network answer over plain http. Real deployments use https; do not add
   `NSAllowsArbitraryLoads` or exception domains.
+
+## Lighting rules (submission polish)
+- The departure signal (`DepartureSignal.make(state:now:)`) and the traffic status
+  (`TrafficStatus.make`) are pure and tested; views only place them through
+  `DepartureSignalRow` and `TrafficStatusRow` (`Design/LitIndicator.swift`). The signal presents
+  the existing forecast and is never derived from the traffic colour. `prepareLead` is 10
+  minutes (the React Native app's reminder lead). A wait or leave-later recommendation whose
+  time passed stays "prepare" until the backend says leave now; never turn green locally on a
+  backend answer. Only the Demo data mode uses the local leave-home time.
+- One tint per indicator: every lit part reads `LightingStyle.tint`, and the colours, motions,
+  periods, and glow ranges are `LightingStyle`'s table (pinned by `DepartureSignalTests`).
+  Animate brightness only (glow opacity, shadow radius) from a single flag; never animate or
+  crossfade the colour, and never swap state images for an indicator. A state change replaces
+  the animated subtree (`.id` on the style and Reduce Motion, `.transition(.identity)`, the
+  animation cleared for that change); `LitIndicatorPixelTests` checks that no yellow pixel
+  remains in a green state. Reduce Motion means no loop, steady at the top of the range.
+- Neutral (gray, still, readable words) for loading, refreshing, stale, errors, unavailable,
+  the Demo data mode's traffic, and no route. The departure signal row appears only with a
+  next trip; without one the card shows no signal row at all (there is nothing to signal).
+  Fixture traffic says "(test data)" and is never called live.
+- Traffic comes only with the route (`RouteProviding.routeAnswer(from:to:)`, defaulted for
+  implementations without traffic) and is published apart from `routeState` as `routeTraffic`
+  and `routeTrafficReceivedAt`. It is cleared with the route and shown for
+  `TrafficReading.lifetime` (10 minutes) after the device received it; the Map's existing
+  minute tick asks again through `refreshTrafficIfDue(at:)` (after a transient failure only
+  with the `DepartureRetry` backoff, after any other failure not at all until a trigger).
+  That traffic re-ask updates only the reading: the route on screen is never replaced, even
+  when the answer's geometry differs or is a fallback, so the camera never refits for traffic,
+  and the route keeps its own 30-minute foreground lifetime. Expired reads "Out of date",
+  never a promise to check again. Do not add timers. An unusable reading on the wire is `nil`,
+  never an error that costs the route.
+- Keep the identifiers `map.nextTripSignal` and `map.traffic`.
+
+## Traffic radar rules (2026-12-04)
+- `docs/TRAFFIC_RADAR.md` is the contract for the backend's `congestion` and `guidance`, the
+  SwiftUI radar and driving map, the React Native radar and the Blender art. Change a rule
+  there first, then on both platforms; its scenario table (section 7) and tracker sequences
+  (section 7.2) are run by both test suites, so a rule changed on one side fails there. The
+  driving map (section 4.8) and the reading of `guidance` (section 2.1) are iOS only.
+- Since 2026-12-04 the radar runs on the Map as a driving mode, not on a screen of its own.
+  Start in the From and To bar (`map.startTrip`) calls `model.openRadar()` and
+  `model.startRadarSimulation()` (which does nothing outside the Demo data mode); End
+  (`driving.endTrip`) calls `model.closeRadar()`. The former full-screen radar,
+  `TrafficRadarScreen`, is now the trip's scan sheet, opened by the bar's Scan button
+  (`driving.scan`). It neither opens nor closes the radar and owns no clock; it dismisses
+  itself when the trip ends under it.
+- Turns come only from the routing service's `guidance` (or the simulated drive's authored
+  steps). Never derive a turn from the geometry. Any step that cannot be read makes the whole
+  guidance `nil` (`BackendRouteProvider.guidance(from:geometry:)`); never drop one step and
+  show the rest. Guidance is read whatever `fallback` says. Without it, or with no step left
+  to show, the banner says "Follow the route".
+- The driving map highlights traffic only from the vehicle forward and only with known
+  traffic: green where the scan is confirmed clear, yellow and red over the zones the lamp rule
+  shows, the usual accent colour everywhere else ahead, gray behind. Unknown traffic draws no
+  highlight. Draw highlights only on the radar's own route (`DrivingPresentation.route`),
+  never on another answer's line.
+- The backend decides what is congested; the device decides only where the vehicle is and what
+  is in range. Never compute a severity on the device, and never show unknown as clear: a
+  missing, unreadable, fallback or out-of-date answer lights no lamp and says why in words.
+  An unreadable zone makes the whole answer "not reported"; never drop one zone and draw the
+  rest.
+- The engine in `Radar/` is pure (`RadarRoute`, `VehicleTracker`, `RadarTraffic`,
+  `RadarReading`, `RadarScene`, `RadarRange`, `RadarAnnouncer`, `RadarText`,
+  `RadarPresentation`, and for the driving map `RouteGuidance`, `DrivingHighlights`,
+  `DrivingLight`, `DrivingDirections` (`DrivingInstruction`), `DrivingArrival` and
+  `DrivingPresentation` (`DrivingCamera`)) and takes every time as an argument. The model's
+  part is `Radar/WaitItOutModel+Radar.swift`, which builds `model.drivingPresentation` with
+  `model.radarPresentation` on every radar update. Views read only those two and call the
+  model's entry points. Geometry, zones and directions always come from the same answer (one
+  snapshot).
+- The radar's clock is the one documented exception to "do not add timers": a `Task` loop in
+  `Screens/Map/Driving/RadarClock.swift` (`RadarClock.run`), which `WaitItOutRootView` runs
+  above the tabs in a `.task` keyed on the kind of session and the app's activity, so a trip
+  keeps running while another tab is shown. It calls `model.radarTick(at:)` once a second
+  (ten times a second for the simulated drive) and ends when the trip ends or the app is no
+  longer active. Do not move it into a tab's screen: a hidden tab's tasks are cancelled. The scan
+  sheet has no clock. Do not add another loop, and never a `Timer`.
+- Requests: the radar reuses the Map's route request. Starting a trip asks only when the last
+  request is 5 minutes old; during the trip it asks every 5 minutes, sooner only after a
+  passing failure (1 minute, then 2). Never ask per fix, per tick or per mile. The vehicle's
+  position is never put in a request.
+- Location, speech and the display: the package names no system API for them. The host's
+  adapters are `SystemVehicleLocator` (`VehicleLocating`), `SystemRadarSpeaker`
+  (`RadarSpeaking`) and `SystemRadarDisplayWaker` (`RadarDisplayWaking`), each allowed by
+  exact file in `scripts/check_project_structure.py`. Location is asked for only when a trip
+  starts in Live mode, while the app is in use, and released when it ends. With only
+  approximate location no position is read.
+- The traffic lights are Blender housings with one lens image tinted in code: the horizontal
+  one on the scan sheet (`RadarTrafficLight`) and the compact vertical one on the driving map
+  (`DrivingTrafficLight`, housing `RadarLightHousingCompact`), both placed by
+  `RadarLightLayout` and coloured by `RadarPalette`. This is not the departure
+  signal: the "never swap state images" rule of the lighting section holds here as well,
+  because no image exists per state. Exactly one lamp is lit for known traffic and none for
+  unknown; a lamp change fades over 0.35 seconds; nothing flashes, sweeps or loops; Reduce
+  Motion applies every change at once. Never bake text, a distance, a route or a state into
+  an asset, and never edit an exported PNG by hand: change
+  `scripts/blender/build_radar_assets.py` and run it.
+- The scope shows a new picture at once when there was none, the route or the kind of session
+  changed, or the progress jumped more than 0.25 mile (`RadarPresentation.replacesPicture`);
+  otherwise it moves linearly between updates.
+- The simulated drive is the Demo data mode's radar. Start begins it moving in every build. Its
+  controls (`RadarSimulationPanel`, on the scan sheet) exist only inside `#if DEBUG`; a
+  Release build has no controls. Everything simulated or from the fixture says so: on the
+  driving map in the bottom bar's label (`driving.dataLabel`: "Simulated traffic" or "Test
+  traffic data"), and on the scan sheet in the line pinned under the header
+  (`radar.dataLabel`), which must stay outside every scroll view, and in the source note.
+- The driving map's banner, light card and bottom bar cap Dynamic Type at
+  `DrivingLayout.largestTextSize` (`.accessibility1`), so they do not cover the road; keep
+  every word in their accessibility labels. The simulated drive's camera moves without
+  animation (ten updates a second); a real drive's glides over one second; Reduce Motion
+  moves it at once.
+- The range and the voice switch change only while the vehicle is stopped; never require a
+  touch while driving. Voice alerts are off by default, once per zone and phase, 30 seconds
+  apart, and dropped (not queued) inside that gap.
+- Wording: the radar reports congestion a traffic service reported for the route. Never
+  write that it detects vehicles, obstacles or hazards, avoids collisions or keeps anyone
+  safe.
+- Keep the identifiers `map.startTrip` (it replaced `map.openRadar`), the driving map's
+  `driving.banner`, `driving.banner.distance`, `driving.banner.text`, `driving.light`,
+  `driving.light.title`, `driving.light.status`, `driving.light.reason`, `driving.dataLabel`,
+  `driving.bar`, `driving.arrival`, `driving.remaining`, `driving.scan`, `driving.endTrip`,
+  `driving.recenter` and `driving.vehicle`, and the scan sheet's `radar.screen`,
+  `radar.close`, `radar.appTitle`, `radar.dataLabel`, `radar.light`, `radar.reading`,
+  `radar.heading`, `radar.title`, `radar.distance`, `radar.detail`, `radar.rangeLabel`,
+  `radar.sourceNote`, `radar.scope`, `radar.rangePicker`, `radar.rangeLockNote`,
+  `radar.voiceToggle` and `radar.sim.*`. `TrafficRadarUITests` uses them by string.
 
 ## Reporting rules
 - This repository may be worked on from a Linux host without Xcode. Record `xcodebuild`

@@ -37,7 +37,7 @@ const angleDiff = (a: number, b: number): number => {
 };
 
 /** Distance in meters from the start of the path to each of its points. */
-function cumulativeDistances(points: Point[]): number[] {
+export function cumulativeDistances(points: Point[]): number[] {
   const distances = [0];
   for (let i = 1; i < points.length; i++) {
     distances.push(

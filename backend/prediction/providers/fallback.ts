@@ -64,6 +64,11 @@ export class FallbackBaselineProvider implements BaselineProvider {
 /**
  * Paths from the primary service, or from the fallback when it fails. A path
  * the fallback produced is marked `fallback: true`.
+ *
+ * The primary's path is passed on as it is, congestion and all. A fallback
+ * path never carries congestion: it is the fallback's own answer, so nothing
+ * of the primary's can be in it, and whatever the fallback itself said is
+ * set to null, because a fallback route's traffic is unknown to a client.
  */
 export class FallbackPathProvider implements RoutePathProvider {
   constructor(
@@ -75,7 +80,10 @@ export class FallbackPathProvider implements RoutePathProvider {
   getPath(route: Route): Promise<RoutePath> {
     return withFallback(
       () => this.primary.getPath(route),
-      async () => viaFallback(await this.fallback.getPath(route)),
+      async () => ({
+        ...viaFallback(await this.fallback.getPath(route)),
+        congestion: null,
+      }),
       this.onFallback,
     );
   }

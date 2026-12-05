@@ -81,6 +81,16 @@ export class CompositePlaceSearch implements PlaceSearch {
         }
       }
     }
-    return merged;
+    // One source may know a place is not local when another does not.
+    const chains = lists.flat().filter(place => place.local === false);
+    return merged.map(place =>
+      place.local &&
+      chains.some(
+        chain =>
+          samePlace(place, chain) && similarNames(place.name, chain.name),
+      )
+        ? { ...place, local: false }
+        : place,
+    );
   }
 }

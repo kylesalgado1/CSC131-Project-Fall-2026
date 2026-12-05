@@ -303,19 +303,24 @@ function decisionFor(
 type Step = (d: Decision) => Verdict | undefined;
 
 /**
- * The best slot among a pool worth waiting for. An Arrive by goal with no
- * deadline to check against trades time saved against arriving later. With a
- * deadline, or for least driving, the goal is just the most time saved,
- * among departures that still arrive in time.
+ * The best slot among a pool worth waiting for. Balance weighs arriving
+ * later against driving less. Arrive by weighs delay more heavily when the
+ * user has not entered a deadline.
  */
 function bestOf(
   d: Decision,
   pool: SlotPrediction[],
 ): SlotPrediction | undefined {
-  const weighsDelay = d.preferences.goal === 'arrive_by' && !d.deadline;
+  const goal = d.preferences.goal;
+  const delayWeight =
+    goal === 'balance'
+      ? ARRIVAL_DELAY_WEIGHT / 2
+      : goal === 'arrive_by' && !d.deadline
+      ? ARRIVAL_DELAY_WEIGHT
+      : 0;
   const score = (slot: SlotPrediction) => {
     const { saved, delay } = d.timing(slot);
-    return weighsDelay ? saved - ARRIVAL_DELAY_WEIGHT * delay : saved;
+    return saved - delayWeight * delay;
   };
   const worthWaiting = (slot: SlotPrediction) => {
     const { saved } = d.timing(slot);
@@ -394,21 +399,30 @@ const deadlineTooFar: Step = d => {
 
 /**
  * A deadline beyond the usual forecast is a question of when to leave, not
- * whether to wait a little, so the answer is a departure time, however far
- * off. The wait limit does not apply; the leave-by time still does.
+ * whether to wait a little. Recommend a departure within the user's
+ * maximum wait and leave-by limits.
  *
  * The Arrive by goal is about arriving just in time, so it is answered the
  * same way when the deadline is inside the forecast: leave as late as still
  * arrives with a little room to spare, rather than as early as possible.
  */
 const plannedDeparture: Step = d => {
-  const { now, deadline, leaveNow, latest, leaveBy, minSavingsMinutes } = d;
+  const {
+    now,
+    deadline,
+    leaveNow,
+    latest,
+    leaveBy,
+    maxWaitMinutes,
+    minSavingsMinutes,
+  } = d;
   const goal = d.preferences.goal;
   const far = deadline && minutesBetween(d.start, deadline) > HORIZON_MINUTES;
   if (
     !deadline ||
     !latest ||
     !d.arrivesInTime(leaveNow) ||
+    goal === 'balance' ||
     (!far && goal !== 'arrive_by')
   ) {
     return undefined;
@@ -416,7 +430,21 @@ const plannedDeparture: Step = d => {
   const early = d.slots
     .slice(1)
     .filter(s => minutesBetween(s.arriveAt, deadline) >= PLAN_BUFFER_MINUTES);
-  const options = early.filter(d.departsInTime);
+  const beforeLeaveBy = early.filter(d.departsInTime);
+  const options = beforeLeaveBy.filter(d.withinMaxWait);
+  const capApplies =
+    maxWaitMinutes !== undefined &&
+    goal === 'arrive_by' &&
+    options.length < beforeLeaveBy.length;
+  if (capApplies && options.length === 0) {
+    return d.verdict(
+      leaveNow,
+      `No later forecast fits your ${plural(
+        maxWaitMinutes,
+        'minute',
+      )} maximum wait, so leave ${d.when}.`,
+    );
+  }
   const planned = planFor(options, leaveNow, minSavingsMinutes, goal);
 
   if (planned) {
@@ -424,6 +452,7 @@ const plannedDeparture: Step = d => {
     const room = minutesBetween(planned.arriveAt, deadline);
     const held =
       leaveBy &&
+      !capApplies &&
       goal !== 'minimize_time' &&
       planned !== early[early.length - 1];
     const reason =
@@ -437,7 +466,11 @@ const plannedDeparture: Step = d => {
             d.delayed ? `at ${clock(planned.departAt)}` : `in ${duration(wait)}`
           } ` +
           `still gets you there with ${duration(room)} to spare.` +
-          (held ? ' That is as late as your leave-by time allows.' : '');
+          (capApplies
+            ? ' That is the latest forecast within your maximum wait.'
+            : held
+            ? ' That is as late as your leave-by time allows.'
+            : '');
     return d.verdict(planned, reason, { action: 'leave_later' });
   }
 
@@ -526,6 +559,9 @@ const steadyTraffic: Step = d => {
   const window = leaveWindow(d);
   if (
     !window ||
+    (d.preferences.goal === 'balance' &&
+      d.deadline &&
+      minutesBetween(d.start, d.deadline) <= HORIZON_MINUTES) ||
     window.slack < NO_RUSH_SLACK_MINUTES ||
     window.heavierLater >= d.minSavingsMinutes
   ) {

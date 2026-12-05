@@ -16,7 +16,7 @@ final class LaunchNavigationUITests: XCTestCase {
     }
 
     func testTabBarShowsMapCalendarSettingsInOrder() throws {
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.floatingTabBar
         XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
         let buttons = tabBar.buttons
         XCTAssertEqual(buttons.count, 3)
@@ -26,8 +26,30 @@ final class LaunchNavigationUITests: XCTestCase {
         XCTAssertTrue(buttons.element(boundBy: 0).isSelected, "Map is the initial tab")
     }
 
+    func testTappingTheSelectedTabScrollsItToTheTop() throws {
+        let tabBar = app.floatingTabBar
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
+        tabBar.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        let load = app.buttons["settings.loadSamplesButton"]
+        XCTAssertTrue(load.waitForExistence(timeout: 10), "Settings opens at its top")
+
+        var swipes = 0
+        while load.exists && load.isHittable, swipes < 6 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertFalse(load.exists && load.isHittable, "Settings scrolled away from its top")
+
+        // As with the system tab bar, choosing the selected tab again scrolls it to the top and
+        // keeps it selected.
+        tabBar.buttons["Settings"].tap()
+        wait(for: [expectation(for: NSPredicate(format: "exists == true AND hittable == true"), evaluatedWith: load)], timeout: 10)
+        XCTAssertTrue(tabBar.buttons["Settings"].isSelected)
+    }
+
     func testEachTabShowsItsContent() throws {
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.floatingTabBar
         XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
 
         XCTAssertTrue(app.staticTexts["map.demoStatus"].waitForExistence(timeout: 10))
@@ -53,7 +75,7 @@ final class LaunchNavigationUITests: XCTestCase {
     }
 
     func testCalendarWeekSelectionSurvivesTabSwitch() throws {
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.floatingTabBar
         XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
         tabBar.buttons["Calendar"].tap()
 
@@ -87,7 +109,7 @@ final class LaunchNavigationUITests: XCTestCase {
     }
 
     func testSampleScheduleLoadsOnlyFromSettingsAndShowsOnCalendar() throws {
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.floatingTabBar
         XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
 
         tabBar.buttons["Calendar"].tap()
@@ -131,7 +153,7 @@ final class LaunchNavigationUITests: XCTestCase {
     }
 
     func testTappingABlockShowsDetailsWithEditAndDelete() throws {
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.floatingTabBar
         XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
         tabBar.buttons["Settings"].tap()
         let load = app.buttons["settings.loadSamplesButton"]

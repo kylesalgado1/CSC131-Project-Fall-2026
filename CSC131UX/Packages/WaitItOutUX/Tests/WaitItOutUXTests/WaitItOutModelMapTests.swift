@@ -241,11 +241,13 @@ final class WaitItOutModelMapTests: XCTestCase {
         XCTAssertEqual(model.places.home, home)
         XCTAssertFalse(model.isSamplePlace(.home))
         XCTAssertTrue(model.isSamplePlace(.campus))
+        XCTAssertEqual(model.placesSummary, "Your own home, sample campus", "One changed place is not reported as both")
         XCTAssertTrue(model.departures.values.allSatisfy { $0.request.origin == home })
         XCTAssertEqual(model.draftDeparture?.request.origin, home, "The editor's preview follows the new home")
 
         let campus = try CommutePlace(name: "Test campus", coordinate: GeoCoordinate(latitude: 38.7, longitude: -121.3))
         model.setPlace(campus, for: .campus)
+        XCTAssertEqual(model.placesSummary, "Your own places")
         let stored = try XCTUnwrap(model.activities.first)
         XCTAssertEqual(stored.destination.name, SampleLocation.demoCampus.name, "Storage is not rewritten")
         XCTAssertEqual(model.resolvedDestination(stored.destination).name, "Test campus")
@@ -254,8 +256,11 @@ final class WaitItOutModelMapTests: XCTestCase {
         await model.waitForDepartures()
         XCTAssertEqual(try leaveHome(model), pacific(2026, 11, 2, 7, 15), "The test provider ignores distance")
 
+        model.setPlace(model.samplePlaces.home, for: .home)
+        XCTAssertEqual(model.placesSummary, "Sample home, your own campus", "Use Sample Home puts back only the home")
         model.resetPlacesToSample()
         XCTAssertTrue(model.usesSamplePlaces)
+        XCTAssertEqual(model.placesSummary, "Sample locations")
         XCTAssertTrue(model.departures.values.allSatisfy { $0.request.origin == CommutePlaces.sample.home })
         model.cancelDraft()
     }

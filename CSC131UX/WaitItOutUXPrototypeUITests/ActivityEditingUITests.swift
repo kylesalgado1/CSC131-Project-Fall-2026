@@ -183,14 +183,14 @@ final class ActivityEditingUITests: XCTestCase {
     // MARK: - Navigation helpers
 
     private func openCalendar() {
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.floatingTabBar
         XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
         tabBar.buttons["Calendar"].tap()
         XCTAssertTrue(timeGrid().waitForExistence(timeout: 10), "The time grid shows even with nothing stored")
     }
 
     private func loadSamples() {
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.floatingTabBar
         XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
         tabBar.buttons["Settings"].tap()
         let load = app.buttons["settings.loadSamplesButton"]

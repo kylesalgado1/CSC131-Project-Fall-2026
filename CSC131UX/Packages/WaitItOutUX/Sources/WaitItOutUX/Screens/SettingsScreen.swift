@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// Settings tab. Holds the working appearance control, the explicit sample-schedule actions,
-/// the prototype information area, home and campus (step 0006), leave-home reminders and
-/// saved data (step 0007), and the grouped Prototype testing section: the deterministic
+/// the prototype information area, leave-home reminders and saved data (step 0007), and the
+/// grouped Prototype testing section: the deterministic
 /// estimate scenarios (step 0006), the labeled test commute duration (step 0005), and the
 /// reminder failure simulation (step 0007). Controls for features that do not exist yet are absent.
+/// Home and campus are not set here: since 2026-12-03 both are chosen from the From and To bar
+/// at the top of the Map.
 ///
 /// When the host supplies a live backend (stage S3) a "Data source" section follows Saved data:
 /// the Live or Demo choice, the server address, where the connection stands, and what is sent.
@@ -31,8 +33,6 @@ public struct SettingsScreen: View {
     /// Current instant from the injected clock, refreshed at each whole minute while the tab is
     /// on screen and the host supplied a live backend. `nil` until the first tick.
     @State private var now: Date?
-    /// The place being edited in the place editor sheet, or `nil`.
-    @State private var editingPlace: PlaceRole?
     /// Confirmation for "Keep a Copy and Start Over" (step 0007).
     @State private var isConfirmingStartOver = false
 
@@ -66,9 +66,6 @@ public struct SettingsScreen: View {
                 prototypeInfoSection
                 // New sections go below, so the sections above keep their positions from
                 // earlier steps (the launch UI tests read them without scrolling).
-                PlacesSettingsSection(model: model) { role in
-                    editingPlace = role
-                }
                 remindersSection
                 savedDataSection
                 if model.hasLiveBackend {
@@ -79,9 +76,6 @@ public struct SettingsScreen: View {
                 }
             }
             .navigationTitle("Settings")
-            .sheet(item: $editingPlace) { role in
-                PlaceEditorView(model: model, role: role)
-            }
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -247,7 +241,9 @@ public struct SettingsScreen: View {
                 usesLiveBackend: model.usesLiveBackend,
                 remindersEnabled: model.remindersEnabled,
                 monitorsTrips: model.usesTripMonitoring,
-                hasDefaultAddress: model.defaultBackendURL != nil
+                hasDefaultAddress: model.defaultBackendURL != nil,
+                searchesPlaces: model.canSearchPlaces,
+                locatesVehicle: model.radarLocatesVehicle
             ))
         }
     }
@@ -591,7 +587,7 @@ public struct SettingsScreen: View {
             LabeledContent("App", value: model.prototypeInfo.appName)
             LabeledContent("Version", value: "\(model.prototypeInfo.version) (\(model.prototypeInfo.build))")
             LabeledContent("Feature package", value: model.prototypeInfo.packageName)
-            LabeledContent("Home and campus", value: model.usesSamplePlaces ? "Sample locations" : "Set in Settings")
+            LabeledContent("Home and campus", value: model.placesSummary)
             LabeledContent("Campus time zone", value: model.campusTimeZone.identifier)
             LabeledContent("Commute estimates", value: commuteSourceSummary)
             Text(model.prototypeInfo.stepDescription(usesLiveBackend: model.usesLiveBackend))
@@ -601,7 +597,7 @@ public struct SettingsScreen: View {
                 if !model.usesLiveBackend {
                     DemoBadge()
                 }
-                Text(model.prototypeInfo.dataDisclosure(usesLiveBackend: model.usesLiveBackend))
+                Text(model.prototypeInfo.dataDisclosure(usesLiveBackend: model.usesLiveBackend, searchesPlaces: model.canSearchPlaces, locatesVehicle: model.radarLocatesVehicle))
                     .font(.footnote)
             }
         } header: {

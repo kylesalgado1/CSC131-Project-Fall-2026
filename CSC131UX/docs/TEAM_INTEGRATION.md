@@ -47,7 +47,7 @@ scheme that lists them as testables, with an iOS simulator destination.
 | Language mode | Swift 5 | Package default for tools 5.9 |
 | Apple frameworks used | SwiftUI, Observation, MapKit, CoreLocation (coordinate types only), CoreGraphics (`CGFloat` geometry in the pure `Calendar/` layout code), Foundation, `os` (`OSAllocatedUnfairLock`), Accessibility, Security (the Keychain credential store), CryptoKit (a digest of the trips last sent), UIKit (only `UIApplication.openSettingsURLString` for the "Open Settings" button) | `import` lines in the sources |
 | Third-party dependencies | None | `Package.swift` |
-| Permissions requested | The package itself asks for nothing and names no notification API. With a `LiveBackend` in Live mode it asks the host's `PushRegistering` adapter for notification permission, only when the user turns leave-home reminders on or taps Allow Notifications. No location or calendar permission, and no privacy usage strings | Checked by `scripts/check_project_structure.py` |
+| Permissions requested | The package itself asks for nothing and names no notification API. With a `LiveBackend` in Live mode it asks the host's `PushRegistering` adapter for notification permission, only when the user turns leave-home reminders on or taps Allow Notifications. With a `VehicleLocating` adapter composed (the host's `SystemVehicleLocator`), opening the traffic radar in Live mode asks for location access while the app is in use, and the host's Info.plist carries the one usage string for it; the position stays on the device. An access given once that has run out is asked for again when the app is active with the radar still open, and access to an approximate location only is said in words ("Precise Location is off for this app"). With a `RadarDisplayWaking` adapter composed (the host's `SystemRadarDisplayWaker`, in both data modes), the display is kept awake while the radar is open and the app is active; that needs no permission. No calendar permission | Checked by `scripts/check_project_structure.py` |
 | Host capabilities for Live mode | Push Notifications (the `aps-environment` entitlement), outgoing network access to the backend (https, or plain http only on the local network through `NSAllowsLocalNetworking`), the Keychain. No background mode | The host's entitlements and Info.plist; see [`BACKEND_INTEGRATION.md`](BACKEND_INTEGRATION.md) |
 
 An app whose deployment target is below iOS 17 cannot link the package as it is; the package
@@ -64,8 +64,10 @@ WaitItOutRootView(model: model)   // model: WaitItOutModel, created once (sectio
 ```
 
 `WaitItOutRootView` is a `TabView` with exactly three tabs in the product order, Map,
-Calendar, Settings (`PrototypeTab.displayOrder`), bound to `model.selectedTab`. It also does the
-lifecycle work for the feature:
+Calendar, Settings (`PrototypeTab.displayOrder`), bound to `model.selectedTab`. Since
+2026-12-03 it hides the system tab bar and draws its own floating bar over the tabs
+(`FloatingTabBar`, internal to the package); the screens keep that bar's space through their
+bottom safe area. It also does the lifecycle work for the feature:
 
 - `.task`: `await model.loadStoredState()`, which loads the stored settings and then the
   stored schedule exactly once even when a notification response asks for the same load at
@@ -80,7 +82,8 @@ Use it when the feature can own a whole scene or a full-screen destination of th
 
 `MapScreen(model:)`, `CalendarScreen(model:)`, and `SettingsScreen(model:)` are public since
 step 0008. Each brings its own `NavigationStack`, so give each one a tab of the team's existing
-`TabView` rather than pushing it onto another navigation stack. When the screens are used
+`TabView` rather than pushing it onto another navigation stack. Used this way the screens sit
+in the team's own tab bar; the floating bar belongs to `WaitItOutRootView` only. When the screens are used
 without `WaitItOutRootView`, the team's root view takes over the root view's three duties:
 
 ```swift
@@ -94,8 +97,8 @@ without `WaitItOutRootView`, the team's root view takes over the root view's thr
 ```
 
 The feature switches tabs by setting `model.selectedTab`: the Map's "Add Activity"
-(`startCalendarSetup()`) and "Open Calendar" go to `.calendar`, and the Map's and Calendar's
-"Edit in Settings" / "Open Settings" go to `.settings`. Bind the team's tab selection to it,
+(`startCalendarSetup()`) and "Open Calendar" go to `.calendar`, and the Calendar's "Open
+Settings" goes to `.settings`. Bind the team's tab selection to it,
 for example with a `Binding` whose getter and setter translate between the team's own tab
 value and `PrototypeTab`, so those buttons keep working. If the team does not show the
 Settings screen, provide the same settings elsewhere (see section 9) and expect those buttons
@@ -135,9 +138,10 @@ What the model owns, and how it changes:
 | State | Meaning | Changed only through |
 | --- | --- | --- |
 | `activities`, `activitiesStatus`, `activityStorageIssue` | The schedule exactly as the repository last returned it | `loadActivities()`, `saveActivity(_:)`, `deleteActivity(id:)`, `saveDraft()`, `deleteDraftActivity()`, the sample actions, `retryLoadingStorage()`, `setAsideUnreadableStorage()` |
-| `preferences`, `preferencesStatus`, `preferencesStorageIssue` | `UserPreferences`: appearance, places, reminder wish, prototype test values | `loadPreferences()` and the setters (`setAppearance`, `applyPlaceInput`, `setPlace`, `resetPlacesToSample`, `setRemindersEnabled`, `setTestCommuteDuration`, `setTestCommuteScenario`, ...) |
+| `preferences`, `preferencesStatus`, `preferencesStorageIssue` | `UserPreferences`: appearance, places, reminder wish, prototype test values | `loadPreferences()` and the setters (`setAppearance`, `applyPlaceInput`, `setPlace`, `choosePlace`, `resetPlacesToSample`, `setRemindersEnabled`, `setTestCommuteDuration`, `setTestCommuteScenario`, ...) |
 | `editSession` | The one pending `ActivityDraft` (create, edit, or calendar adjustment) | `beginNewActivity()`, `beginNewActivity(spanning:)`, `beginEditing(activityID:)`, `beginAdjusting(activityID:)`, `updateDraft`, `replaceDraft`, `saveDraft()`, `cancelDraft()`, `deleteDraftActivity()` |
 | `departures`, `draftDeparture` | Leave-home calculations for the saved occurrences of the next 7 days and for the draft | `refreshDepartures()`, `retryDepartures()`, and internally on every reload, draft change, and settings change |
+| `placeSearch` | The Map's From or To place search (Live mode with a `PlaceSearching`): idle, searching (with the earlier answer's places), results, or failed with or without Try Again. Never stored | `searchPlaces(_:for:debounce:)`, `retryPlaceSearch()`, `cancelPlaceSearch()`, `choosePlace(_:for:)`, and internally on a data-source change |
 | `routeState` | What the Map draws between home and campus: the schematic line, or a driving route a `RouteProviding` supplied (stage S1) | Internally after the settings load, a place change, a data-source change, and in the foreground |
 | `reminderSync`, `reminderPreviews`, `reminderPlan` | What the reminder adapter holds and what should exist | Reconciliation after every change, `retryReminders()`, `appDidBecomeActive()` |
 | `selectedTab`, `visibleWeek`, `selectedDay`, `calendarScrollHour` | Navigation state that survives tab switches | `selectedTab` and `calendarScrollHour` directly; week and day through `showPreviousWeek()`, `showNextWeek()`, `showCurrentWeek()`, `selectDay(_:)`, `selectDay(at:)` |
@@ -167,7 +171,7 @@ writes the equivalent in its own app, choosing an implementation for each bounda
 | Settings | `PreferencesStoring` | `FilePreferencesStore` on `preferences.json` | An adapter over the team's settings storage (section 7) |
 | File I/O for the JSON stores | `FileAccessing` | `LocalFileAccess()` | Nothing, unless the JSON stores are kept |
 | Commute estimates | `CommuteEstimating` | `TestCommuteProvider` (labeled TEST DATA) | A provider over the team's routing or travel-time service (section 6) |
-| Live backend (stage S1) | `LiveBackend`: a `CommuteEstimating`, an optional `RouteProviding`, an optional `TripMonitoring`, and the `BackendConfiguration` | `BackendCommuteProvider` and `BackendRouteProvider` on one `BackendClient` with `URLSessionTransport` (stage S3), unless the launch asks for the standalone demo | The same, or the team's own implementations of the protocols |
+| Live backend (stage S1) | `LiveBackend`: a `CommuteEstimating`, an optional `RouteProviding`, an optional `PlaceSearching` (the Map's From and To search), an optional `TripMonitoring`, and the `BackendConfiguration` | `BackendCommuteProvider`, `BackendRouteProvider`, and `BackendPlaceSearch` on one `BackendClient` with `URLSessionTransport` (stage S3), unless the launch asks for the standalone demo | The same, or the team's own implementations of the protocols |
 | Trip monitoring (stage S2) | `TripMonitoring` (and `MonitoredTripSource` for the commute provider) | One `BackendSession(client:credentials:push:clock:)` passed both as `LiveBackend.tripMonitor` and as `BackendCommuteProvider`'s `monitoredTrips` | The same, or the team's own implementation. Besides `synchronize`, `refresh`, `refreshTrip`, `markDeparted`, and `unregister(from:)` it implements `withdrawTrips()` (an empty set under the credential it already has; it must never register a device) and may implement `serversLeftBehind()` (other servers it still holds a credential for; the default is none) |
 | Device credential (stage S2) | `CredentialStoring` | `KeychainCredentialStore()` | The same, or a store over the team's secure storage. `load`, `save`, `clear`, and `origins()`, which lists every server origin that still has a credential |
 | Notification permission and push registration (stage S2) | `PushRegistering` | `SystemPushRegistrar` in the host: the system notification center and the application's remote-notification registration | The same adapter in the team's host, with `apnsEnvironment` matching the team's signed push entitlement |
@@ -212,6 +216,7 @@ let session = BackendSession(client: client, credentials: KeychainCredentialStor
 let live = LiveBackend(
     commuteEstimator: BackendCommuteProvider(client: client, clock: clock, monitoredTrips: session),
     routeProvider: BackendRouteProvider(client: client),
+    placeSearch: BackendPlaceSearch(client: client),  // nil: the From and To rows open the coordinate editor
     tripMonitor: session,            // the same session, on purpose
     configuration: configuration
 )
@@ -286,8 +291,14 @@ labeled "Schematic line, not a route". Since stage S1 there is a route boundary:
 ```swift
 public protocol RouteProviding: Sendable {
     func route(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteGeometry
+    // Defaulted: the plain route with no traffic reading.
+    func routeAnswer(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteAnswer
 }
 ```
+
+`routeAnswer(from:to:)` adds an optional `TrafficReading` to the route. The model asks through it
+and publishes the reading as `routeTraffic` (with `routeTrafficReceivedAt`) apart from
+`routeState`; an implementation without traffic needs only `route(from:to:)`.
 
 Pass an implementation as `LiveBackend.routeProvider` (the package's is `BackendRouteProvider`).
 The model asks it for home to campus and publishes `routeState`; only `.route(RouteGeometry)`
@@ -297,6 +308,36 @@ the Demo data mode the dashed line and every schematic label stay, so a straight
 presented as a route. The cards and the leave-home rows need no change. Turn-by-turn navigation is out of scope; to hand a trip to the
 team's navigation, read `NextTrip.occurrence` and `model.places` and call the team's own
 navigation from a new button.
+
+### The traffic radar
+
+The radar runs on the Map as the driving map (contract section 4.8). The Map's Start button
+(`map.startTrip`, shown when `model.radarAvailability.canOpen`) calls `model.openRadar()`, and
+in the Demo data mode also starts the simulated drive; the same map then shows the turn banner,
+the traffic highlights along the route, the small vertical traffic light and the arrival bar,
+all read from `model.drivingPresentation`. End calls `model.closeRadar()`. The radar's clock,
+which calls `model.radarTick(at:)`, is run by `WaitItOutRootView` above the tabs, so a trip keeps
+running while another tab is shown. `RadarClock` is internal to the package: a team that shows
+`MapScreen` without `WaitItOutRootView` gets no driving clock until the package makes one
+public, so host the root view.
+`TrafficRadarScreen(model:)` is now the trip's scan details, opened as a sheet from the driving
+bar's Scan button; it neither opens nor closes the radar and runs no clock. The rules are in
+[`TRAFFIC_RADAR.md`](TRAFFIC_RADAR.md).
+
+What the host supplies, all optional and all through `LiveBackend` (or the model's
+initializer):
+
+| Boundary | The prototype's adapter | Without it |
+| --- | --- | --- |
+| `RouteProviding.routeAnswer(from:to:)` returning `RouteAnswer.congestion` | `BackendRouteProvider` | The radar cannot open in Live mode |
+| `VehicleLocating` | `SystemVehicleLocator` (when-in-use location, only while the radar is open) | The radar cannot open in Live mode, and every sentence about location keeps saying none is used |
+| `RadarSpeaking` | `SystemRadarSpeaker` | The voice switch is not offered |
+| `RadarDisplayWaking` | `SystemRadarDisplayWaker` | The display dims and locks on its own timer during a drive |
+
+The host's `Info.plist` needs `NSLocationWhenInUseUsageDescription`. Preferences gained two
+optional members, `radarRangePreference` and `radarVoiceAlerts`, written only when they differ
+from the defaults (Automatic, off). In the Demo data mode the radar is a simulated drive and
+needs none of the adapters above except, optionally, the display one.
 
 ## 7. Activities and settings storage
 
@@ -329,7 +370,7 @@ Field mapping for `Activity` (what the adapter must produce and accept):
 | `title` | `String` | Nonempty after trimming. |
 | `start`, `end` | `Date` | The first occurrence. End after start, at most 24 hours long; overnight is allowed. |
 | `idealArrival` | `Date` | At or before `start`, at most 24 hours before it. Already includes study, parking, and buffer time. |
-| `destination` | `Destination` (`id`, `name`, `coordinate`) | Use the campus id (`sampleCampus.destinationID`) for campus activities: they then resolve to the campus set in Settings through `resolvedDestination(_:)`. |
+| `destination` | `Destination` (`id`, `name`, `coordinate`) | Use the campus id (`sampleCampus.destinationID`) for campus activities: they then resolve to the campus set on the Map through `resolvedDestination(_:)`. |
 | `timeZoneIdentifier` | `String` | The zone whose wall clock the schedule follows; repeats keep the wall-clock start in this zone across daylight-saving changes. |
 | `repeatWeekdays` | `Set<Weekday>?` | `nil` for one-time. When present: nonempty and containing the weekday of `start`. Weekly only; no end date and no per-occurrence exceptions. |
 | `source` | `ActivitySource` | `.user` for everything from the team app. `.sample` is reserved for the prototype's sample schedule. |
@@ -485,7 +526,7 @@ the delivery sentence, the lines under it, and which of Try Again, Allow Notific
 Open Settings are offered) drawn by `MonitoringStatusView` in the Settings reminders section
 and on the Map card; `model.backendConnection` (a `BackendConnection`) for the Settings "Data
 source" status row; `DataSourceWording` and `PrototypeInfo.stepDescription(usesLiveBackend:)` /
-`dataDisclosure(usesLiveBackend:)` for the sentences that differ between the data modes; and
+`dataDisclosure(usesLiveBackend:searchesPlaces:)` for the sentences that differ between the data modes; and
 `TripDepartedControl` for "I've Left" in the Calendar details and on the Map card. They act
 through `setRemindersEnabled(_:)`, `requestNotificationPermission()`, `retryReminders()` (which
 is `retryMonitoring()` in Live mode), `markDeparted(_:arriveBy:)`, `setDataMode(_:)`, and
@@ -501,8 +542,9 @@ backend: server-side monitoring"), and the states and their wording in
   `clearSampleActivities()`, which deletes nothing but `.sample` activities. Nothing seeds them
   on launch, so a team adapter never receives them unless a user taps "Load sample activities".
 - **Sample places.** `SampleLocation.demoHome` and `.demoCampus` are labeled coarse demo
-  points. Settings shows them with a SAMPLE badge until the user edits them;
-  `isSamplePlace(_:)` tells whether a place is still a sample.
+  points. The Map's From and To bar shows them with a SAMPLE badge until the user changes
+  them (Settings has no places section since 2026-12-03); `isSamplePlace(_:)` tells whether a
+  place is still a sample, and `placesSummary` says which of the two are.
 - **Campus identity and time zone.** `sampleCampus` supplies the campus destination id
   (`demo-campus`), which campus activities use to resolve to the campus currently set, and
   the campus time zone new activities default to (`campusTimeZone`, `America/Los_Angeles`).
@@ -554,10 +596,12 @@ What is done, and what is still open:
 - **Navigation and Settings fit**: binding the team's tab selection to `model.selectedTab`,
   deciding where the feature's settings live, and hiding the "Sample schedule" and "Prototype
   information" sections in production builds.
-- **One campus**: every activity goes to the single campus in Settings; several campuses or
+- **One campus**: every activity goes to the single campus set on the Map; several campuses or
   free destinations need a destination picker and model changes.
 - **Localization**: user-facing strings are English literals in the package.
 - **Verification on Apple platforms**: the build and the unit and UI tests now run on a Mac
-  (README, "Validation status"; 8 of the 21 original UI tests fail on that setup for reasons
-  that predate the backend work). Still not done: previews, VoiceOver, and large-text checks
+  (README, "Validation status"; 7 of the 21 original UI tests fail on that setup. Six of
+  them failed before the backend work began; the seventh,
+  `LaunchNavigationUITests.testEachTabShowsItsContent`, passed at stage S3 on the iPhone 17
+  and fails on the iPhone 17e since at least 2026-12-03, for a cause not yet found). Still not done: previews, VoiceOver, and large-text checks
   of the new screens, and any run on a physical device.

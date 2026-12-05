@@ -10,17 +10,15 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # Public: the app ships it too. GET /me checks sign-in tokens with it.
+      - key: SUPABASE_URL
+        value: https://nflyyijimfupzauqtagy.supabase.co
       # Set these in the Render dashboard. They are secrets, so they are not
       # stored here.
       - key: DATABASE_URL
         sync: false
       - key: TOMTOM_API_KEY
         sync: false
-      # Render's proxy sits in front of the service. Believing it (and only
-      # it) about the client's address lets the limit on new devices count
-      # per client instead of counting everybody as the proxy.
-      - key: TRUST_PROXY
-        value: "1"
       # Trip monitoring for the iOS client: checking trips and sending alerts
       # while the app is closed. It is opt-in and ships turned OFF, so merging
       # this file changes nothing about the running service. This is the one

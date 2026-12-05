@@ -1,11 +1,10 @@
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Place, Verdict } from '../../api/types';
 import { sampleResponse } from '../../samples';
-import { allText, flush, hasText, press } from '../../testing';
+import { allText, hasText, press } from '../../testing';
 import { WaitPlan } from '../WaitPlan';
 
 const NOW = new Date('2026-10-21T14:00:00Z'); // 7:00 AM Pacific
-const time = { locale: 'en-US', timeZone: 'America/Los_Angeles' };
 const here = { lat: 38.5593, lng: -121.4237 };
 
 const cafe = (id: string, name: string, lat: number): Place => ({
@@ -37,20 +36,11 @@ function backend(answer: Place[] | Error | ((q: string) => Place[] | Error)) {
   return fetchFn as unknown as typeof fetch & jest.Mock;
 }
 
-function fakeReminders() {
-  let n = 0;
-  return {
-    schedule: jest.fn(async (_at: Date, _body: string) => `id-${++n}`),
-    cancel: jest.fn(async (_id: string) => undefined),
-  };
-}
-
 async function render(
   kind: 'wait' | 'leave_now' | 'late',
   extra: Partial<Parameters<typeof WaitPlan>[0]> = {},
 ) {
   const fetchFn = extra.fetchFn ?? backend([cafe('a', 'Starbucks', 38.5601)]);
-  const reminders = fakeReminders();
   const openUrl = jest.fn(async (_url: string) => undefined);
   let renderer!: ReactTestRenderer.ReactTestRenderer;
   await act(async () => {
@@ -59,10 +49,7 @@ async function render(
         verdict={sampleResponse(kind, NOW).verdict}
         baseUrl="http://h:3000"
         located={here}
-        clock={() => NOW}
         openUrl={openUrl}
-        reminders={reminders}
-        timeOptions={time}
         {...extra}
         fetchFn={fetchFn}
       />,
@@ -72,7 +59,6 @@ async function render(
     root: renderer.root,
     renderer,
     fetchFn: fetchFn as unknown as jest.Mock,
-    reminders,
     openUrl,
   };
 }
@@ -81,24 +67,12 @@ beforeEach(() => jest.useFakeTimers().setSystemTime(NOW));
 afterEach(() => jest.useRealTimers());
 
 describe('WaitPlan', () => {
-  it('shows a countdown to the time to leave', async () => {
+  it('offers places nearby while waiting', async () => {
     const { root } = await render('wait');
     const text = allText(root);
     expect(text).toContain('While you wait');
-    expect(text).toContain('Leave in 1 hr');
-    expect(hasText(root, 'Leave at 8:00 AM')).toBe(true);
-    expect(hasText(root, 'arrive around 8:38 AM')).toBe(true);
-  });
-
-  it('keeps counting down as time passes', async () => {
-    const now = { current: NOW };
-    const { root } = await render('wait', { clock: () => now.current });
-    now.current = new Date(NOW.getTime() + 25 * 60_000);
-    await flush(30_000);
-    expect(allText(root)).toContain('Leave in 35 min');
-    now.current = new Date(NOW.getTime() + 61 * 60_000);
-    await flush(30_000);
-    expect(allText(root)).toContain('Time to leave');
+    expect(text).toContain('Places near you');
+    expect(text).toContain('Starbucks');
   });
 
   it('is not shown for any answer but wait', async () => {
@@ -123,13 +97,19 @@ describe('WaitPlan', () => {
 
     it('searches every kind of place near the phone', async () => {
       const { fetchFn } = await render('wait', { fetchFn: backend(byKind) });
-      expect(fetchFn).toHaveBeenCalledTimes(4);
+      expect(fetchFn).toHaveBeenCalledTimes(10);
       const urls = fetchFn.mock.calls.map(call => new URL(call[0]));
       expect(urls.map(url => url.searchParams.get('q')).sort()).toEqual([
         'bookstore',
         'cafe',
+        'event venue',
+        'gym',
+        'library',
+        'mexican food',
         'park',
         'restaurant',
+        'sushi',
+        'thai',
       ]);
       for (const url of urls) {
         expect(url.pathname).toBe('/places');
@@ -175,7 +155,16 @@ describe('WaitPlan', () => {
     it('narrows to one kind when a chip is tapped, and back to all', async () => {
       const { root } = await render('wait', { fetchFn: backend(byKind) });
       expect(allText(root)).toEqual(
-        expect.arrayContaining(['All', 'Cafes', 'Food', 'Parks', 'Bookstores']),
+        expect.arrayContaining([
+          'All',
+          'Cafes',
+          'Food',
+          'Parks',
+          'Bookstores',
+          'Study',
+          'Fitness',
+          'Events',
+        ]),
       );
 
       press(root, 'Parks');
@@ -190,6 +179,34 @@ describe('WaitPlan', () => {
 
       press(root, 'All');
       expect(allText(root)).toContain('Hornet Bookstore');
+    });
+
+    it('keeps multi-category results available without duplicates in All', async () => {
+      const common = miles('shared', 'Campus Learning Center', 0.1);
+      const options: Record<string, Place[]> = {
+        bookstore: [common],
+        library: [common],
+        gym: [miles('gym', 'Campus Fitness Center', 0.2)],
+        'event venue': [miles('event', 'University Event Center', 0.3)],
+      };
+      const { root } = await render('wait', {
+        fetchFn: backend(q => options[q] ?? []),
+      });
+      expect(allText(root).filter(text => text === common.name)).toHaveLength(
+        1,
+      );
+
+      press(root, 'Study');
+      expect(allText(root)).toContain(common.name);
+      expect(allText(root)).not.toContain('Campus Fitness Center');
+
+      press(root, 'Fitness');
+      expect(allText(root)).toContain('Campus Fitness Center');
+      expect(allText(root)).not.toContain(common.name);
+
+      press(root, 'Events');
+      expect(allText(root)).toContain('University Event Center');
+      expect(allText(root)).not.toContain('Campus Fitness Center');
     });
 
     it('says so when a kind has nothing nearby', async () => {
@@ -210,16 +227,12 @@ describe('WaitPlan', () => {
       expect(hasText(root, 'Could not look for places.')).toBe(false);
     });
 
-    it('asks the phone for its position when the app has none', async () => {
-      const locate = jest.fn(async () => here);
-      const { fetchFn } = await render('wait', {
+    it('skips suggestions when the trip has no origin to use', async () => {
+      const { renderer, fetchFn } = await render('wait', {
         located: undefined,
-        locate,
       });
-      expect(locate).toHaveBeenCalledTimes(1);
-      expect(new URL(fetchFn.mock.calls[0][0]).searchParams.get('lat')).toBe(
-        String(here.lat),
-      );
+      expect(renderer.toJSON()).toBeNull();
+      expect(fetchFn).not.toHaveBeenCalled();
     });
 
     it('does not look again when the advice refreshes', async () => {
@@ -230,21 +243,18 @@ describe('WaitPlan', () => {
             verdict={sampleResponse('wait', NOW).verdict}
             baseUrl="http://h:3000"
             located={here}
-            clock={() => NOW}
             fetchFn={fetchFn}
-            timeOptions={time}
           />,
         );
       });
-      expect(fetchFn).toHaveBeenCalledTimes(4);
+      expect(fetchFn).toHaveBeenCalledTimes(10);
     });
 
-    it('explains a failed search without hiding the countdown', async () => {
+    it('explains a failed search', async () => {
       const { root } = await render('wait', {
         fetchFn: backend(new Error('boom')),
       });
       expect(hasText(root, 'Could not look for places.')).toBe(true);
-      expect(allText(root)).toContain('Leave in 1 hr');
     });
 
     it('opens directions in Maps when one is tapped', async () => {
@@ -268,155 +278,221 @@ describe('WaitPlan', () => {
     });
   });
 
-  describe('reminder', () => {
-    it('schedules one five minutes before leaving, then turns off', async () => {
-      const { root, reminders } = await render('wait');
-      expect(reminders.schedule).not.toHaveBeenCalled();
+  describe('fitting the wait', () => {
+    // The sample's departure is 60 minutes after NOW.
+    const leaveIn = (minutes: number) =>
+      new Date(NOW.getTime() + minutes * 60_000).toISOString();
+    const around = (q: string) =>
+      ({
+        cafe: [miles('c', 'Corner Cafe', 0.2)],
+        restaurant: [miles('f', 'Slow Diner', 0.3)],
+        park: [miles('p', 'Far Park', 3)],
+        gym: [miles('g', 'Big Gym', 0.2)],
+      }[q] ?? []);
 
-      await act(async () => {
-        press(root, 'Remind me 5 min before');
+    it('leaves out places there is not time to visit', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(around),
+        confirmedAt: leaveIn(30),
+        now: NOW,
       });
-      expect(reminders.schedule).toHaveBeenCalledTimes(1);
-      const [at, body] = reminders.schedule.mock.calls[0];
-      expect(at).toEqual(new Date(NOW.getTime() + 55 * 60_000));
-      expect(body).toBe('Leave now to arrive around 8:38 AM.');
-      expect(allText(root)).toContain('Reminder on');
-
-      await act(async () => {
-        press(root, 'Reminder on');
-      });
-      expect(reminders.cancel).toHaveBeenCalledWith('id-1');
-      expect(allText(root)).toContain('Remind me 5 min before');
+      expect(allText(root)).toContain('Corner Cafe');
+      // A gym and a meal need longer; the park is too far to get back from.
+      for (const name of ['Slow Diner', 'Big Gym', 'Far Park']) {
+        expect(allText(root)).not.toContain(name);
+      }
+      expect(hasText(root, 'You need to leave in 30 min.')).toBe(true);
     });
 
-    it('moves when the departure moves', async () => {
-      const { root, renderer, fetchFn, reminders } = await render('wait');
-      await act(async () => {
-        press(root, 'Remind me 5 min before');
+    it('says how to get there and how long that leaves', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(around),
+        now: NOW,
       });
-      const later = sampleResponse('wait', new Date(NOW.getTime() + 600_000));
+      // 60 minutes, less 6 each way and 5 to spare.
+      expect(hasText(root, 'Cafe · 0.2 mi · 6 min walk')).toBe(true);
+      expect(hasText(root, 'about 43 min there')).toBe(true);
+      press(root, 'Parks');
+      expect(hasText(root, 'Park · 3.0 mi · 15 min drive')).toBe(true);
+    });
+
+    it('opens driving directions to a place to drive to', async () => {
+      const { root, openUrl } = await render('wait', {
+        fetchFn: backend(around),
+        now: NOW,
+      });
+      press(root, 'Parks');
+      await act(async () => {
+        press(root, 'Far Park');
+      });
+      expect(openUrl.mock.calls[0][0]).toContain('dirflg=d');
+    });
+
+    it('says when nothing of a kind leaves enough time', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(around),
+        confirmedAt: leaveIn(30),
+        now: NOW,
+      });
+      press(root, 'Fitness');
+      expect(hasText(root, 'No gyms nearby leave enough time')).toBe(true);
+    });
+
+    it('does not search when there is no time to go anywhere', async () => {
+      const { root, fetchFn } = await render('wait', {
+        confirmedAt: leaveIn(10),
+        now: NOW,
+      });
+      expect(hasText(root, 'not enough time to go anywhere')).toBe(true);
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it('drops places as the departure gets closer, without searching again', async () => {
+      const fetchFn = backend(around);
+      const { renderer, root } = await render('wait', { fetchFn, now: NOW });
+      press(root, 'Fitness');
+      expect(allText(root)).toContain('Big Gym');
       await act(async () => {
         renderer.update(
           <WaitPlan
-            verdict={later.verdict}
+            verdict={sampleResponse('wait', NOW).verdict}
             baseUrl="http://h:3000"
             located={here}
-            clock={() => NOW}
-            reminders={reminders}
+            now={new Date(NOW.getTime() + 20 * 60_000)}
             fetchFn={fetchFn}
-            timeOptions={time}
           />,
         );
       });
-      expect(reminders.cancel).toHaveBeenCalledWith('id-1');
-      expect(reminders.schedule).toHaveBeenCalledTimes(2);
-      expect(reminders.schedule.mock.calls[1][0]).toEqual(
-        new Date(NOW.getTime() + 65 * 60_000),
-      );
+      expect(allText(root)).not.toContain('Big Gym');
+      expect(fetchFn).toHaveBeenCalledTimes(10);
     });
 
-    it('goes away when the advice stops being to wait', async () => {
-      const { root, renderer, fetchFn, reminders } = await render('wait');
-      await act(async () => {
-        press(root, 'Remind me 5 min before');
+    it('is gone once the time to leave has come', async () => {
+      const { renderer } = await render('wait', {
+        confirmedAt: leaveIn(0),
+        now: NOW,
       });
-      await act(async () => {
-        renderer.update(
-          <WaitPlan
-            verdict={sampleResponse('leave_now', NOW).verdict}
-            baseUrl="http://h:3000"
-            located={here}
-            clock={() => NOW}
-            reminders={reminders}
-            fetchFn={fetchFn}
-          />,
-        );
-      });
-      expect(reminders.cancel).toHaveBeenCalledWith('id-1');
       expect(renderer.toJSON()).toBeNull();
-    });
-
-    it('explains when notifications are not allowed', async () => {
-      const denied = fakeReminders();
-      denied.schedule.mockRejectedValue(
-        new Error('Notifications are turned off for Wait It Out.'),
-      );
-      const { root } = await render('wait', { reminders: denied });
-      await act(async () => {
-        press(root, 'Remind me 5 min before');
-      });
-      expect(hasText(root, 'Notifications are turned off')).toBe(true);
-      expect(allText(root)).toContain('Remind me 5 min before');
     });
   });
 
-  describe('no need to leave yet', () => {
-    const at = (minutes: number) =>
-      new Date(NOW.getTime() + minutes * 60_000).toISOString();
+  describe('local businesses', () => {
+    const shop = (id: string, name: string, away: number, local: boolean) => ({
+      ...miles(id, name, away),
+      local,
+    });
+    const mixed = (q: string) =>
+      ({
+        cafe: [
+          shop('s', 'Chain Coffee', 0.1, false),
+          shop('c', 'Corner Cup', 0.3, true),
+          shop('d', 'Distant Roasters', 2, true),
+        ],
+        park: [shop('p', 'City Park', 0.2, true)],
+      }[q] ?? []);
+    const names = (root: ReactTestRenderer.ReactTestInstance) =>
+      allText(root).filter(t =>
+        [
+          'Chain Coffee',
+          'Corner Cup',
+          'Distant Roasters',
+          'City Park',
+        ].includes(t),
+      );
+
+    it('marks them, and lists one ahead of a slightly closer chain', async () => {
+      const { root } = await render('wait', { fetchFn: backend(mixed) });
+      press(root, 'Cafes');
+      expect(names(root)).toEqual([
+        'Corner Cup',
+        'Chain Coffee',
+        'Distant Roasters',
+      ]);
+      expect(hasText(root, 'Local · Cafe · 0.3 mi')).toBe(true);
+      expect(hasText(root, 'Local · Cafe · 0.1 mi')).toBe(false);
+    });
+
+    it('shows only them under Local, leaving out places that are not businesses', async () => {
+      const { root } = await render('wait', { fetchFn: backend(mixed) });
+      press(root, 'Local');
+      expect(names(root)).toEqual(['Corner Cup', 'Distant Roasters']);
+      expect(hasText(root, 'Local · Park')).toBe(false);
+    });
+
+    it('keeps to places there is time for', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(mixed),
+        confirmedAt: new Date(NOW.getTime() + 35 * 60_000).toISOString(),
+        now: NOW,
+      });
+      press(root, 'Local');
+      expect(names(root)).toEqual(['Corner Cup']);
+    });
+
+    it('has no Local choice when the server says nothing about it', async () => {
+      const { root } = await render('wait');
+      expect(allText(root)).not.toContain('Local');
+    });
+  });
+
+  describe('more than one search for food', () => {
+    it('offers what any of them finds under Food', async () => {
+      const { root } = await render('wait', {
+        fetchFn: backend(q =>
+          q === 'thai' ? [miles('t', 'Thai House', 0.4)] : [],
+        ),
+      });
+      press(root, 'Food');
+      expect(allText(root)).toContain('Thai House');
+      expect(hasText(root, 'Food · 0.4 mi')).toBe(true);
+    });
+  });
+
+  describe('the same place found twice', () => {
+    const found = (second: Place) =>
+      backend(q =>
+        q === 'cafe'
+          ? [{ ...miles('a', 'Round Table', 0.1), local: true }, second]
+          : [],
+      );
+
+    it('is listed once, even under a longer name', async () => {
+      const { root } = await render('wait', {
+        fetchFn: found(miles('b', 'Round Table J Street', 0.4)),
+      });
+      expect(allText(root)).toContain('Round Table');
+      expect(allText(root)).not.toContain('Round Table J Street');
+    });
+
+    it('is not local when either copy says so', async () => {
+      const { root } = await render('wait', {
+        fetchFn: found({ ...miles('b', 'Round Table', 0.3), local: false }),
+      });
+      expect(hasText(root, 'Local · Cafe')).toBe(false);
+    });
+
+    it('keeps two with one name that are far apart', async () => {
+      const { root } = await render('wait', {
+        fetchFn: found(miles('b', 'Round Table', 2)),
+      });
+      expect(allText(root).filter(t => t === 'Round Table')).toHaveLength(2);
+    });
+  });
+
+  it('offers places when there is no need to leave yet', async () => {
     const base = sampleResponse('wait', NOW).verdict;
     const noRush: Verdict = {
       ...base,
       action: 'no_rush',
       waitMinutes: 0,
       recommended: base.leaveNow,
-      deadline: {
-        arriveBy: at(300),
-        marginMinutes: 240,
-        latestDeparture: {
-          departAt: at(120),
-          arriveAt: at(158),
-          driveMinutes: 38,
-        },
-      },
     };
-
-    it('counts down to the latest time to leave', async () => {
-      const { root } = await render('wait', { verdict: noRush });
-      const text = allText(root);
-      expect(text).toContain('While you wait');
-      expect(text).toContain('Leave within 2 hr');
-      expect(
-        hasText(
-          root,
-          'Any time before 9:00 AM works. Leave then and you arrive around 9:38 AM.',
-        ),
-      ).toBe(true);
-      expect(text).toContain('Places near you');
-    });
-
-    it('reminds a quarter of an hour before the latest time', async () => {
-      const { root, reminders } = await render('wait', { verdict: noRush });
-      await act(async () => {
-        press(root, 'Remind me 15 min before');
-      });
-      const [when, body] = reminders.schedule.mock.calls[0];
-      expect(when).toEqual(new Date(NOW.getTime() + 105 * 60_000));
-      expect(body).toBe('Last chance to leave to arrive around 9:38 AM.');
-    });
-
-    it('offers only places when the deadline is too far off to plan', async () => {
-      const farOff: Verdict = { ...noRush, deadline: undefined };
-      const { root, fetchFn, reminders } = await render('wait', {
-        verdict: farOff,
-      });
-      expect(allText(root)).toContain('While you wait');
-      expect(allText(root)).toContain('Places near you');
-      expect(fetchFn).toHaveBeenCalled();
-      expect(hasText(root, 'Leave within')).toBe(false);
-      expect(() => press(root, 'Remind me')).toThrow();
-      expect(reminders.schedule).not.toHaveBeenCalled();
-    });
-
-    it('treats a planned departure for a far deadline like a wait', async () => {
-      const { root } = await render('wait', {
-        verdict: { ...base, action: 'leave_later' },
-      });
-      expect(allText(root)).toContain('Leave in 1 hr');
-      expect(allText(root)).toContain('Remind me 5 min before');
-    });
+    const { root, fetchFn } = await render('wait', { verdict: noRush });
+    expect(allText(root)).toContain('Places near you');
+    expect(fetchFn).toHaveBeenCalled();
   });
 
-  it('shows the plan while waiting for an earliest departure that is not yet', async () => {
+  it('offers places while waiting for an earliest departure that is not yet', async () => {
     const leave = sampleResponse('leave_now', NOW).verdict;
     const earliest = {
       ...leave.leaveNow,
@@ -427,25 +503,5 @@ describe('WaitPlan', () => {
       verdict: { ...leave, leaveNow: earliest, recommended: earliest },
     });
     expect(allText(root)).toContain('While you wait');
-    expect(allText(root)).toContain('Leave in 2 hr');
-    expect(allText(root)).toContain('Remind me 5 min before');
-  });
-
-  it('can be set aside with "Leave now instead", and brought back', async () => {
-    const { root, reminders } = await render('wait');
-    await act(async () => {
-      press(root, 'Remind me 5 min before');
-    });
-    await act(async () => {
-      press(root, 'Leave now instead');
-    });
-    expect(allText(root)).toEqual(['Show the wait plan']);
-    expect(reminders.cancel).toHaveBeenCalledWith('id-1');
-
-    await act(async () => {
-      press(root, 'Show the wait plan');
-    });
-    expect(allText(root)).toContain('While you wait');
-    expect(allText(root)).toContain('Remind me 5 min before');
   });
 });

@@ -4,7 +4,6 @@ import {
   deadlineLines,
   departureChange,
   headline,
-  optionViews,
   startsLater,
   toneOf,
   tradeoffLines,
@@ -31,10 +30,9 @@ const noRush: Verdict = {
 };
 
 describe('when there is no rush', () => {
-  it('says so, in the calm tone, with no options to compare', () => {
+  it('says so, in the calm tone, with nothing to compare', () => {
     expect(headline(noRush)).toBe('No need to leave yet');
     expect(toneOf(noRush)).toBe('wait');
-    expect(optionViews(noRush, time)).toEqual([]);
     expect(tradeoffLines(noRush)).toEqual([]);
     expect(deadlineLines(noRush, time)).toEqual([]);
   });
@@ -56,37 +54,6 @@ describe('toneOf', () => {
     expect(toneOf(leaveNow)).toBe('go');
     expect(toneOf(wait)).toBe('wait');
     expect(toneOf(late)).toBe('late');
-  });
-});
-
-describe('optionViews', () => {
-  it('shows just leaving now when that is the answer', () => {
-    const [only, ...rest] = optionViews(leaveNow, time);
-    expect(rest).toEqual([]);
-    expect(only).toEqual({
-      title: 'Leave now',
-      leave: 'Leave 7:00 AM',
-      arrive: 'Arrive 7:56 AM',
-      drive: '56 min drive',
-      recommended: true,
-    });
-  });
-
-  it('shows both choices, local times and the recommended one, for a wait', () => {
-    const [now, later] = optionViews(wait, time);
-    expect(now).toMatchObject({
-      title: 'Leave now',
-      leave: 'Leave 7:00 AM',
-      arrive: 'Arrive 8:10 AM',
-      recommended: false,
-    });
-    expect(later).toMatchObject({
-      title: 'Wait 60 minutes',
-      leave: 'Leave 8:00 AM',
-      arrive: 'Arrive 8:38 AM',
-      drive: '38 min drive',
-      recommended: true,
-    });
   });
 });
 
@@ -181,13 +148,7 @@ describe('a planned departure', () => {
     expect(toneOf(planned)).toBe('wait');
   });
 
-  it('shows leaving now beside leaving later, with no wait-style tradeoff', () => {
-    const options = optionViews(planned, time);
-    expect(options.map(o => [o.title, o.recommended])).toEqual([
-      ['Leave now', false],
-      ['Leave later', true],
-    ]);
-    expect(options[1].leave).toBe('Leave 11:00 AM');
+  it('has no wait-style tradeoff', () => {
     expect(tradeoffLines(planned)).toEqual([]);
   });
 
@@ -306,10 +267,6 @@ describe('a plan that starts later, because the user cannot leave yet', () => {
       recommended: { ...wait.recommended, departAt: at(180) },
     };
     expect(headline(verdict, time)).toBe('Wait until 10:00 AM');
-    expect(optionViews(verdict, time).map(o => o.title)).toEqual([
-      'Earliest',
-      'Wait until 10:00 AM',
-    ]);
   });
 
   it('says leave at that time when traffic changes', () => {

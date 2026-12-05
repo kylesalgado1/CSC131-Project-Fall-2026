@@ -1,5 +1,6 @@
 import { FetchLike } from '../util/http';
 import { LatLng } from '../prediction/types';
+import { isLocalName } from './localBusiness';
 import { Place, PlaceSearch, SearchError } from './types';
 
 interface PhotonResponse {
@@ -11,6 +12,7 @@ interface PhotonResponse {
       name?: string;
       housenumber?: string;
       street?: string;
+      osm_key?: string;
       city?: string;
       state?: string;
       postcode?: string;
@@ -24,6 +26,15 @@ const TIMEOUT_MS = 4000;
 
 /** What to call this request: Photon asks its users to identify themselves. */
 const USER_AGENT = 'WaitItOut/0.0.1 (student project; place search)';
+
+/** The kinds of OpenStreetMap feature that can be a business. */
+const BUSINESS_KEYS = new Set([
+  'amenity',
+  'shop',
+  'leisure',
+  'tourism',
+  'craft',
+]);
 
 const defaultFetch: FetchLike = url =>
   fetch(url, {
@@ -101,6 +112,9 @@ export class PhotonPlaces implements PlaceSearch {
         address: addressOf(p) || name,
         lat,
         lng,
+        ...(p.name && BUSINESS_KEYS.has(p.osm_key ?? '')
+          ? { local: isLocalName(p.name, { lat, lng }) }
+          : {}),
       });
       if (places.length === MAX_RESULTS) {
         break;

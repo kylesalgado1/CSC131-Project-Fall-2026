@@ -36,7 +36,7 @@ final class WaitItOutModelRouteTests: XCTestCase {
         XCTAssertEqual(model.routeState, .route(TestBackend.route()))
 
         let asked = await routes.requests
-        XCTAssertEqual(asked, [RoutePair(origin: home, destination: campus)], "Home to campus, as set in Settings")
+        XCTAssertEqual(asked, [RoutePair(origin: home, destination: campus)], "Home to campus, as set on the Map")
 
         // Nothing new to ask: the schedule load, ticks, and repeated calls do not ask again.
         await model.loadActivities()

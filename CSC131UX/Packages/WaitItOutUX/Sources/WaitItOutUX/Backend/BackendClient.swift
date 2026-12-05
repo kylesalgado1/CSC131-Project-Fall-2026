@@ -71,6 +71,38 @@ public struct BackendClient: Sendable {
         throw failure(for: reply)
     }
 
+    /// GET /places for text being typed, closest to `near` first when it is given. The query
+    /// is trimmed and cut to `PlaceSearchQuery.maximumLength` Unicode scalars; text shorter than
+    /// the backend's two-character minimum is never sent and answers no places. Throws
+    /// `PlaceSearchFailure.notSupported` when the server has no place search (a 404 that is not
+    /// the API's own `not_found`, or a 503 `search_unavailable`, which is "not set up here") and
+    /// `.refused` for a 400, which the same text would get again; a 502 `search_unavailable`
+    /// means the search service behind it failed and is transient.
+    func places(query: String, near: GeoCoordinate?) async throws -> WirePlacesResponse {
+        let text = PlaceSearchQuery.bounded(query)
+        guard text.count >= 2 else { return WirePlacesResponse(places: []) }
+        var items = [URLQueryItem(name: "q", value: text)]
+        if let near, near.isValid {
+            // Both or neither: the backend refuses one without the other.
+            items.append(URLQueryItem(name: "lat", value: Self.coordinateText(near.latitude)))
+            items.append(URLQueryItem(name: "lng", value: Self.coordinateText(near.longitude)))
+        }
+        let reply = try await send(method: "GET", path: ["places"], query: items)
+        if reply.isSuccess {
+            return try decode(WirePlacesResponse.self, from: reply)
+        }
+        if (reply.status == 503 && reply.errorCode == "search_unavailable") || (reply.status == 404 && reply.errorCode != "not_found") {
+            throw PlaceSearchFailure.notSupported
+        }
+        if reply.errorCode == "search_unavailable" {
+            throw CommuteProviderFailure(.server(status: reply.status >= 500 ? reply.status : 502))
+        }
+        if reply.status == 400 {
+            throw PlaceSearchFailure.refused
+        }
+        throw failure(for: reply)
+    }
+
     // MARK: Request helper
 
     /// Sends one request and returns the answer for any HTTP status. `path` is a list of
@@ -84,10 +116,11 @@ public struct BackendClient: Sendable {
         path: [String],
         body: Data? = nil,
         bearerToken: String? = nil,
-        baseURL: URL? = nil
+        baseURL: URL? = nil,
+        query: [URLQueryItem] = []
     ) async throws -> BackendReply {
         try Task.checkCancellation()
-        guard let url = Self.url(base: baseURL ?? configuration.baseURL, path: path) else {
+        guard let url = Self.url(base: baseURL ?? configuration.baseURL, path: path, query: query) else {
             throw CommuteProviderFailure(.notConfigured)
         }
         var request = URLRequest(url: url)
@@ -165,14 +198,33 @@ public struct BackendClient: Sendable {
 
     /// `base` with `path` appended, each segment percent-encoded as a single segment so an id
     /// can never add or remove a path level. `nil` without a base.
-    static func url(base: URL?, path: [String]) -> URL? {
+    static func url(base: URL?, path: [String], query: [URLQueryItem] = []) -> URL? {
         guard let base, var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
-        let segments = path.map { $0.addingPercentEncoding(withAllowedCharacters: allowed) ?? "" }
+        let segments = path.map { $0.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "" }
         guard !segments.contains(where: \.isEmpty) else { return nil }
         let prefix = components.percentEncodedPath.hasSuffix("/") ? String(components.percentEncodedPath.dropLast()) : components.percentEncodedPath
         components.percentEncodedPath = prefix + "/" + segments.joined(separator: "/")
+        if !query.isEmpty {
+            // Every character outside the unreserved set is percent-encoded, including "+",
+            // "&", and "=", so typed text can never add a parameter or turn into a space.
+            var encoded: [String] = []
+            for item in query {
+                guard let name = item.name.addingPercentEncoding(withAllowedCharacters: unreserved),
+                      let value = (item.value ?? "").addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+                encoded.append(name + "=" + value)
+            }
+            components.percentEncodedQuery = encoded.joined(separator: "&")
+        }
         return components.url
+    }
+
+    /// RFC 3986's unreserved characters: the only ones sent as they are.
+    static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+
+    /// A coordinate component for a query string: plain decimal, at most six places (about a
+    /// tenth of a meter), never in exponent notation.
+    static func coordinateText(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...6)).grouping(.never).locale(Locale(identifier: "en_US_POSIX")))
     }
 
     /// Every transport error maps to a defined kind: a timeout, an unreadable or untrusted

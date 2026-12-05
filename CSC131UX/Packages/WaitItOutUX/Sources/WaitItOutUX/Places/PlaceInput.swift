@@ -1,7 +1,7 @@
 import Foundation
 
-/// The text a user types for one place in Settings: a name and two decimal-degree
-/// coordinates. Pure: parsing and validation depend only on the strings, so the place editor
+/// The text a user types for one place in the coordinate editor, opened from the Map's From
+/// and To bar: a name and two decimal-degree coordinates. Pure: parsing and validation depend only on the strings, so the place editor
 /// can show every issue as it is typed and the model can refuse anything unusable.
 public struct PlaceInput: Equatable, Sendable {
     public var name: String

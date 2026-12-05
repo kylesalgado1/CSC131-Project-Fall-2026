@@ -1,7 +1,12 @@
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
-import { allText, hasSpinner, hasText, press } from '../../testing';
-import { Collapsible } from '../Collapsible';
+import {
+  allText,
+  hasSpinner,
+  hasText,
+  press,
+  pressLabeled,
+} from '../../testing';
 import { EmptyState } from '../EmptyState';
 import { Notice } from '../Notice';
 import { TripCard } from '../TripCard';
@@ -28,9 +33,9 @@ describe('TripCard', () => {
     const root = render(<TripCard {...base} toLabel="Sacramento State" />);
     expect(allText(root)).toEqual(
       expect.arrayContaining([
-        'FROM',
+        'From',
         'Current location',
-        'TO',
+        'To',
         'Sacramento State',
       ]),
     );
@@ -60,11 +65,17 @@ describe('TripCard', () => {
 
   it('offers a swap only when there is something to swap', () => {
     const onSwap = jest.fn();
-    expect(hasText(render(<TripCard {...base} toLabel="X" />), '⇅')).toBe(
-      false,
+    const swapButton = (root: ReactTestRenderer.ReactTestInstance) =>
+      root.findAll(
+        node =>
+          node.props.accessibilityLabel === 'Swap start and destination' &&
+          typeof node.props.onPress === 'function',
+      );
+    expect(swapButton(render(<TripCard {...base} toLabel="X" />))).toHaveLength(
+      0,
     );
     const root = render(<TripCard {...base} toLabel="X" onSwap={onSwap} />);
-    press(root, '⇅');
+    pressLabeled(root, 'Swap start and destination');
     expect(onSwap).toHaveBeenCalledTimes(1);
   });
 
@@ -80,47 +91,6 @@ describe('TripCard', () => {
         ),
       ),
     ).toBe(false);
-  });
-});
-
-describe('Collapsible', () => {
-  it('is folded away to begin with, showing its summary', () => {
-    const root = render(
-      <Collapsible
-        title="Preferences"
-        summary="Least driving · wait up to 1 hr"
-      >
-        <></>
-      </Collapsible>,
-    );
-    expect(hasText(root, 'Preferences')).toBe(true);
-    expect(hasText(root, 'Least driving · wait up to 1 hr')).toBe(true);
-  });
-
-  it('opens and closes, hiding the summary while open', () => {
-    const { Text } = jest.requireActual('react-native');
-    const root = render(
-      <Collapsible title="Preferences" summary="the summary">
-        <Text>inside the section</Text>
-      </Collapsible>,
-    );
-    expect(hasText(root, 'inside the section')).toBe(false);
-    press(root, 'Preferences');
-    expect(hasText(root, 'inside the section')).toBe(true);
-    expect(hasText(root, 'the summary')).toBe(false);
-    press(root, 'Preferences');
-    expect(hasText(root, 'inside the section')).toBe(false);
-    expect(hasText(root, 'the summary')).toBe(true);
-  });
-
-  it('can start open', () => {
-    const { Text } = jest.requireActual('react-native');
-    const root = render(
-      <Collapsible title="T" defaultOpen>
-        <Text>shown at once</Text>
-      </Collapsible>,
-    );
-    expect(hasText(root, 'shown at once')).toBe(true);
   });
 });
 

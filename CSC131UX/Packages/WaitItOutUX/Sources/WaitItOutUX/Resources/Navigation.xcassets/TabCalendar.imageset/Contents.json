@@ -1,0 +1,26 @@
+{
+  "images": [
+    {
+      "filename": "TabCalendar.png",
+      "idiom": "universal",
+      "scale": "1x"
+    },
+    {
+      "filename": "TabCalendar@2x.png",
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "filename": "TabCalendar@3x.png",
+      "idiom": "universal",
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "template-rendering-intent": "template"
+  }
+}

@@ -45,8 +45,19 @@ public enum RouteProviderFailure: Error, Equatable, Sendable {
 /// Throw `RouteProviderFailure.notSupported` when the server cannot provide routes at all, a
 /// `CommuteProviderFailure` for network and service failures (the model retries the transient
 /// kinds), and honor task cancellation.
+///
+/// `routeAnswer(from:to:)` adds the traffic reading the backend may send with the route. It has
+/// a default that answers the plain route with no reading, so an implementation without
+/// traffic needs only `route(from:to:)`. The model asks through `routeAnswer(from:to:)`.
 public protocol RouteProviding: Sendable {
     func route(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteGeometry
+    func routeAnswer(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteAnswer
+}
+
+extension RouteProviding {
+    public func routeAnswer(from origin: GeoCoordinate, to destination: GeoCoordinate) async throws -> RouteAnswer {
+        RouteAnswer(geometry: try await route(from: origin, to: destination), traffic: nil)
+    }
 }
 
 /// What the Map shows between home and campus.
@@ -75,7 +86,7 @@ public enum MapRouteText {
         "Route via \(route.sourceLabel)"
     }
 
-    /// The places card's note for a real route: "Driving route from the team backend (TomTom),
+    /// The route section's note for a real route: "Driving route from the team backend (TomTom),
     /// 12 mi." with ", test fixture data" for a fixture and "; fallback route, traffic not
     /// considered" for a fallback. `distance` is the already formatted road distance.
     public static func note(for route: RouteGeometry, distance: String) -> String {
@@ -93,7 +104,7 @@ public enum MapRouteText {
         return text + "."
     }
 
-    /// The places card's note for the dashed line. `distance` is the straight-line distance.
+    /// The route section's note for the dashed line. `distance` is the straight-line distance.
     public static func schematicNote(distance: String) -> String {
         "The dashed line is a schematic connection, not a driving route. Straight-line distance \(distance)."
     }
@@ -106,15 +117,17 @@ public enum MapRouteText {
         return "joined by a schematic line that is not a driving route"
     }
 
-    /// The places card's status line. In the demo it says that nothing is looked up; with the
+    /// The route section's status line. In the demo it says that nothing is looked up; with the
     /// live backend it says what comes from the backend and what the dashed line means while no
-    /// route is shown.
-    public static func status(showsBothPlaces: Bool, usesLiveBackend: Bool, route: RouteState) -> String {
+    /// route is shown. With `locatesVehicle` (`radarLocatesVehicle`) it no longer says that no
+    /// device location is used: the pins are still not a position, and the Traffic Radar's
+    /// use of the location is stated instead.
+    public static func status(showsBothPlaces: Bool, usesLiveBackend: Bool, route: RouteState, locatesVehicle: Bool = false) -> String {
         let position = showsBothPlaces
             ? "Home and campus are both in view."
             : "Panned away from home and campus."
         guard usesLiveBackend else {
-            return position + " Pins come from Settings; no device location, routing, or live traffic is used. Map tiles need a network connection; the trip summary works without them."
+            return position + " Pins are the home and campus shown in the From and To bar; no device location, routing, or live traffic is used. Map tiles need a network connection; the trip summary works without them."
         }
         let line: String
         switch route {
@@ -127,6 +140,9 @@ public enum MapRouteText {
         case .schematic:
             line = "Leave-home times come from the team backend over the network. This server setup provides no driving route, so the dashed line is only a schematic connection."
         }
-        return position + " Pins come from Settings; no device location is used. " + line + " Map tiles need a network connection too."
+        let pins = locatesVehicle
+            ? " Pins are the home and campus shown in the From and To bar, not your position. " + DataSourceWording.vehicleLocationSentence + " "
+            : " Pins are the home and campus shown in the From and To bar; no device location is used. "
+        return position + pins + line + " Map tiles need a network connection too."
     }
 }

@@ -61,9 +61,10 @@ public struct SampleLocation: Hashable, Sendable {
         Destination(id: destinationID, name: name, coordinate: geoCoordinate)
     }
 
-    /// Demo campus used by the standalone prototype. This is sample content: Settings shows it
-    /// as the SAMPLE campus until the user enters their own (step 0006), and "Reset to sample
-    /// locations" restores it. Its zone is the campus time zone either way.
+    /// Demo campus used by the standalone prototype. This is sample content: the Map's To row
+    /// shows it as the SAMPLE campus until the user sets their own (step 0006), and "Use Sample
+    /// Campus" in the place search or the coordinate editor restores it. Its zone is the campus
+    /// time zone either way.
     public static let demoCampus = SampleLocation(
         name: "Sample campus",
         provenance: "Demo location: Sacramento State area, Sacramento, CA. Not a user setting.",
@@ -74,8 +75,8 @@ public struct SampleLocation: Hashable, Sendable {
     )
 
     /// Demo home used by the standalone prototype (step 0006): a coarse point near central Elk
-    /// Grove, south of the sample campus, not a real address. Settings labels it SAMPLE until
-    /// the user enters their own home.
+    /// Grove, south of the sample campus, not a real address. The Map's From row labels it
+    /// SAMPLE until the user sets their own home.
     public static let demoHome = SampleLocation(
         name: "Sample home",
         provenance: "Demo location: central Elk Grove, CA area. Not a real address or a user setting.",

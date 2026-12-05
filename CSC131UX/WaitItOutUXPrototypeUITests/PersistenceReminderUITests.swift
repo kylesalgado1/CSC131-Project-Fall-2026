@@ -102,13 +102,13 @@ final class PersistenceReminderUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "The app ended before the relaunch")
         app = makeApplication()
         app.launch()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "The app is running again")
+        XCTAssertTrue(app.floatingTabBar.waitForExistence(timeout: 10), "The app is running again")
     }
 
     // MARK: - Navigation and samples
 
     private func openTab(_ name: String) {
-        let tab = app.tabBars.firstMatch.buttons[name]
+        let tab = app.floatingTabBar.buttons[name]
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "The \(name) tab is shown")
         tab.tap()
     }

@@ -3,9 +3,11 @@ import { Linking } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import App from '../App';
 import { LatLng, Place, VerdictResponse } from '../src/api/types';
+import { dateKey } from '../src/lib/calendarDays';
 import { nextOccurrence } from '../src/lib/clockTime';
+import { formatTime } from '../src/lib/format';
 import { LocationError } from '../src/location/errors';
-import { lastKnownLocation } from '../src/location/currentLocation';
+import * as leaveReminder from '../src/notifications/leaveReminder';
 import { sampleResponse } from '../src/samples';
 import {
   allText,
@@ -13,6 +15,8 @@ import {
   hasText,
   press,
   pressExact,
+  pressable,
+  pressLabeled,
   tapLink,
   typeInto,
 } from '../src/testing';
@@ -25,11 +29,10 @@ jest.mock(
   'react-native-safe-area-context',
   () => require('react-native-safe-area-context/jest/mock').default,
 );
-// Location needs a phone. The screen is given its own `locate`; this only
-// covers the quiet look at where the phone last was.
+// Location needs a phone. Tests pass a `locate` function to the screen.
 jest.mock('../src/location/currentLocation', () => ({
   getCurrentLocation: jest.fn(),
-  lastKnownLocation: jest.fn(),
+  allowLocationExplanationAgain: jest.fn(),
 }));
 
 const START = new Date('2026-10-21T14:00:00Z');
@@ -83,7 +86,11 @@ let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
 async function open(
   api: ReturnType<typeof backend>,
   locate: jest.Mock = jest.fn().mockResolvedValue(HERE),
+  firstVisit = false,
 ) {
+  if (!firstVisit) {
+    await AsyncStorage.setItem('waitItOut.welcome.v1', 'done');
+  }
   await act(async () => {
     renderer = ReactTestRenderer.create(
       <App
@@ -97,6 +104,17 @@ async function open(
   return renderer!.root;
 }
 
+/** Switches tabs with the bar at the bottom. */
+const goTo = (root: ReactTestRenderer.ReactTestInstance, tab: string) =>
+  pressLabeled(root, tab);
+
+/** Picks a made-up answer in Settings, then goes back Home. */
+function showSample(root: ReactTestRenderer.ReactTestInstance, label: string) {
+  goTo(root, 'Settings');
+  press(root, label);
+  goTo(root, 'Home');
+}
+
 const saveTrip = (trip: Trip) =>
   AsyncStorage.setItem('waitItOut.trip.v1', JSON.stringify(trip));
 const campusTrip: Trip = {
@@ -108,7 +126,6 @@ beforeEach(async () => {
   jest.useFakeTimers();
   jest.setSystemTime(START);
   await AsyncStorage.clear();
-  (lastKnownLocation as jest.Mock).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(async () => {
@@ -169,9 +186,75 @@ describe('first launch', () => {
   });
 });
 
+it('lists departure times with the recommended one marked, and charts them', async () => {
+  await saveTrip(campusTrip);
+  const response = sampleResponse('wait', START);
+  const root = await open(backend([response]));
+  await flush(600);
+
+  press(root, 'See traffic predictions');
+  expect(hasText(root, 'Choose a departure')).toBe(true);
+  const text = allText(root);
+  const at = text.indexOf(formatTime(response.verdict.recommended.departAt));
+  expect(text[at + 1]).toBe('Recommended');
+  press(root, 'Show traffic chart');
+  expect(hasText(root, 'Estimated drive time')).toBe(true);
+});
+
+it('loads saved alert preferences and persists changes from Alerts & reminders', async () => {
+  const key = 'waitItOut.leaveAlerts.v1';
+  await AsyncStorage.setItem(key, JSON.stringify({ enabled: false, lead: 5 }));
+  await saveTrip(campusTrip);
+  const root = await open(backend([sampleResponse('wait', START)]));
+  await flush(600);
+
+  expect(hasText(root, 'Off in Alerts')).toBe(true);
+  goTo(root, 'Settings');
+  expect(hasText(root, 'Reminders off')).toBe(true);
+  press(root, 'Alerts & reminders');
+  pressLabeled(root, 'Departure reminders');
+  press(root, '15 min before');
+  await flush(1);
+
+  expect(JSON.parse((await AsyncStorage.getItem(key))!)).toEqual({
+    enabled: true,
+    lead: 15,
+    traffic: true,
+    delay: true,
+  });
+  pressLabeled(root, 'Back');
+  goTo(root, 'Home');
+  expect(hasText(root, '15 min before')).toBe(true);
+});
+
 describe('choosing places', () => {
+  it('reuses both endpoints of a persisted recent trip', async () => {
+    await saveTrip(campusTrip);
+    await AsyncStorage.setItem(
+      'waitItOut.recentTrips.v1',
+      JSON.stringify([{ from: { kind: 'place', place: SFSU }, to: HOME }]),
+    );
+    const api = backend([sampleResponse('leave_now', START)]);
+    const root = await open(api);
+    await flush(600);
+
+    pressExact(root, `${SFSU.name} → ${HOME.name}`);
+    await flush(600);
+
+    expect(api.verdicts.at(-1)).toMatchObject({
+      origin: { lat: SFSU.lat, lng: SFSU.lng },
+      destination: { lat: HOME.lat, lng: HOME.lng },
+    });
+    const stored = JSON.parse(
+      (await AsyncStorage.getItem('waitItOut.recentTrips.v1'))!,
+    );
+    expect(stored[0]).toEqual({
+      from: { kind: 'place', place: SFSU },
+      to: HOME,
+    });
+  });
+
   it('starts destination search at three characters, shows up to five ranked suggestions, and uses the pick', async () => {
-    (lastKnownLocation as jest.Mock).mockResolvedValue(HERE);
     const api = backend([sampleResponse('leave_now', START)], q => [
       {
         id: 'csus',
@@ -203,7 +286,7 @@ describe('choosing places', () => {
       expect(allText(root)).toContain(`sac Plaza ${index}`);
     }
     expect(allText(root)).not.toContain('sac Plaza 5');
-    expect(api.searches[0].searchParams.get('lat')).toBe(String(HERE.lat));
+    expect(api.searches[0].searchParams.has('lat')).toBe(false);
     press(root, 'California State University, Sacramento');
     await flush(1);
     expect(hasText(root, 'Where to?')).toBe(false); // the sheet closed
@@ -211,19 +294,24 @@ describe('choosing places', () => {
     expect(allText(root)).toContain('California State University, Sacramento');
   });
 
-  it("starts from a chosen place instead of the phone's position", async () => {
+  it("starts from a typed address instead of the phone's position", async () => {
     await saveTrip({ from: { kind: 'current' }, to: SAC_STATE });
-    const api = backend([sampleResponse('leave_now', START)]);
+    const api = backend([sampleResponse('leave_now', START)], q =>
+      q === '1 Home' ? [HOME] : [],
+    );
     const locate = jest.fn().mockResolvedValue(HERE);
     const root = await open(api, locate);
     expect(locate).toHaveBeenCalledTimes(1);
     press(root, 'Current location'); // the FROM row
     expect(hasText(root, 'Start from')).toBe(true);
-    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    expect(api.searches[0].searchParams.get('q')).toBe('1 Home');
+    press(root, HOME.name);
     await flush(600);
-    expect(api.verdicts[1].origin).toEqual({ lat: SFSU.lat, lng: SFSU.lng });
+    expect(api.verdicts[1].origin).toEqual({ lat: HOME.lat, lng: HOME.lng });
     expect(locate).toHaveBeenCalledTimes(1); // not asked again
-    expect(hasText(root, SFSU.name)).toBe(true);
+    expect(hasText(root, HOME.name)).toBe(true);
   });
 
   it("goes back to the phone's position when asked", async () => {
@@ -243,7 +331,7 @@ describe('choosing places', () => {
     await saveTrip({ from: { kind: 'place', place: HOME }, to: SAC_STATE });
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api);
-    press(root, '⇅');
+    pressLabeled(root, 'Swap start and destination');
     await flush(600);
     expect(api.verdicts[1].origin).toEqual({
       lat: SAC_STATE.lat,
@@ -256,7 +344,11 @@ describe('choosing places', () => {
 
     await AsyncStorage.clear();
     const fromPhone = await open(backend([sampleResponse('leave_now', START)]));
-    expect(hasText(fromPhone, '⇅')).toBe(false);
+    expect(
+      fromPhone.findAll(
+        node => node.props.accessibilityLabel === 'Swap start and destination',
+      ),
+    ).toHaveLength(0);
   });
 
   it('remembers places that were used, and shows them first next time', async () => {
@@ -320,17 +412,23 @@ describe('when the phone cannot say where it is', () => {
     }
   });
 
-  it('lets the user choose a starting address instead', async () => {
+  it('lets the user search for a starting address when permission is denied', async () => {
     await saveTrip({ from: { kind: 'current' }, to: SAC_STATE });
-    const api = backend([sampleResponse('leave_now', START)]);
+    const api = backend([sampleResponse('leave_now', START)], q =>
+      q === '1 Home' ? [HOME] : [],
+    );
     const root = await open(api, jest.fn().mockRejectedValue(denied()));
+    expect(api.verdicts).toHaveLength(0);
     press(root, 'Choose a starting address');
     expect(hasText(root, 'Start from')).toBe(true);
-    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    press(root, HOME.name);
     await flush(600);
     expect(hasText(root, "Can't find your location")).toBe(false);
     expect(allText(root)).toContain('Leave now');
-    expect(api.verdicts[0].origin).toEqual({ lat: SFSU.lat, lng: SFSU.lng });
+    expect(hasText(root, HOME.name)).toBe(true);
+    expect(api.verdicts[0].origin).toEqual({ lat: HOME.lat, lng: HOME.lng });
   });
 
   it('can try again, for example after turning location on', async () => {
@@ -362,6 +460,68 @@ describe('when the phone cannot say where it is', () => {
     );
     expect(allText(root)).not.toContain('Open Settings');
     expect(allText(root)).toContain('Choose a starting address');
+  });
+});
+
+describe('saved places', () => {
+  it('saves, edits and deletes shortcuts, and starts from current location in one tap', async () => {
+    await saveTrip({ ...campusTrip, to: SFSU });
+    const api = backend([sampleResponse('leave_now', START)], query => {
+      if (query === '1 Home') {
+        return [HOME];
+      }
+      return query === 'sac' ? [SAC_STATE] : [];
+    });
+    const locate = jest.fn().mockResolvedValue(HERE);
+    let root = await open(api, locate);
+
+    pressExact(root, 'Add place');
+    typeInto(root, 'Place name', 'My shortcut');
+    pressLabeled(root, 'Choose saved place address');
+    typeInto(root, 'Search for a place or address', '1 Home');
+    await flush(400);
+    pressLabeled(root, `${HOME.name}, ${HOME.address}`);
+    pressExact(root, 'Save place');
+    expect(hasText(root, 'Drive to My shortcut')).toBe(true);
+    expect(locate).not.toHaveBeenCalled();
+    expect(api.verdicts).toHaveLength(1);
+
+    await act(async () => renderer?.unmount());
+    root = await open(api, locate);
+    pressLabeled(root, 'Edit saved place My shortcut');
+    typeInto(root, 'Place name', 'School');
+    pressLabeled(root, 'Choose saved place address');
+    typeInto(root, 'Search for a place or address', 'sac');
+    await flush(400);
+    pressLabeled(root, `${SAC_STATE.name}, ${SAC_STATE.address}`);
+    pressExact(root, 'Save place');
+    expect(hasText(root, 'Drive to My shortcut')).toBe(false);
+    expect(hasText(root, 'Drive to School')).toBe(true);
+
+    // Saved names are available in the normal destination picker, even
+    // when the server has no result for the shortcut's custom name.
+    press(root, SFSU.name);
+    typeInto(root, 'Search for a place or address', 'school');
+    await flush(400);
+    pressLabeled(root, `School, ${SAC_STATE.address}`);
+    expect(hasText(root, 'Where to?')).toBe(false);
+    expect(hasText(root, HOME.name)).toBe(true);
+    expect(hasText(root, SAC_STATE.name)).toBe(true);
+
+    pressLabeled(root, 'Drive to School');
+    await flush(600);
+    expect(hasText(root, 'Current location')).toBe(true);
+    expect(api.verdicts[api.verdicts.length - 1]).toMatchObject({
+      origin: HERE,
+      destination: { lat: SAC_STATE.lat, lng: SAC_STATE.lng },
+    });
+
+    pressLabeled(root, 'Edit saved place School');
+    pressExact(root, 'Delete place');
+    await act(async () => renderer?.unmount());
+    root = await open(api, locate);
+    expect(hasText(root, 'Drive to School')).toBe(false);
+    expect(hasText(root, SAC_STATE.name)).toBe(true);
   });
 });
 
@@ -399,12 +559,13 @@ describe('the answer', () => {
     expect(api.verdicts[0]).toMatchObject({
       origin: { lat: HOME.lat, lng: HOME.lng },
       destination: { lat: SAC_STATE.lat, lng: SAC_STATE.lng },
-      preferences: { minSavingsMinutes: 10 },
+      preferences: { goal: 'balance', minSavingsMinutes: 10 },
     });
     expect(api.verdicts[0].preferences).not.toHaveProperty('maxWaitMinutes');
     expect(allText(root)).toContain('Leave now');
     expect(hasText(root, 'Updated')).toBe(true);
     expect(hasText(root, 'refreshes every 5 minutes')).toBe(true);
+    goTo(root, 'Settings');
     expect(hasText(root, `Server: ${BASE_URL}`)).toBe(true);
   });
 
@@ -419,25 +580,39 @@ describe('the answer', () => {
   it('keeps the settings folded away until they are wanted', async () => {
     await saveTrip(campusTrip);
     const root = await open(backend([sampleResponse('leave_now', START)]));
-    expect(hasText(root, 'no wait limit · only if it saves 10 min')).toBe(true);
     expect(hasText(root, 'LONGEST I WILL WAIT')).toBe(false);
-    press(root, 'Preferences');
+    goTo(root, 'Settings');
+    expect(hasText(root, 'no wait limit · only if it saves 10 min')).toBe(true);
+    press(root, 'Trip preferences');
     expect(hasText(root, 'LONGEST I WILL WAIT')).toBe(true);
-    // There is one aim, which follows from whether an Arrive by time is set.
-    expect(hasText(root, 'WHAT MATTERS TO ME')).toBe(false);
-    expect(hasText(root, 'Least driving')).toBe(false);
+    expect(hasText(root, 'COMMUTE GOAL')).toBe(true);
+    expect(hasText(root, 'Balance')).toBe(true);
+    expect(hasText(root, 'Less driving')).toBe(true);
+    expect(hasText(root, 'Arrive by')).toBe(true);
   });
 
   it('sends the preferences the user picks', async () => {
     await saveTrip(campusTrip);
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api);
-    press(root, 'Preferences');
+    goTo(root, 'Settings');
+    press(root, 'Trip preferences');
     press(root, '1 hr');
-    press(root, '5 min');
+    pressExact(root, 'Less driving');
+    pressExact(root, '5 min');
     await flush(600);
     expect(api.verdicts[api.verdicts.length - 1].preferences).toEqual({
+      goal: 'minimize_time',
       maxWaitMinutes: 60,
+      minSavingsMinutes: 5,
+    });
+    await act(async () => {
+      renderer?.unmount();
+    });
+    const reopenedApi = backend([sampleResponse('leave_now', START)]);
+    await open(reopenedApi);
+    expect(reopenedApi.verdicts[0].preferences).toEqual({
+      goal: 'minimize_time',
       minSavingsMinutes: 5,
     });
   });
@@ -447,10 +622,14 @@ describe('the answer', () => {
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api);
     const last = () => api.verdicts[api.verdicts.length - 1].preferences;
-    press(root, 'Preferences');
-    press(root, '1 hr');
+    goTo(root, 'Settings');
+    press(root, 'Trip preferences');
+    pressExact(root, '15 min');
     await flush(600);
-    expect(last()).toMatchObject({ maxWaitMinutes: 60 });
+    expect(last()).toMatchObject({ maxWaitMinutes: 15 });
+    pressExact(root, '3 hr');
+    await flush(600);
+    expect(last()).toMatchObject({ maxWaitMinutes: 180 });
     press(root, 'No limit');
     await flush(600);
     expect(last()).not.toHaveProperty('maxWaitMinutes');
@@ -606,29 +785,79 @@ describe('the answer', () => {
     await saveTrip(campusTrip);
     const api = backend([sampleResponse('leave_now', START)]);
     const root = await open(api);
-    press(root, 'Demo options');
-    press(root, 'Sample: Wait');
+    showSample(root, 'Sample: Wait');
     await flush(600);
     expect(allText(root)).toContain('Wait 60 minutes');
     expect(hasText(root, 'Sample data')).toBe(true);
     expect(hasText(root, 'refreshes every 5 minutes')).toBe(false);
     expect(api.verdicts).toHaveLength(1);
-    press(root, 'Sample: Running late');
+    showSample(root, 'Sample: Running late');
     await flush(600);
     expect(hasText(root, 'You may arrive about 35 minutes late.')).toBe(true);
   });
 
-  it('shows a sample even before a destination is chosen', async () => {
-    const root = await open(backend([sampleResponse('leave_now', START)]));
-    press(root, 'Demo options');
-    press(root, 'Sample: Wait');
+  it('shows a sample without asking for GPS, even when it recommends waiting', async () => {
+    const locate = jest.fn();
+    const root = await open(
+      backend([sampleResponse('leave_now', START)]),
+      locate,
+    );
+    showSample(root, 'Sample: Wait');
     await flush(600);
     expect(allText(root)).toContain('Wait 60 minutes');
     expect(hasText(root, 'Where are you going?')).toBe(true); // the trip card still asks
+    expect(locate).not.toHaveBeenCalled();
   });
 });
 
 describe('keeping the answer fresh', () => {
+  it('moves a confirmed departure with traffic, and alerts only after it moves ten minutes', async () => {
+    const schedule = jest
+      .spyOn(leaveReminder, 'scheduleLeaveReminder')
+      .mockResolvedValue('reminder');
+    const cancel = jest
+      .spyOn(leaveReminder, 'cancelLeaveReminder')
+      .mockResolvedValue();
+    const notify = jest
+      .spyOn(leaveReminder, 'notifyDepartureChange')
+      .mockResolvedValue();
+    try {
+      await saveTrip(campusTrip);
+      const samples = [0, 5, 15].map(minutes =>
+        sampleResponse('wait', new Date(START.getTime() + minutes * 60_000)),
+      );
+      const root = await open(backend(samples));
+      await flush(600);
+      press(root, 'Confirm departure');
+      await flush(1);
+      expect(schedule).toHaveBeenCalledTimes(1);
+      expect(hasText(root, 'YOUR DEPARTURE IS SET')).toBe(true);
+
+      await flush(5 * 60_000);
+      expect(notify).not.toHaveBeenCalled();
+      await flush(5 * 60_000);
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(
+        `Traffic changed, so your departure moved later to ${formatTime(
+          samples[2].verdict.recommended.departAt,
+        )}.`,
+      );
+      // The reminder moved with it, and Undo puts the old time back.
+      expect(cancel).toHaveBeenCalled();
+      expect(hasText(root, 'Traffic has changed')).toBe(true);
+      press(root, 'Undo');
+      await flush(1);
+      expect(hasText(root, 'Traffic has changed')).toBe(false);
+    } finally {
+      const finished = renderer;
+      renderer = undefined;
+      await act(async () => finished?.unmount());
+      schedule.mockRestore();
+      cancel.mockRestore();
+      notify.mockRestore();
+    }
+  });
+
   it('asks again every five minutes while open', async () => {
     await saveTrip(campusTrip);
     const api = backend([sampleResponse('leave_now', START)]);
@@ -735,8 +964,7 @@ describe('weather credit', () => {
     await saveTrip(campusTrip);
     const root = await open(backend([new TypeError('offline')]));
     expect(hasText(root, 'Open-Meteo')).toBe(false);
-    press(root, 'Demo options');
-    press(root, 'Sample: Wait');
+    showSample(root, 'Sample: Wait');
     await flush(600);
     expect(hasText(root, 'Open-Meteo')).toBe(false);
   });
@@ -770,5 +998,278 @@ describe('weather credit', () => {
     } finally {
       opened.mockRestore();
     }
+  });
+});
+
+describe('welcome onboarding', () => {
+  it('remembers completed onboarding on the next launch', async () => {
+    const api = backend([sampleResponse('leave_now', START)]);
+    const locate = jest.fn().mockResolvedValue(HERE);
+    const root = await open(api, locate, true);
+    expect(
+      hasText(root, 'Find the best time to leave with live traffic.'),
+    ).toBe(true);
+    expect(locate).not.toHaveBeenCalled();
+    expect(api.fetchFn).not.toHaveBeenCalled();
+    press(root, 'Continue as guest');
+    await flush(1);
+    expect(hasText(root, 'Where are you going?')).toBe(true);
+    expect(await AsyncStorage.getItem('waitItOut.welcome.v1')).toBe('done');
+    await act(async () => {
+      renderer?.unmount();
+    });
+    const reopened = await open(api, locate, true);
+    expect(
+      hasText(reopened, 'Find the best time to leave with live traffic.'),
+    ).toBe(false);
+    expect(hasText(reopened, 'Where are you going?')).toBe(true);
+  });
+
+  it('lets a guest plan a trip and get a recommendation', async () => {
+    const api = backend([sampleResponse('leave_now', START)]);
+    const locate = jest.fn().mockResolvedValue(HERE);
+    const root = await open(api, locate, true);
+    press(root, 'Continue as guest');
+    await flush(1);
+    expect(hasText(root, 'Where are you going?')).toBe(true);
+    expect(await AsyncStorage.getItem('waitItOut.welcome.v1')).toBe('done');
+    expect(locate).not.toHaveBeenCalled();
+
+    press(root, SAC_STATE.name);
+    await flush(1);
+    expect(api.verdicts[0].origin).toEqual(HERE);
+    expect(hasText(root, 'YOUR BEST TIME TO LEAVE')).toBe(true);
+  });
+  it('can be shown again from the demo options', async () => {
+    const api = backend([sampleResponse('leave_now', START)]);
+    const root = await open(api, jest.fn(), true);
+    press(root, 'Continue as guest');
+    await flush(1);
+    expect(
+      hasText(root, 'Find the best time to leave with live traffic.'),
+    ).toBe(false);
+
+    goTo(root, 'Settings');
+    press(root, 'Show welcome again');
+    await flush(1);
+    expect(
+      hasText(root, 'Find the best time to leave with live traffic.'),
+    ).toBe(true);
+  });
+});
+
+describe('trips planned ahead', () => {
+  const classTrip = {
+    id: 'class',
+    name: 'Class',
+    from: { kind: 'current' },
+    to: SAC_STATE,
+    date: dateKey(START),
+    arrival: { hour: 23, minute: 30 },
+    repeat: 'weekdays',
+    days: [],
+    color: 'Green',
+  };
+
+  it('plans a trip in Trips, then shows its departure on Home', async () => {
+    const api = backend([sampleResponse('wait', START)]);
+    const root = await open(api);
+    goTo(root, 'Trips');
+    expect(hasText(root, 'A little room in your day.')).toBe(true);
+
+    press(root, 'Plan a trip');
+    expect(hasText(root, 'New trip')).toBe(true);
+    expect(pressable(root, 'Save trip').props.disabled).toBe(true);
+    pressLabeled(root, 'Choose a destination.');
+    press(root, SAC_STATE.name);
+    typeInto(root, 'Trip name', 'Class');
+    press(root, 'Weekdays');
+    press(root, 'Save trip');
+    await flush(1);
+
+    expect(hasText(root, 'Trip saved.')).toBe(true);
+    expect(hasText(root, 'Mon–Fri')).toBe(true);
+    const saved = JSON.parse(
+      (await AsyncStorage.getItem('waitItOut.scheduledTrips.v1'))!,
+    );
+    expect(saved).toEqual([
+      expect.objectContaining({ name: 'Class', repeat: 'weekdays' }),
+    ]);
+
+    press(root, 'See departure');
+    await flush(600);
+    expect(hasText(root, 'Class')).toBe(true);
+    const last = api.verdicts[api.verdicts.length - 1];
+    expect(last.destination).toEqual({
+      lat: SAC_STATE.lat,
+      lng: SAC_STATE.lng,
+    });
+    expect(typeof last.arriveBy).toBe('string');
+  });
+
+  it('opens Home on the next planned trip, unless told to plan quick drives', async () => {
+    await AsyncStorage.setItem(
+      'waitItOut.scheduledTrips.v1',
+      JSON.stringify([classTrip]),
+    );
+    const api = backend([sampleResponse('wait', START)]);
+    const root = await open(api);
+    await flush(600);
+    expect(allText(root)).toContain('Class');
+    expect(api.verdicts[0].arriveBy).toBeDefined();
+
+    goTo(root, 'Settings');
+    press(root, 'Quick trip planning');
+    goTo(root, 'Home');
+    expect(allText(root)).toContain('Departure planner');
+    expect(
+      JSON.parse((await AsyncStorage.getItem('waitItOut.appPreferences.v1'))!),
+    ).toEqual({ theme: 'system', home: 'quick' });
+  });
+
+  it('deletes a planned trip', async () => {
+    await AsyncStorage.setItem(
+      'waitItOut.scheduledTrips.v1',
+      JSON.stringify([classTrip]),
+    );
+    const root = await open(backend([sampleResponse('wait', START)]));
+    goTo(root, 'Trips');
+    pressLabeled(root, 'Edit Class');
+    press(root, 'Delete trip');
+    await flush(1);
+    expect(hasText(root, 'Trip deleted.')).toBe(true);
+    expect(hasText(root, 'A little room in your day.')).toBe(true);
+  });
+});
+
+describe('confirming a departure', () => {
+  it('sets a reminder that can be changed or turned off', async () => {
+    const schedule = jest
+      .spyOn(leaveReminder, 'scheduleLeaveReminder')
+      .mockResolvedValue('reminder');
+    const cancel = jest
+      .spyOn(leaveReminder, 'cancelLeaveReminder')
+      .mockResolvedValue();
+    try {
+      await saveTrip(campusTrip);
+      const root = await open(backend([sampleResponse('wait', START)]));
+      await flush(600);
+      expect(hasText(root, '10 min before')).toBe(true);
+      press(root, 'Confirm departure');
+      await flush(1);
+      expect(schedule).toHaveBeenCalledTimes(1);
+      expect(hasText(root, 'Leaving in 1 hr')).toBe(true);
+
+      pressLabeled(root, 'Edit reminder');
+      press(root, 'No reminder');
+      press(root, 'Save reminder');
+      await flush(1);
+      expect(cancel).toHaveBeenCalledWith('reminder');
+      expect(hasText(root, 'Reminder turned off.')).toBe(true);
+    } finally {
+      const finished = renderer;
+      renderer = undefined;
+      await act(async () => finished?.unmount());
+      schedule.mockRestore();
+      cancel.mockRestore();
+    }
+  });
+
+  it('confirms another time from the list of departures', async () => {
+    jest.spyOn(leaveReminder, 'scheduleLeaveReminder').mockResolvedValue('r');
+    await saveTrip(campusTrip);
+    const response = sampleResponse('wait', START);
+    const root = await open(backend([response]));
+    await flush(600);
+    press(root, 'See traffic predictions');
+    const later = response.slots.find(
+      slot =>
+        Date.parse(slot.departAt) >
+        Date.parse(response.verdict.recommended.departAt),
+    )!;
+    press(root, formatTime(later.departAt));
+    await flush(1);
+    expect(hasText(root, 'YOUR DEPARTURE IS SET')).toBe(true);
+    expect(hasText(root, `${formatTime(later.departAt)} departure`)).toBe(true);
+    (leaveReminder.scheduleLeaveReminder as jest.Mock).mockRestore();
+  });
+});
+
+describe('appearance', () => {
+  it('saves a light or dark choice', async () => {
+    const root = await open(backend([sampleResponse('wait', START)]));
+    goTo(root, 'Settings');
+    press(root, 'Dark');
+    await flush(1);
+    expect(
+      JSON.parse((await AsyncStorage.getItem('waitItOut.appPreferences.v1'))!),
+    ).toEqual({ theme: 'dark', home: 'next' });
+  });
+});
+
+describe('accounts', () => {
+  it('signs in and out from Settings → Account', async () => {
+    type Listener = (account?: { id: string; email?: string }) => void;
+    const listeners = new Set<Listener>();
+    let signedIn: { id: string; email?: string } | undefined;
+    const announce = (account?: { id: string; email?: string }) => {
+      signedIn = account;
+      listeners.forEach(listener => listener(account));
+    };
+    const accounts = {
+      current: jest.fn(async () => signedIn),
+      onChange: jest.fn((next: Listener) => {
+        listeners.add(next);
+        return () => {
+          listeners.delete(next);
+        };
+      }),
+      signIn: jest.fn(async () =>
+        announce({ id: 'u1', email: 'sam@example.com' }),
+      ),
+      signUp: jest.fn(async () => 'confirm_email' as const),
+      signOut: jest.fn(async () => announce(undefined)),
+      sendResetCode: jest.fn(async () => {}),
+      resendConfirmation: jest.fn(async () => {}),
+      verifyResetCode: jest.fn(async () => {}),
+      setNewPassword: jest.fn(async () => {}),
+      pendingReset: () => undefined,
+      accessToken: jest.fn(async () => undefined),
+    };
+    await AsyncStorage.setItem('waitItOut.welcome.v1', 'done');
+    await act(async () => {
+      renderer = ReactTestRenderer.create(
+        <App
+          baseUrl={BASE_URL}
+          fetchFn={backend([]).fetchFn as unknown as typeof fetch}
+          locate={jest.fn()}
+          accounts={accounts}
+        />,
+      );
+    });
+    await flush(1);
+    const root = renderer!.root;
+    goTo(root, 'Settings');
+    expect(
+      hasText(root, 'Not signed in. The app works without an account.'),
+    ).toBe(true);
+    press(root, 'Account');
+    await flush(1); // the panel reads the saved session first
+    typeInto(root, 'Email', 'sam@example.com');
+    typeInto(root, 'Password', 'hunter22');
+    await act(async () => {
+      pressable(root, 'Sign in').props.onPress();
+    });
+    expect(accounts.signIn).toHaveBeenCalledWith('sam@example.com', 'hunter22');
+    expect(hasText(root, 'sam@example.com')).toBe(true);
+
+    pressLabeled(root, 'Back');
+    expect(hasText(root, 'Signed in as sam@example.com')).toBe(true);
+    press(root, 'Account');
+    await flush(1);
+    await act(async () => {
+      pressable(root, 'Sign out').props.onPress();
+    });
+    expect(accounts.signOut).toHaveBeenCalled();
   });
 });

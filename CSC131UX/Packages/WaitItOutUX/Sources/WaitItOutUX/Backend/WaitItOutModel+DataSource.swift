@@ -114,8 +114,11 @@ extension WaitItOutModel {
     /// running request and clears every result, so nothing from the other source lingers and
     /// every trip starts again from loading, never from an out-of-date value. Then asks again,
     /// reconciles reminders and trip monitoring (which withdraws the trips from the server when
-    /// the Demo data mode was chosen), and brings the Map's route in line.
+    /// the Demo data mode was chosen), and brings the Map's route in line. An open Traffic
+    /// Radar is closed first, so a simulated drive never continues as a real one or the other
+    /// way round.
     func dataSourceDidChange() {
+        closeRadar()
         monitoringSourceDidChange()
         for task in departureTasks.values {
             task.cancel()
@@ -134,5 +137,7 @@ extension WaitItOutModel {
         syncDraftDeparture()
         reconcileReminders(force: true)
         restartRoute()
+        // A search running against the old source is never answered under the new one.
+        cancelPlaceSearch()
     }
 }

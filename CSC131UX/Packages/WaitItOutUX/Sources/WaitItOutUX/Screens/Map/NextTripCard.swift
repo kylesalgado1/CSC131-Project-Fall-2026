@@ -28,9 +28,7 @@ struct NextTripCard: View {
             .accessibilityAddTraits(.isHeader)
             content
         }
-        .padding(Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.mapNextTrip)
     }
@@ -62,6 +60,13 @@ struct NextTripCard: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            // The departure signal presents the forecast below it; it is never derived from
+            // the traffic colour.
+            DepartureSignalRow(
+                signal: DepartureSignal.make(state: trip.state, now: now),
+                isSimulated: trip.state.calculation?.isSimulated ?? false,
+                identifier: AccessibilityID.mapNextTripSignal
+            )
             DepartureRows(
                 state: trip.state,
                 formatter: formatter,
@@ -72,18 +77,17 @@ struct NextTripCard: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             if model.usesTestCommute {
-                Label(
-                    formatter.simulationText(
-                        scenario: model.testCommuteScenario,
-                        testDuration: model.testCommuteDuration,
-                        travelTime: model.simulatedTravelTime
-                    ),
-                    systemImage: "testtube.2"
+                let simulation = formatter.simulationText(
+                    scenario: model.testCommuteScenario,
+                    testDuration: model.testCommuteDuration,
+                    travelTime: model.simulatedTravelTime
                 )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(AccessibilityID.mapNextTripSimulation)
+                Label(simulation, systemImage: "testtube.2")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabelElement(simulation)
+                    .accessibilityIdentifier(AccessibilityID.mapNextTripSimulation)
             }
             if model.usesLiveBackend {
                 if model.showsMonitoringOnMap {

@@ -1,5 +1,9 @@
 import { getVerdict } from '../index';
-import { LIVE_DECAY_MINUTES, predictSlots } from '../predict';
+import {
+  LIVE_DECAY_MINUTES,
+  OPTIONAL_SOURCE_TIMEOUT_MS,
+  predictSlots,
+} from '../predict';
 import { FakeBaselineProvider, FakeLiveProvider } from '../providers/fake';
 import { LiveConditionsProvider, NoLiveConditions } from '../providers/live';
 import { DEFAULT_PREFERENCES, TripRequest } from '../types';
@@ -18,6 +22,25 @@ const flat = (minutes: number, samples?: number) =>
   new FakeBaselineProvider(() => minutes, samples);
 
 describe('predictSlots', () => {
+  it('returns a baseline verdict within the budget when optional feeds hang', async () => {
+    jest.useFakeTimers();
+    try {
+      const pending = getVerdict(request, {
+        baseline: flat(30),
+        live: { getAdjustment: () => new Promise(() => {}) },
+        weather: { getHourly: () => new Promise(() => {}) },
+      });
+      await jest.advanceTimersByTimeAsync(OPTIONAL_SOURCE_TIMEOUT_MS);
+      const { verdict, slots } = await pending;
+      expect(verdict.action).toBe('leave_now');
+      expect(slots.every(slot => slot.driveMinutes === 30)).toBe(true);
+      expect(verdict.confidence).toBe('Medium');
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('returns 15-minute slots covering at least 3 hours, starting now', async () => {
     const slots = await predictSlots(request, {
       baseline: flat(30),
@@ -48,6 +71,46 @@ describe('predictSlots', () => {
     expect(slots[2].driveMinutes).toBe(40);
     expect(slots[LIVE_DECAY_MINUTES / 15].driveMinutes).toBe(30);
     expect(slots[12].driveMinutes).toBe(30);
+  });
+
+  describe('with a measured drive time for right now', () => {
+    const live = new FakeLiveProvider({
+      available: true,
+      extraMinutes: 20,
+      currentMinutes: 44,
+      incidents: [],
+    });
+    const rain = {
+      getHourly: async () => [{ at: NOW, precipitationMm: 5 }],
+    };
+
+    it('uses it for leaving now, without adding rain delay again', async () => {
+      const slots = await predictSlots(request, {
+        baseline: flat(30),
+        live,
+        weather: rain,
+      });
+      expect(slots[0].driveMinutes).toBe(44);
+      expect(slots[0].arriveAt.getTime()).toBe(NOW.getTime() + 44 * 60_000);
+      // Later departures are still the baseline with rain and fading delay.
+      expect(slots[1].driveMinutes).toBe(
+        Math.round(30 * slots[1].weatherFactor! + 15),
+      );
+    });
+
+    it('does not use it when the user cannot leave until later', async () => {
+      const slots = await predictSlots(
+        {
+          ...request,
+          preferences: {
+            ...DEFAULT_PREFERENCES,
+            leaveAfter: new Date(NOW.getTime() + 30 * 60_000),
+          },
+        },
+        { baseline: flat(30), live },
+      );
+      expect(slots[0].driveMinutes).toBe(40);
+    });
   });
 
   it('falls back to the baseline when the live feed is unavailable', async () => {

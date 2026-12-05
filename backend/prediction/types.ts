@@ -1,3 +1,7 @@
+import type { TrafficReading } from './traffic';
+
+export type { TrafficLevel, TrafficReading } from './traffic';
+
 export interface LatLng {
   lat: number;
   lng: number;
@@ -8,7 +12,7 @@ export interface Route {
   destination: LatLng;
 }
 
-export type Goal = 'minimize_time' | 'arrive_by';
+export type Goal = 'balance' | 'minimize_time' | 'arrive_by';
 
 export interface Preferences {
   goal: Goal;
@@ -83,7 +87,17 @@ export interface LiveAdjustment {
   available: boolean;
   /** Extra minutes of drive time right now, on top of the baseline. */
   extraMinutes: number;
+  /**
+   * The whole drive time for leaving right now, as the live feed measures it.
+   * Absent when the feed only reports the extra delay.
+   */
+  currentMinutes?: number;
   incidents: Incident[];
+  /**
+   * How congested the road is right now, from the live route. Absent or null
+   * when the source cannot say.
+   */
+  traffic?: TrafficReading | null;
 }
 
 /** Predicted drive for one possible departure time. */
