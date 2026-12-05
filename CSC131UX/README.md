@@ -12,12 +12,18 @@ S3):
   (simulated)": the standalone prototype exactly as it was, with a simulated test commute, a
   schematic line, and in-app reminder previews, all labeled. A failed live request is never
   replaced by a simulated value.
-- **Still not used:** accounts. Device location is used only while a trip is under way on the
-  Map's driving map (the traffic radar) in Live mode, and only on the device, to place the
-  vehicle on the planned route; it is never sent to the backend, and access is asked for
-  (while the app is in use only) when the first trip is started there. Home and campus are set from the Map's
-  From and To bar: typed as coordinates or, in Live mode, picked from the team backend's place
-  search there, which receives the typed text. Notification permission is asked for only when
+- **Still not used:** accounts. In Live mode the trip's start is the device's **current
+  location** by default (2026-12-04): its position is read once at launch, when the Map is shown,
+  when the app returns to the foreground, and from the first accurate fix of a trip, and that start point is
+  sent to the backend as the origin of the route, the leave-home requests and any monitored
+  trip, like any start.
+  During a trip the moving position only places the vehicle on the route, on the device, and
+  is never sent. Access is asked for (while the app is in use only) the first time the Map
+  needs the start. A start or destination can also be set from the Map's From and To bar:
+  typed as coordinates or, in Live mode, picked from the team backend's place search there,
+  which receives the typed text; picking a start turns Current Location off, and the search's
+  **Current Location** row turns it on again. Trips need no calendar: **Start Directions** on
+  the Map's Directions card starts one at any time, and **Add to Calendar** is optional. Notification permission is asked for only when
   the user turns leave-home reminders on in Live mode.
 
 **Current state: backend integration, stage S3 with the review fixes (2026-11-19).** The host
@@ -57,8 +63,9 @@ and 0005: the `CommuteEstimating` boundary with a labeled `TestCommuteProvider`,
 test commute duration in Settings, and the pure calculation **leave home = ideal arrival -
 travel time**, shown read-only in Calendar details, the editor, and a next-trip card).
 Step 0006 added typed **home and campus** places (in Settings until 2026-12-03, now in the
-Map's From and To bar; no location permission,
-geocoding, or network lookup) and sends the home as the origin of every commute request. It
+Map's From and To bar; at the time no location permission,
+geocoding, or network lookup; since 2026-12-04 the start follows the current location by
+default in Live mode) and sends the home as the origin of every commute request. It
 completed the Map: home and campus pins joined by a dashed line labeled as schematic, not a
 route; a camera that fits both; a next-trip card with the event, ideal arrival, read-only
 leave-home time, and the estimate's source and age; and an always-visible "Demo estimate"
@@ -94,14 +101,16 @@ WaitItOutUXPrototype/                  Thin app host (target WaitItOutUXPrototyp
                                        model; registers the trip notification category (stage S3)
   SystemPushRegistrar.swift            PushRegistering over the system notification permission
                                        and push registration (stage S3)
-  SystemVehicleLocator.swift           VehicleLocating over the system location service, for the
-                                       traffic radar: while the app is in use, during a trip only
+  SystemVehicleLocator.swift           VehicleLocating over the system location service, while
+                                       the app is in use: two instances, the traffic radar's
+                                       (during a trip only) and the start's (one read for
+                                       Current Location)
   SystemRadarSpeaker.swift             RadarSpeaking over the system speech synthesizer, for the
                                        radar's optional voice alerts
   SystemRadarDisplayWaker.swift        RadarDisplayWaking over the system idle timer: the display
                                        stays awake during a trip while the app is active
   Info.plist                           Partial: the default server address, local networking, and
-                                       the sentence shown when the traffic radar asks for location
+                                       the sentence shown when the app asks for location
                                        access while the app is in use; everything else is
                                        generated (stage S3)
   WaitItOutUXPrototype.entitlements    aps-environment = development (stage S3)
@@ -343,8 +352,9 @@ AGENTS.md                              Working conventions for later work
 
 - The **app host** (`WaitItOutUXPrototype`) owns the process entry point, the composition,
   and the system APIs the package never names: notification permission with push
-  registration, the application delegate's callbacks, and, for the traffic radar in Live mode,
-  the location service (`SystemVehicleLocator`) and the speech synthesizer
+  registration, the application delegate's callbacks, and, in Live mode, the location service
+  (`SystemVehicleLocator`, one instance for the traffic radar and one for the current-location
+  start), the radar's speech synthesizer
   (`SystemRadarSpeaker`), and in both data modes the display's idle timer
   (`SystemRadarDisplayWaker`). `AppDependencies.makeGraph()` chooses
   the concrete clock, preferences store, activity repository, commute provider, reminder
@@ -373,7 +383,7 @@ Integration boundaries present after step 0007:
 | File I/O for both stores | `FileAccessing` | `LocalFileAccess` (`FileManager`, atomic writes); tests inject an in-memory fake with read, write, and move failures |
 | Reminders | `ReminderScheduling` | `PreviewReminderScheduler`: in-app previews only, no permission, no system notification, deterministic failure simulation ([`docs/REMINDERS.md`](docs/REMINDERS.md)) |
 | Commute estimation | `CommuteEstimating` | `TestCommuteProvider` (simulated: the Settings test duration shaped by the Prototype testing scenario, Normal, Slow, Unavailable, or Error; labeled TEST DATA) |
-| Home and campus | `PreferencesStoring` (`UserPreferences.places`) | Typed `CommutePlace` values set from the Map's From and To bar (Settings has no places section since 2026-12-03) and kept by the settings store with the other preferences; the labeled samples until edited. No location permission, geocoding, or network lookup in the Demo data mode; in Live mode a place can also be picked from the team backend's place search (`PlaceSearching`, `BackendPlaceSearch`, 2026-12-03) |
+| Home and campus | `PreferencesStoring` (`UserPreferences.places`) | Typed `CommutePlace` values set from the Map's From and To bar (Settings has no places section since 2026-12-03) and kept by the settings store with the other preferences; the labeled samples until edited. No location permission, geocoding, or network lookup in the Demo data mode; in Live mode a place can also be picked from the team backend's place search (`PlaceSearching`, `BackendPlaceSearch`, 2026-12-03), and the start is by default the device's current location (`UserPreferences.startsAtCurrentLocation`, `LiveBackend.startLocator`, 2026-12-04), stored as a place named "Current Location" |
 
 No route-display adapter or routing framework was built in step 0006: the Map draws a
 schematic straight line between the two configured places, which needs only their
@@ -488,7 +498,7 @@ Stage S3 makes the backend the running app's normal flow.
 - **Project.** `WaitItOutUXPrototype.entitlements` carries `aps-environment` = `development`, and
   a partial `Info.plist` (merged with the generated one) holds the default server address,
   `NSAllowsLocalNetworking`, and `NSLocationWhenInUseUsageDescription`, the sentence the system
-  shows when the traffic radar asks for location access. No `DEVELOPMENT_TEAM` is set: simulator builds need none. A device
+  shows when the app asks for location access (the start's current location, or the traffic radar). No `DEVELOPMENT_TEAM` is set: simulator builds need none. A device
   build does, and because of the entitlement it has to be a team whose App ID has the Push
   Notifications capability (see "Requirements").
 - **Checker.** See "Static checks".
@@ -777,11 +787,16 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
 - Since 2026-12-03 home and campus are set only from the Map's **From and To bar** (see
   "From and To bar" below); the Home and campus section that Settings had after "Prototype
   information" is gone, and Prototype information only says "Sample locations", "Your own
-  places", or which one is still the sample ("Your own home, sample campus"). Each row in the bar shows the place's name and a SAMPLE badge while it holds the
+  places", which one is still the sample ("Your own home, sample campus"), or, while the start
+  follows the device, "Current location, sample campus" ("Current location not known yet, ..."
+  before a position is read). Each row in the bar shows the place's name and a SAMPLE badge while it holds the
   labeled sample value. In the Demo data mode a row opens the place editor; with the team
   backend it opens the place search, where **Enter Coordinates Instead** opens the editor and
-  **Use Sample Home** or **Use Sample Campus** (shown only for a place that is not the sample)
-  puts the sample back at once.
+  **Use Sample Campus** (shown only for a destination that is not the sample) puts the sample
+  back at once. With the team backend and a location source the start has no sample: the From
+  row reads **Current Location** (or "Finding your location…", or why access is off), and the
+  search's **Current Location** row replaces Use Sample Home. In the Demo data mode the start
+  is still the labeled Sample home.
 - The samples are `SampleLocation.demoHome` ("Sample home", 38.4088, -121.3716: a coarse point
   near central Elk Grove, CA, not a real address) and `SampleLocation.demoCampus` ("Sample
   campus", 38.5610, -121.4237, Sacramento State area).
@@ -790,7 +805,8 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   a valid, changed value and applies the whole place at once (`applyPlaceInput`), so a
   half-typed coordinate never reaches a commute request. Cancel discards; the sheet cannot be
   swiped away with unsaved changes. **Use Sample Home** or **Use Sample Campus** fills in the
-  sample values; nothing changes until Save.
+  sample values; nothing changes until Save. Saving a start here, as picking one in the search
+  does, turns Current Location off.
 - Parsing (`PlaceInput.parseDegrees`) is strict: an optional sign, digits, and at most one
   decimal separator, either a period or a single decimal comma. Surrounding spaces are
   ignored and a typographic minus counts as a minus. Exponents, hexadecimal, "nan", "inf",
@@ -801,10 +817,16 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   `PlaceRole`) is part of `UserPreferences.places`, so the settings store keeps it with the
   appearance and test settings. Tolerant decoding replaces a missing or unusable stored place
   with its sample and keeps the other one.
-- A place never comes from the device's location, and setting one asks for no permission
-  (only the traffic radar reads the location, during a trip in Live mode). In the Demo data mode nothing is
-  looked up; in Live mode the Map's From and To bar can also pick a place from the team
-  backend's place search (see "From and To bar").
+- The destination never comes from the device's location, and setting a place by hand asks
+  for no permission. Only the start does, in Live mode with a location source and Current
+  Location on (the default): the position is read once at launch (after stored settings load), when the Map is shown or
+  the app returns to the foreground, when Current Location is chosen in the search, when a trip ends,
+  and from a trip's first accurate fix (once per trip, no re-routing after that). Fixes less accurate than 100 m
+  and moves under 100 m are ignored. Until a position is known, or while location access or
+  Precise Location is off, the start is pending: nothing is routed, planned, or monitored, and
+  the Map shows only the destination. In the Demo data mode nothing is located or looked up (a
+  stored Current Location start goes back to the Sample home); in Live mode the Map's From and
+  To bar can also pick a place from the team backend's place search (see "From and To bar").
 
 ### Campus activities and the commute request
 
@@ -821,7 +843,9 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
 ### The Map tab
 
 - **Pins and line.** Home and campus are map markers ("Home: Sample home" in teal, "Campus:
-  Sample campus" in indigo) joined by a dashed, straight `MapPolyline`. The map labels the line
+  Sample campus" in indigo) joined by a dashed, straight `MapPolyline`. A start that is the
+  device's position reads "Current Location" with a location glyph (and "Start" on the driving
+  map); while the start is pending only the destination pin is drawn. The map labels the line
   "Schematic line, not a route" at its midpoint, and the places card repeats it in words. The
   line ignores roads; it only shows which two places a trip connects.
 - **Camera.** `MapCameraFit` (pure) returns the region: the smallest box holding both places,
@@ -834,6 +858,13 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   on an iPad too); a map the user moved keeps its center and camera height through a turn (the
   shorter landscape map then takes in more around it) and is back where it was after turning
   back, and closing the place search or editor without a change leaves it where it is.
+- **Directions card (2026-12-04).** The top of the trip panel: "From <start> to <destination>"
+  ("To <destination>" while the start is pending), the driving route's length and time with
+  traffic once the backend gave one (or "Finding your location…", or why location is off),
+  **Start Directions** (shown when the radar can run), which starts a trip on the driving map
+  at once, and the optional
+  **Add to Calendar**, which opens the Calendar with a new activity at this destination. No
+  calendar activity is needed to start a trip.
 - **Next trip card.** The next saved activity that has not started (within 7 days): its title
   and SAMPLE badge, the event day and start with the ideal arrival ("Monday, November 2: arrive
   by 8:15 AM for the 9:00 AM start"), the read-only leave-home time, the formula ("Ideal
@@ -849,8 +880,9 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   three characters asks the backend's `GET /places` once typing pauses, the results list their
   addresses and their distance from the trip's other end, and picking one makes it home or
   campus, which re-fits the map and asks every leave-home time and the route again. "Enter
-  Coordinates Instead" opens the place editor, and "Use Sample Home" or "Use Sample Campus"
-  puts a changed place back to its sample. In the Demo data mode, which looks nothing up, the
+  Coordinates Instead" opens the place editor, and "Use Sample Campus" (or "Use Sample Home"
+  when the start cannot follow the device) puts a changed place back to its sample; with a
+  location source the start's search lists **Current Location** first instead. In the Demo data mode, which looks nothing up, the
   rows open the place editor directly. This bar is the only place to set home and campus.
 - **Route section** (formerly the places card). Under the next trip in the same panel: the
   note "The dashed line is a schematic connection, not a driving route. Straight-line
@@ -863,7 +895,7 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   scenario is not Normal. VoiceOver reads "Demo estimate, Normal scenario. Commute times are
   simulated, not live traffic."
 - **Layout.** The navigation bar is hidden on the Map. The From and To bar is a top safe-area
-  inset (capped at 40% of the height) and the next trip and route share one floating panel in
+  inset (capped at 40% of the height) and the Directions card, next trip and route share one floating panel in
   a bottom inset capped at 58% of the height left under the bar (both 560 points wide at
   most), each as tall as its content and scrolling only when it needs more than its cap, so
   the map between them stays visible and the camera fits the pins into that space. On an
@@ -876,8 +908,9 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   tile-failure callback, so the app cannot detect missing tiles; the places card says that
   tiles need a network connection and that the trip summary works without them.
 - The Map's minute tick (`MapScreen.runClock`, from step 0005) also refreshes stale
-  estimates. The Map itself reads no device location outside a trip (only the traffic radar of
-  its driving map does, in Live mode), and in the demo there is no routing, geocoding, or traffic data.
+  estimates. Outside a trip the Map reads the device's location only for the current-location
+  start (once per showing, in Live mode); during a trip the traffic radar of its driving map
+  reads it, and in the demo there is no location, routing, geocoding, or traffic data.
 - **Departure signal and traffic light (submission polish).** When there is a next trip, the
   next-trip card shows a lit clock with one line of words just before the leave-home rows
   (`map.nextTripSignal`; without a next trip there is no signal row, as there is nothing to
@@ -899,8 +932,8 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   state; only their brightness moves, slowly, and not at all with Reduce Motion. The route's
   midpoint shows the supplied vehicle art (`Resources/Navigation.xcassets`), turned to the
   road's direction there. The art was reused as supplied (Blender was not available to
-  re-render it); the supplied destination and arrow art are not used, since the Map
-  shows neither device location nor turn-by-turn directions.
+  re-render it); the supplied destination and arrow art are not used: the Map draws no live
+  device-location dot (a current-location start is an ordinary pin).
 
 ### Prototype testing (Settings)
 
@@ -1105,8 +1138,8 @@ says what is ahead on the planned route. Its rules, wording, wire format, assets
 integration status are in [`docs/TRAFFIC_RADAR.md`](docs/TRAFFIC_RADAR.md); this chapter says
 only where it lives in this project.
 
-- **Starting a trip.** The Map's From and To bar shows a "Start" button (`map.startTrip`,
-  spoken "Start trip") when `model.radarAvailability.canOpen`: in the Demo data mode always
+- **Starting a trip.** The Map's Directions card, at the top of the trip panel, shows
+  **Start Directions** (`map.startTrip`) when `model.radarAvailability.canOpen`: in the Demo data mode always
   (the simulated drive), in Live mode when the host supplied both a route provider and a
   location source. Start opens the radar's session and, in the Demo data mode, starts the
   simulated drive moving. The Map itself becomes the driving map; there is no other screen.
@@ -1159,7 +1192,8 @@ only where it lives in this project.
   rendered by `scripts/blender/build_radar_assets.py` into `Resources/Radar.xcassets`
   ([`design/radar/README.md`](design/radar/README.md)). No text or state is in any image; the
   lamp colour is a tint applied in code.
-- **Host.** Three small adapters: `SystemVehicleLocator` (location during a trip),
+- **Host.** Three small adapters: `SystemVehicleLocator` (location during a trip; a second
+  instance reads the current-location start),
   `SystemRadarSpeaker` (speech) and `SystemRadarDisplayWaker` (keeps the display awake during
   a trip while the app is active). `Info.plist` carries the sentence the system shows when
   location is asked for.
@@ -1209,7 +1243,7 @@ WaitItOutUXPrototype, Run). To start from empty data, delete the app from the si
     VoiceOver: blocks read title, time, arrival, and repeat; resize handles adjust in
     15-minute steps; Add Activity and the editor pickers replace every gesture.
 13. **A simulated trip on the Map** (the traffic radar, `docs/TRAFFIC_RADAR.md` section 4.8).
-    Map: tap Start (the car, spoken "Start trip") in the From and To bar. The Map turns into
+    Map: tap Start Directions on the Directions card under the map. The Map turns into
     the driving map and the simulated drive starts moving by itself; the whole drive takes
     under a minute. Watch:
     - the turn banner at the top counting down to the next made-up turn ("Bear left onto
@@ -1258,7 +1292,10 @@ status"; steps 4, 8, and 9 have not been walked by hand.
    simulator): Try Again, or relaunch. The card shows the recommended departure, the predicted
    arrival, the backend's reason, the traffic source it named, and its confidence; the status
    row reads "Connected to <host>. Last answer <time>."; when the server provides routes the
-   line becomes solid and is labeled "Route via <source>".
+   line becomes solid and is labeled "Route via <source>". The start is Current Location by
+   default: allow location access when asked and give the simulator a location (Features >
+   Location), or pick a start from the From row; until the start is known nothing is planned
+   and the Map shows only the destination.
 6a. **Search for a start and a destination** (team backend running). Tap the To row at the
    top of the Map, type "sac state": after a short pause "Sacramento State, 6000 J Street"
    is listed with its distance from home. Pick it: the sheet closes, the To row and the
@@ -1268,9 +1305,10 @@ status"; steps 4, 8, and 9 have not been walked by hand.
    says the team backend could not be reached, with Try Again. The fixture
    server knows only the short names in `backend/places/aliases.ts` (such as "sac state",
    "sfsu", "ucla"); a real server also searches addresses.
-6b. **Start a trip** (team backend running; `docs/TRAFFIC_RADAR.md` section 4.8). Tap Start
-   in the From and To bar: iOS asks for location access while the app is in use, the first
-   time. Until the vehicle is placed on the route the banner shows the reason line, such as
+6b. **Start a trip** (team backend running; `docs/TRAFFIC_RADAR.md` section 4.8). iOS asks
+   for location access while the app is in use the first time the Map is shown, for the
+   Current Location start (or, if that was not answered, when the trip starts). Tap
+   **Start Directions** on the Map's Directions card; no calendar activity is needed. Until the vehicle is placed on the route the banner shows the reason line, such as
    "Checking traffic on your route" or "Waiting for your position", every lamp is dim with "Traffic unavailable", and the route has no highlight.
    Set the simulator's location to a point on the route (Features > Location > Custom
    Location): the vehicle appears on the route, the camera follows it heading-up, and the
@@ -1336,7 +1374,8 @@ status"; steps 4, 8, and 9 have not been walked by hand.
    directly; with the team backend it opens the place search, whose "Enter Coordinates
    Instead" opens the editor), type a name and decimal-degree coordinates, and Save: the Map
    re-fits both pins and every leave-home time recalculates. "Use Sample Home" or "Use Sample
-   Campus" in the editor, then Save, restores a sample.
+   Campus" in the editor, then Save, restores a sample. With the team backend, saving a start
+   turns Current Location off; the search's Current Location row turns it back on.
 7. To see persistence: load the samples, change a setting, then stop the app in Xcode and run
    it again; the schedule and settings are still there.
 8. To see reminder previews: with the samples loaded, Settings > Leave-home reminders, turn on

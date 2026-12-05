@@ -57,6 +57,16 @@ extension WaitItOutModel {
         startPlaceSearch(query, for: role, using: search, debounce: debounce)
     }
 
+    /// Where a search for `role` ranks near, and its results' distances are measured from: the
+    /// trip's other end. A start still being located is no place yet, so a destination search
+    /// then ranks near the destination on hand.
+    public func placeSearchAnchor(for role: PlaceRole) -> GeoCoordinate {
+        if role == .campus, !isStartPending {
+            return places.home.coordinate
+        }
+        return places.campus.coordinate
+    }
+
     /// Try Again after a failed search: asks for the same text at once.
     public func retryPlaceSearch() {
         guard canSearchPlaces, let search = liveBackend?.placeSearch,
@@ -84,7 +94,11 @@ extension WaitItOutModel {
     public func choosePlace(_ suggestion: PlaceSuggestion, for role: PlaceRole) -> Bool {
         guard let place = suggestion.place else { return false }
         cancelPlaceSearch()
-        setPlace(place, for: role)
+        if role == .home {
+            setSavedStart(place)
+        } else {
+            setPlace(place, for: role)
+        }
         return true
     }
 
@@ -108,7 +122,7 @@ extension WaitItOutModel {
         placeSearchTracking.role = role
         placeSearchTracking.isWaiting = debounce > .zero
         placeSearch = .searching(query: query, earlier: earlier)
-        let near = places[role == .home ? .campus : .home].coordinate
+        let near = placeSearchAnchor(for: role)
         placeSearchTask = Task { [weak self] in
             if debounce > .zero {
                 do {

@@ -152,15 +152,37 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Home and campus are `CommutePlace` values (valid by construction) in `UserPreferences.places`.
   Parse typed text only through `PlaceInput` (strict decimal degrees) and change places only
   through the model's `applyPlaceInput(_:for:)`, `setPlace(_:for:)`, and `resetPlacesToSample()`,
-  which persist the preferences and recalculate. A place never comes from the device's location
-  (only the traffic radar reads it, while a trip is under way in Live mode). The only lookup is the
-  team backend's place search from the Map's From and To bar (see "Place search rules").
+  which persist the preferences and recalculate. The destination never comes from the device's
+  location; the start does only through the current-location start below (Live mode). The only
+  lookup is the team backend's place search from the Map's From and To bar (see "Place search
+  rules").
+- Current-location start (2026-12-04): `Places/WaitItOutModel+StartLocation.swift`. While
+  `UserPreferences.startsAtCurrentLocation` is on (default true, written to JSON only when
+  false) and `canLocateStart` (team backend in use and the host composed
+  `LiveBackend.startLocator`, a second `SystemVehicleLocator`, never the radar's
+  `vehicleLocator`), `places.home` is the device's position stored as a place named "Current
+  Location". It is read once (`refreshStartLocation()`) after stored preferences load, when the
+  Map is shown or the app returns to the foreground with the Map on screen, when a trip ends,
+  and when the data source changes back to the team backend; when the search's Current Location row is
+  chosen (`useCurrentLocationAsStart()`), and from a trip's first accurate fix, once per trip
+  (`pinTripStartIfNeeded(with:)`, which re-asks the route; no other re-routing). Fixes worse
+  than 100 m accuracy and moves under 100 m are ignored. Picking or typing a start turns it off
+  (`setSavedStart`); the Demo data mode never locates and puts a stored "Current Location"
+  start back to the sample home (the flag stays). While `isStartPending` (no position yet,
+  access denied, or Precise Location off) nothing is routed, planned, or monitored and the Map
+  draws only the destination. The start's coordinate goes to the backend as the origin like
+  any start; the moving position during a trip never does. Only
+  `WaitItOutUXPrototype/SystemVehicleLocator.swift` names the location manager; do not read the
+  position any other way.
 - Since 2026-12-03 home and campus are set only from the Map's From and To bar: Settings has no
   places section. A row opens the place search (team backend) or the coordinate editor (Demo);
   the search sheet offers "Enter Coordinates Instead" and, for a place that is not the labeled
-  sample, "Use Sample Home|Campus"; the editor offers "Use Sample". Do not add place controls
-  back to Settings. Settings' Prototype information only reports `placesSummary` ("Sample
-  locations", "Your own places", or which one of the two is still the sample).
+  sample, "Use Sample Home|Campus" (for the start only while `!canLocateStart`; otherwise the
+  start's search shows the Current Location row, `placeSearch.currentLocation`, instead); the
+  editor offers "Use Sample". Do not add place controls back to Settings. Settings' Prototype
+  information only reports `placesSummary` ("Sample locations", "Your own places", which one of
+  the two is still the sample, or, while the start follows the device, "Current location, ..."
+  or "Current location not known yet, ...").
 - Campus activities (destination id `sampleCampus.destinationID`, `demo-campus`) resolve
   through `resolvedDestination(_:)` when a request is made and when a screen shows them. Never
   rewrite stored destinations when the campus changes; the stored copy is a snapshot.
@@ -272,10 +294,12 @@ in `docs/BACKEND_INTEGRATION.md`.
   coordinate editor: the Demo data mode never looks anything up.
 - Searches go only through `searchPlaces(_:for:debounce:)`, `retryPlaceSearch()`, and
   `cancelPlaceSearch()`; a pick only through `choosePlace(_:for:)`, which ends the search and
-  calls `setPlace`. Only the result's name and coordinate are stored, so the settings file keeps
+  calls `setPlace` (for the start `setSavedStart`, which also turns Current Location off; the
+  search's Current Location row calls `useCurrentLocationAsStart()` instead). Only the result's name and coordinate are stored, so the settings file keeps
   its keys. `placeSearch` is never stored. Requests wait `placeSearchDebounce` (350 ms, the team
   app's value) inside their task, need `PlaceSearchQuery.minimumLength` (3) characters, are
-  ranked near the trip's other end, and are token-guarded: an answer for older text, another
+  ranked near the trip's other end (`placeSearchAnchor(for:)`; while the start is pending a
+  destination search ranks near the destination on hand), and are token-guarded: an answer for older text, another
   field, or another source is dropped. `debounce: .zero` (the keyboard's Search key) sends a
   request still in its pause at once. `dataSourceDidChange()` cancels the search.
 - Cut the query only with `PlaceSearchQuery.bounded`: at most 100 Unicode scalars, between
@@ -296,10 +320,10 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Try Again is offered for a failed search only when it can help
   (`placeSearchCanBeRetried(after:)`): never for `PlaceSearchFailure` or a missing address.
 - Identifiers: `map.tripBar`, `map.stylePicker` (now the map style menu in the bar),
-  `placeSearch.sheet|field|status|retry|current|coordinates|useSample|cancel`, and
+  `placeSearch.sheet|field|status|retry|current|currentLocation|coordinates|useSample|cancel`, and
   `placeSearch.result.<index>`. `LiveModeUITests` and `FixtureBackendEndToEndUITests` (both in
-  `LiveModeUITests.swift`) repeat every `placeSearch` identifier; no UI test reads
-  `map.tripBar` or `map.stylePicker` yet.
+  `LiveModeUITests.swift`) repeat every `placeSearch` identifier except
+  `placeSearch.currentLocation`; no UI test reads it, `map.tripBar` or `map.stylePicker` yet.
 
 ## Floating tab bar rules (2026-12-03)
 - `WaitItOutRootView` keeps its `TabView` (per-tab state and navigation stacks, bound to
@@ -663,8 +687,8 @@ in `docs/BACKEND_INTEGRATION.md`.
   `"sandbox"` for Debug and Release alike. Change both together for a distribution build (the
   checker compares them).
 - `Info.plist` is partial (`GENERATE_INFOPLIST_FILE` stays `YES`): it holds only the default
-  server address, the sentence the system shows when the traffic radar asks for location access
-  while the app is in use, and `NSAllowsLocalNetworking`, which lets a development server on this
+  server address, the sentence the system shows when the app asks for location access while
+  it is in use (for the current-location start or the traffic radar), and `NSAllowsLocalNetworking`, which lets a development server on this
   machine or the local network answer over plain http. Real deployments use https; do not add
   `NSAllowsArbitraryLoads` or exception domains.
 
@@ -707,7 +731,8 @@ in `docs/BACKEND_INTEGRATION.md`.
   (section 7.2) are run by both test suites, so a rule changed on one side fails there. The
   driving map (section 4.8) and the reading of `guidance` (section 2.1) are iOS only.
 - Since 2026-12-04 the radar runs on the Map as a driving mode, not on a screen of its own.
-  Start in the From and To bar (`map.startTrip`) calls `model.openRadar()` and
+  Start Directions on the Map's Directions card (`map.startTrip`, `Screens/Map/DirectionsCard.swift`;
+  no calendar activity is needed) calls `model.openRadar()` and
   `model.startRadarSimulation()` (which does nothing outside the Demo data mode); End
   (`driving.endTrip`) calls `model.closeRadar()`. The former full-screen radar,
   `TrafficRadarScreen`, is now the trip's scan sheet, opened by the bar's Scan button
@@ -747,12 +772,18 @@ in `docs/BACKEND_INTEGRATION.md`.
 - Requests: the radar reuses the Map's route request. Starting a trip asks only when the last
   request is 5 minutes old; during the trip it asks every 5 minutes, sooner only after a
   passing failure (1 minute, then 2). Never ask per fix, per tick or per mile. The vehicle's
-  position is never put in a request.
+  moving position is never put in a request. The one exception is the current-location start:
+  the trip's first accurate fix may move it once (`pinTripStartIfNeeded(with:)`), which asks for
+  the route from the new start; it is never moved again during the trip.
 - Location, speech and the display: the package names no system API for them. The host's
   adapters are `SystemVehicleLocator` (`VehicleLocating`), `SystemRadarSpeaker`
   (`RadarSpeaking`) and `SystemRadarDisplayWaker` (`RadarDisplayWaking`), each allowed by
-  exact file in `scripts/check_project_structure.py`. Location is asked for only when a trip
-  starts in Live mode, while the app is in use, and released when it ends. With only
+  exact file in `scripts/check_project_structure.py`. The host composes two
+  `SystemVehicleLocator` instances: the radar's (`LiveBackend.vehicleLocator`) and the start's
+  (`LiveBackend.startLocator`). Location is asked for only while the app is in use: first when
+  the Map needs the current-location start in Live mode, and by the radar when a trip starts
+  in Live mode with access not yet given. The radar's locator is released when the trip ends,
+  the start's after its first accurate fix or when the Map is no longer shown. With only
   approximate location no position is read.
 - The traffic lights are Blender housings with one lens image tinted in code: the horizontal
   one on the scan sheet (`RadarTrafficLight`) and the compact vertical one on the driving map

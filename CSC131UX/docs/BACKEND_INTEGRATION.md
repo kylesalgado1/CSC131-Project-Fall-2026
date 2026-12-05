@@ -135,7 +135,11 @@ still stored for it.
   So that the server can reach the device, it also gets the push token, the push environment,
   and whether notifications are allowed. This is exactly what the server uses; the activity's
   start time and the destination's name, which the contract would accept, are not sent.
-- **Never:** the device's location (read only during a trip on the Map's driving map, the traffic radar, and kept on the device), an account, a name, an e-mail
+- **The start point**, when the trip starts at Current Location (the default in Live mode
+  since 2026-12-04): the device's position as read when the Map was shown or the trip started,
+  sent as the origin of the route and leave-home requests and of the monitored trips, exactly
+  like a start picked from the search.
+- **Never:** the device's moving position during a trip (it only places the vehicle on the route, on the device), an account, a name, an e-mail
   address, the saved schedule beyond the upcoming trips, or anything while the saved schedule
   cannot be read.
 

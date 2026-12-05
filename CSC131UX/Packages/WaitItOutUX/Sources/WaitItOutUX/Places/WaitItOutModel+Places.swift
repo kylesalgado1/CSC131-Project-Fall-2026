@@ -2,7 +2,8 @@ import Foundation
 
 /// Home and campus (step 0006). Both are `CommutePlace` values in `UserPreferences`, typed as
 /// coordinates from the Map's From and To bar or, in Live mode, picked from the team backend's
-/// place search (`choosePlace`); no location permission is used.
+/// place search (`choosePlace`). In Live mode with a location source the start (home) is by
+/// default the device's current location (`WaitItOutModel+StartLocation`).
 ///
 /// Every trip goes from home to campus. Activities store a copy of their destination; one
 /// whose destination id is the campus id (`sampleCampus.destinationID`) always resolves to
@@ -32,6 +33,12 @@ extension WaitItOutModel {
     /// Settings' Prototype information value for home and campus: which of the two are still
     /// the labeled samples, so one changed place is not reported as both.
     public var placesSummary: String {
+        if usesCurrentLocationStart {
+            if isStartPending {
+                return isSamplePlace(.campus) ? "Current location not known yet, sample campus" : "Current location not known yet, your own campus"
+            }
+            return isSamplePlace(.campus) ? "Current location, sample campus" : "Current location, your own campus"
+        }
         switch (isSamplePlace(.home), isSamplePlace(.campus)) {
         case (true, true): return "Sample locations"
         case (false, false): return "Your own places"
@@ -57,7 +64,11 @@ extension WaitItOutModel {
     public func applyPlaceInput(_ input: PlaceInput, for role: PlaceRole) -> [PlaceIssue] {
         switch input.place() {
         case .success(let place):
-            setPlace(place, for: role)
+            if role == .home {
+                setSavedStart(place)
+            } else {
+                setPlace(place, for: role)
+            }
             return []
         case .failure(let error):
             return error.issues

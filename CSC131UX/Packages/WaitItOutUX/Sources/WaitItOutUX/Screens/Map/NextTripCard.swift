@@ -6,7 +6,8 @@ import SwiftUI
 /// scenario. While reminders are on, the compact reminder preview follows (step 0007). In the
 /// Live data mode (stage S3) the server's monitoring status takes the preview's place, with the
 /// server's plan for this trip and "I've Left" while the server is monitoring it. When
-/// nothing is scheduled the card offers a calendar setup action instead.
+/// nothing is scheduled the card offers a calendar setup action instead, as an option: a trip
+/// needs no activity, since Start Directions above it starts one at any time.
 @MainActor
 struct NextTripCard: View {
     let model: WaitItOutModel
@@ -120,7 +121,7 @@ struct NextTripCard: View {
 
     private var emptyContent: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text(model.activitiesStatus.failureMessage ?? "No activities yet. Add one with its start, end, and ideal arrival, and the time to leave home appears here.")
+            Text(model.activitiesStatus.failureMessage ?? "Optional: add an activity with its start, end, and ideal arrival, and the time to leave home appears here. Directions above work without one.")
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
@@ -128,7 +129,7 @@ struct NextTripCard: View {
             } label: {
                 Label("Add Activity", systemImage: "plus")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .accessibilityIdentifier(AccessibilityID.mapNextTripAddActivity)
             .accessibilityHint("Opens the Calendar with a new activity for today")
             Text("The labeled sample schedule can also be loaded in Settings.")

@@ -17,7 +17,14 @@ import SwiftUI
 /// in landscape, too short for a bar above and a panel below, both move into one scrolling
 /// column beside the map.
 ///
-/// **Driving mode** (Traffic Radar contract, section 4.8). Start in the From and To bar starts a
+/// **Directions.** The trip panel opens with the Directions card: from the start to the
+/// destination, with Start Directions, so a trip needs no calendar, and an optional Add to
+/// Calendar for leave-home times. On the team backend the start is the device's current
+/// location unless a place was picked for it (`WaitItOutModel+StartLocation`); the position is
+/// read when the Map is shown and when the app returns to the foreground, and the route is
+/// drawn from there. Until a position is known no start pin, line or route is shown.
+///
+/// **Driving mode** (Traffic Radar contract, section 4.8). Start Directions starts a
 /// trip: the same map turns into the driving map, with no other screen. The camera follows the
 /// vehicle heading-up at a fixed driving zoom; the turn banner sits across the top, the small
 /// vertical traffic light on the right edge under it, and the arrival bar across the bottom.
@@ -67,7 +74,7 @@ public struct MapScreen: View {
     /// Public since step 0008 so the team can place this screen in its own tab bar.
     public init(model: WaitItOutModel) {
         self.model = model
-        _cameraPosition = State(initialValue: Self.fittedCamera(for: model.places, route: model.routeState.geometry, fallback: model.sampleCampus))
+        _cameraPosition = State(initialValue: Self.fittedCamera(for: model.places, route: model.routeState.geometry, fallback: model.sampleCampus, includesStart: !model.isStartPending))
     }
 
     /// The trip under way, or `nil` while there is none.
@@ -140,12 +147,22 @@ public struct MapScreen: View {
             .task {
                 await runClock()
             }
+            // The start follows the device: its position is read while the Map is shown.
+            .onAppear {
+                model.refreshStartLocation()
+            }
+            .onDisappear {
+                model.stopLocatingStart()
+            }
             // The radar's clock and the trip's app-activity hook live in `WaitItOutRootView`,
             // above the tabs, so a trip keeps running while another tab is shown.
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     now = model.currentDate()
                     model.refreshDepartures()
+                    model.refreshStartLocation()
+                } else if phase == .background {
+                    model.stopLocatingStart()
                 }
             }
             .onChange(of: model.places) { _, places in
@@ -261,22 +278,32 @@ public struct MapScreen: View {
         return Map(position: $cameraPosition, interactionModes: .all) {
             if let driving {
                 drivingContent(driving, home: home, campus: campus, mapRoute: route)
+            } else if model.isStartPending {
+                // No start yet: only the destination, and nothing joining it to the old start.
+                Marker("\(PlaceRole.campus.title): \(campus.name)", systemImage: PlaceRole.campus.systemImage, coordinate: campus.coordinate.locationCoordinate)
+                    .tint(MapPinStyle.color(for: .campus))
             } else {
-                Marker("\(PlaceRole.home.title): \(home.name)", systemImage: PlaceRole.home.systemImage, coordinate: home.coordinate.locationCoordinate)
-                    .tint(MapPinStyle.color(for: .home))
+                startMarker(home)
                 Marker("\(PlaceRole.campus.title): \(campus.name)", systemImage: PlaceRole.campus.systemImage, coordinate: campus.coordinate.locationCoordinate)
                     .tint(MapPinStyle.color(for: .campus))
                 if let route {
-                    MapPolyline(coordinates: route.points.map(\.locationCoordinate))
-                        .stroke(Color.accentColor, lineWidth: 4)
+                    // Keyed on the path: MapKit can keep drawing an earlier polyline when only
+                    // its coordinates change, which left the old route on screen after the
+                    // start moved. A new path is a new line.
+                    ForEach([route.points], id: \.self) { points in
+                        MapPolyline(coordinates: points.map(\.locationCoordinate))
+                            .stroke(Color.accentColor, lineWidth: 4)
+                    }
                     Annotation(MapRouteText.annotation(for: route), coordinate: (route.middlePoint ?? home.coordinate.midpoint(to: campus.coordinate)).locationCoordinate, anchor: .center) {
                         // The supplied vehicle art faces north; it is turned to the road's
                         // direction at the middle point, less the camera's own rotation.
                         vehicleImage(rotation: RouteHeading.screenRotation(bearing: RouteHeading.middleBearing(of: route.points), cameraHeading: cameraHeading))
                     }
                 } else {
-                    MapPolyline(coordinates: [home.coordinate.locationCoordinate, campus.coordinate.locationCoordinate], contourStyle: .straight)
-                        .stroke(Color.secondary, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [6, 8]))
+                    ForEach([[home.coordinate, campus.coordinate]], id: \.self) { ends in
+                        MapPolyline(coordinates: ends.map(\.locationCoordinate), contourStyle: .straight)
+                            .stroke(Color.secondary, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [6, 8]))
+                    }
                     Annotation("Schematic line, not a route", coordinate: home.coordinate.midpoint(to: campus.coordinate).locationCoordinate, anchor: .center) {
                         Image(systemName: "line.diagonal")
                             .font(.caption.weight(.bold))
@@ -309,7 +336,8 @@ public struct MapScreen: View {
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             let visible = Self.coordinateRegion(context.region)
-            showsBothPlaces = visible.contains(home.coordinate) && visible.contains(campus.coordinate)
+            // While the start is pending only the destination is drawn, so only it counts.
+            showsBothPlaces = (model.isStartPending || visible.contains(home.coordinate)) && visible.contains(campus.coordinate)
             cameraHeading = context.camera.heading
             if cameraPosition.positionedByUser {
                 userCamera = context.camera
@@ -320,7 +348,7 @@ public struct MapScreen: View {
             }
         }
         .accessibilityIdentifier(AccessibilityID.mapView)
-        .accessibilityLabel(driving.map(drivingMapDescription) ?? "Map with \(PlaceRole.home.title.lowercased()) \(home.name) and \(PlaceRole.campus.title.lowercased()) \(campus.name), \(MapRouteText.mapLineDescription(for: model.routeState))")
+        .accessibilityLabel(driving.map(drivingMapDescription) ?? (model.isStartPending ? MapRouteText.pendingStartMapDescription(destination: campus.name) : nil) ?? "Map with \(PlaceRole.home.title.lowercased()) \(home.name) and \(PlaceRole.campus.title.lowercased()) \(campus.name), \(MapRouteText.mapLineDescription(for: model.routeState))")
         // After the map's own label, so the light and Re-center stay elements of their own
         // for VoiceOver rather than being read as part of the map.
         .overlay(alignment: .topTrailing) {
@@ -328,6 +356,26 @@ public struct MapScreen: View {
                 drivingSideColumn(driving)
             }
         }
+    }
+
+    /// The start's pin: "Current Location" with the location glyph while the start is the
+    /// device's position, the saved place otherwise.
+    /// While driving (`isDriving`) a start read from the device is labeled "Start", since the
+    /// vehicle marker is where the device is now.
+    private func startMarker(_ home: CommutePlace, isDriving: Bool = false) -> some MapContent {
+        let isLocation = model.usesCurrentLocationStart && model.startIsCurrentLocation
+        let title: String
+        if isLocation {
+            title = isDriving ? "Start" : WaitItOutModel.currentLocationName
+        } else {
+            title = "\(PlaceRole.home.title): \(home.name)"
+        }
+        return Marker(
+            title,
+            systemImage: isLocation && !isDriving ? "location.fill" : PlaceRole.home.systemImage,
+            coordinate: home.coordinate.locationCoordinate
+        )
+        .tint(MapPinStyle.color(for: .home))
     }
 
     /// The vehicle art, which faces north, turned by `rotation` degrees on a small disc.
@@ -371,12 +419,15 @@ public struct MapScreen: View {
                     .tint(PrototypeColor.demo)
             }
         } else if let mapRoute {
-            MapPolyline(coordinates: mapRoute.points.map(\.locationCoordinate))
-                .stroke(Color.accentColor, style: lineStyle)
+            ForEach([mapRoute.points], id: \.self) { points in
+                MapPolyline(coordinates: points.map(\.locationCoordinate))
+                    .stroke(Color.accentColor, style: lineStyle)
+            }
         }
         if !driving.radar.isSimulation {
-            Marker("\(PlaceRole.home.title): \(home.name)", systemImage: PlaceRole.home.systemImage, coordinate: home.coordinate.locationCoordinate)
-                .tint(MapPinStyle.color(for: .home))
+            if !model.isStartPending {
+                startMarker(home, isDriving: true)
+            }
             Marker("\(PlaceRole.campus.title): \(campus.name)", systemImage: PlaceRole.campus.systemImage, coordinate: campus.coordinate.locationCoordinate)
                 .tint(MapPinStyle.color(for: .campus))
         }
@@ -461,7 +512,7 @@ public struct MapScreen: View {
     }
 
     private var tripBar: some View {
-        MapTripBar(model: model, styleChoice: $styleChoice, onStartTrip: model.radarAvailability.canOpen ? { startTrip() } : nil) { role in
+        MapTripBar(model: model, styleChoice: $styleChoice) { role in
             edit(role)
         }
     }
@@ -515,6 +566,8 @@ public struct MapScreen: View {
 
     private var panelContent: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
+            DirectionsCard(model: model, onStart: model.radarAvailability.canOpen ? { startTrip() } : nil)
+            Divider()
             NextTripCard(
                 model: model,
                 now: now ?? model.currentDate(),
@@ -530,7 +583,7 @@ public struct MapScreen: View {
     }
 
     private func fit(_ places: CommutePlaces) {
-        let fitted = Self.reapplied(Self.fittedCamera(for: places, route: model.routeState.geometry, fallback: model.sampleCampus), over: cameraPosition)
+        let fitted = Self.reapplied(Self.fittedCamera(for: places, route: model.routeState.geometry, fallback: model.sampleCampus, includesStart: !model.isStartPending), over: cameraPosition)
         withAnimation {
             cameraPosition = fitted
         }
@@ -573,9 +626,11 @@ public struct MapScreen: View {
     }
 
     /// The camera that fits home and campus and, when a driving route is shown, every point of
-    /// it (`MapCameraFit`), or the sample campus when no region can be formed.
-    static func fittedCamera(for places: CommutePlaces, route: RouteGeometry? = nil, fallback: SampleLocation) -> MapCameraPosition {
-        guard let region = MapCameraFit.region(fitting: [places.home.coordinate, places.campus.coordinate] + (route?.points ?? [])) else {
+    /// it (`MapCameraFit`), or the sample campus when no region can be formed. Without
+    /// `includesStart` (a start still being located) only the destination and route are fitted.
+    static func fittedCamera(for places: CommutePlaces, route: RouteGeometry? = nil, fallback: SampleLocation, includesStart: Bool = true) -> MapCameraPosition {
+        let ends = includesStart ? [places.home.coordinate, places.campus.coordinate] : [places.campus.coordinate]
+        guard let region = MapCameraFit.region(fitting: ends + (route?.points ?? [])) else {
             return .region(MKCoordinateRegion(center: fallback.coordinate, latitudinalMeters: 1_600, longitudinalMeters: 1_600))
         }
         return .region(MKCoordinateRegion(

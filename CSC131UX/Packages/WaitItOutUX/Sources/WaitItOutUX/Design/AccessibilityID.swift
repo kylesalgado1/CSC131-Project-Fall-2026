@@ -152,6 +152,8 @@ public enum AccessibilityID {
     public static let placeSearchCoordinates = "placeSearch.coordinates"
     /// Puts the labeled sample back for the row being searched; shown only when it is not the sample.
     public static let placeSearchUseSample = "placeSearch.useSample"
+    /// The start's "Current Location" row, which makes the start follow the device.
+    public static let placeSearchCurrentLocation = "placeSearch.currentLocation"
     public static let placeSearchCancel = "placeSearch.cancel"
 
     /// `placeSearch.result.0`, `.1`, ...: the listed places, in the backend's order.
@@ -236,8 +238,14 @@ public enum AccessibilityID {
 
     // The driving map: the Map's trip mode with the traffic radar on it (contract section
     // 4.8). `TrafficRadarUITests` repeats these strings.
-    /// The From and To bar's button that starts a trip.
+    /// The Directions card's Start Directions, which starts a trip.
     public static let mapStartTrip = "map.startTrip"
+    /// The Directions card at the top of the Map's trip panel, its from-to line, its route
+    /// line, and its optional Add to Calendar.
+    public static let mapDirections = "map.directions"
+    public static let mapDirectionsSummary = "map.directionsSummary"
+    public static let mapDirectionsDetail = "map.directionsDetail"
+    public static let mapDirectionsAddToCalendar = "map.directionsAddToCalendar"
     /// The turn banner across the top of the driving map.
     public static let drivingBanner = "driving.banner"
     public static let drivingBannerDistance = "driving.banner.distance"

@@ -25,10 +25,16 @@ struct PlaceSearchView: View {
                 } footer: {
                     Text(PlaceSearchText.sourceNote)
                 }
+                if role == .home, model.canLocateStart {
+                    Section {
+                        currentLocationButton
+                    }
+                }
                 resultsSection
                 Section {
                     currentRow
-                    if !model.isSamplePlace(role) {
+                    // With current location on offer the start has no sample to go back to.
+                    if !model.isSamplePlace(role), !(role == .home && model.canLocateStart) {
                         Button {
                             model.setPlace(model.samplePlaces[role], for: role)
                             dismiss()
@@ -48,7 +54,7 @@ struct PlaceSearchView: View {
                 } header: {
                     Text("Current \(role == .home ? "start" : "destination")")
                 } footer: {
-                    if model.isSamplePlace(role) {
+                    if model.isSamplePlace(role), !(role == .home && model.canLocateStart) {
                         Text("SAMPLE marks a demo location, not anyone's address. \((role == .home ? model.sampleHome : model.sampleCampus).provenance)")
                     }
                 }
@@ -210,15 +216,40 @@ struct PlaceSearchView: View {
         .accessibilityIdentifier(AccessibilityID.placeSearchResult(index))
     }
 
+    /// Makes the start follow the device again and reads its position now.
+    private var currentLocationButton: some View {
+        Button {
+            model.useCurrentLocationAsStart()
+            dismiss()
+        } label: {
+            HStack(spacing: Spacing.sm) {
+                Label(WaitItOutModel.currentLocationName, systemImage: "location.fill")
+                Spacer(minLength: Spacing.sm)
+                if model.usesCurrentLocationStart {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(model.usesCurrentLocationStart ? .isSelected : [])
+        .accessibilityIdentifier(AccessibilityID.placeSearchCurrentLocation)
+        .accessibilityHint("Starts every trip where this device is, and recalculates the route and leave-home times")
+    }
+
     private var currentRow: some View {
-        let place = model.places[role]
+        let isLocation = role == .home && model.usesCurrentLocationStart
+        let name = role == .home
+            ? MapTripBarText.startName(status: model.startLocationStatus, savedName: model.places.home.name)
+            : model.places[role].name
         return HStack(spacing: Spacing.sm) {
-            Image(systemName: role.systemImage)
+            Image(systemName: isLocation ? "location.fill" : role.systemImage)
                 .foregroundStyle(MapPinStyle.color(for: role))
                 .accessibilityHidden(true)
-            Text(place.name)
+            Text(name)
             Spacer(minLength: Spacing.sm)
-            if model.isSamplePlace(role) {
+            if model.isSamplePlace(role), !isLocation {
                 DemoBadge(text: "SAMPLE")
             }
         }
@@ -228,7 +259,7 @@ struct PlaceSearchView: View {
 
     /// Straight-line distance from the trip's other end, so a result in the wrong city stands out.
     private func distanceText(to suggestion: PlaceSuggestion) -> String {
-        let other = model.places[role == .home ? .campus : .home].coordinate
+        let other = model.placeSearchAnchor(for: role)
         let meters = other.distance(to: suggestion.coordinate)
         return Measurement(value: meters, unit: UnitLength.meters)
             .formatted(.measurement(width: .abbreviated, usage: .road, numberFormatStyle: .number.precision(.fractionLength(0...1))).locale(locale))

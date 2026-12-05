@@ -14,7 +14,7 @@ enum RadarScreenText {
     // MARK: Opening and closing
 
     /// The Map's button that starts a trip on the driving map, radar included.
-    static let openLabel = "Start trip"
+    static let openLabel = "Start Directions"
     /// The scan details' close button.
     static let closeLabel = "Close traffic scan"
     /// What the close button does.

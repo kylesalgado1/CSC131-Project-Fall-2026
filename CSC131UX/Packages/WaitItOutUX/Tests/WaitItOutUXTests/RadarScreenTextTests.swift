@@ -114,7 +114,7 @@ final class RadarScreenTextTests: XCTestCase {
     // MARK: Opening, closing, options
 
     func testTheMapButtonNamesASimulatedDriveBeforeItOpens() {
-        XCTAssertEqual(RadarScreenText.openLabel, "Start trip")
+        XCTAssertEqual(RadarScreenText.openLabel, "Start Directions")
         XCTAssertEqual(RadarScreenText.openHint(for: .simulation), "Starts a simulated drive on the map, not live traffic")
         XCTAssertEqual(RadarScreenText.openHint(for: .live), "Starts the trip on the map with traffic on your route")
         XCTAssertEqual(RadarScreenText.closeLabel, "Close traffic scan")

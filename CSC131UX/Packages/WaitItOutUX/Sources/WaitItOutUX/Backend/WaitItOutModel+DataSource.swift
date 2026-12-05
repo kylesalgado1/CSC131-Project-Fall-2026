@@ -119,6 +119,8 @@ extension WaitItOutModel {
     /// way round.
     func dataSourceDidChange() {
         closeRadar()
+        // Before anything is asked again: the Demo data mode never starts from the device's position.
+        startLeftLiveMode()
         monitoringSourceDidChange()
         for task in departureTasks.values {
             task.cancel()
@@ -139,5 +141,7 @@ extension WaitItOutModel {
         restartRoute()
         // A search running against the old source is never answered under the new one.
         cancelPlaceSearch()
+        // The start follows the device only on the team backend.
+        refreshStartLocation()
     }
 }

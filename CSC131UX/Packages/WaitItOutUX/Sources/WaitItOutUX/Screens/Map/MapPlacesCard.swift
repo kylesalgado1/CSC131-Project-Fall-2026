@@ -32,7 +32,7 @@ struct MapPlacesCard: View {
                 // The spoken name keeps the visible words, so Voice Control's "Tap Show Both" works.
                 .accessibilityInputLabels(["Show Both", "Show Home and Campus"])
                 .accessibilityIdentifier(AccessibilityID.mapRecenterButton)
-                .accessibilityHint("Moves the map so home and campus are both in view")
+                .accessibilityHint(model.isStartPending ? "Moves the map to the destination" : "Moves the map so the start and destination are both in view")
             }
             Label(schematicText, systemImage: model.routeState.geometry == nil ? "line.diagonal" : "car")
                 .font(.footnote)
@@ -54,6 +54,9 @@ struct MapPlacesCard: View {
     /// The note under the Route heading: the schematic-line legend, or, only when the live backend
     /// supplied a driving route, where that route comes from and how long it is.
     private var schematicText: String {
+        if model.isStartPending {
+            return MapRouteText.pendingStartNote
+        }
         if let route = model.routeState.geometry {
             let distance = Measurement(value: route.distanceMiles, unit: UnitLength.miles)
                 .formatted(.measurement(width: .abbreviated, usage: .road).locale(locale))
@@ -81,7 +84,7 @@ struct MapPlacesCard: View {
     }
 
     private var statusText: String {
-        MapRouteText.status(showsBothPlaces: showsBothPlaces, usesLiveBackend: model.usesLiveBackend, route: model.routeState, locatesVehicle: model.radarLocatesVehicle)
+        MapRouteText.status(showsBothPlaces: showsBothPlaces, usesLiveBackend: model.usesLiveBackend, route: model.routeState, locatesVehicle: model.usesDeviceLocation, startPending: model.isStartPending)
     }
 }
 

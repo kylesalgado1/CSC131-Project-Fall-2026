@@ -149,7 +149,10 @@ extension WaitItOutModel {
 
     /// The trips the server should monitor at `now` for the saved schedule.
     func wantedMonitoredTrips(at now: Date) -> [MonitoredTrip] {
-        Self.monitoredTrips(
+        // No trip is monitored from a start that is not known: the server would plan it from
+        // the old start. Reading the position asks again (`placesDidChange`).
+        guard !isStartPending else { return [] }
+        return Self.monitoredTrips(
             for: DepartureHorizon.upcomingOccurrences(of: activities, at: now),
             home: places.home,
             resolve: { resolvedDestination($0) },

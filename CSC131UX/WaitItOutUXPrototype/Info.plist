@@ -8,7 +8,7 @@
 		<true/>
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>The traffic radar shows congestion ahead on your planned route while you drive. Your position stays on this device and is never sent to the backend.</string>
+	<string>Your current location is the starting point for directions to your destination, and the traffic radar shows congestion ahead on your route while you drive. Only the starting point is sent to the backend, to plan the route and leave-home times; your position while driving stays on this device.</string>
 	<key>WaitItOutBackendURL</key>
 	<string>https://wait-it-out-api.onrender.com</string>
 </dict>

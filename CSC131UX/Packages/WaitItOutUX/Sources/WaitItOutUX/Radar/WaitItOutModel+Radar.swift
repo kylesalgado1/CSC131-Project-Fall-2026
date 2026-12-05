@@ -93,6 +93,9 @@ struct RadarTracking {
     var wasMoving = false
     /// When the last tick ran.
     var lastTickAt: Date?
+    /// True once this session's first accurate fix was offered as the trip's start, so a
+    /// trip from the current location pins its start once and never follows the vehicle.
+    var hasPinnedStart = false
 }
 
 /// The Traffic Radar's state (contract in `docs/TRAFFIC_RADAR.md`): what is ahead on the
@@ -106,16 +109,20 @@ struct RadarTracking {
 ///   and the device's position from the host's `VehicleLocating`.
 ///
 /// Rules of the live session:
-/// - The position is used only on this device, to place the vehicle on the route the app
-///   already has. It is never sent to the backend and never becomes a route's origin: the
-///   route is always asked for the trip's home and campus, so one cached answer serves the
-///   whole drive.
+/// - The moving position is used only on this device, to place the vehicle on the route the
+///   app already has, and is never sent to the backend. The route is asked for the trip's
+///   start and destination, so one cached answer serves the whole drive. One exception: when
+///   the start follows the device's current location, the session's first accurate fix pins
+///   that start once (`pinTripStartIfNeeded(with:)`), so the route begins where the trip does;
+///   it is not moved again during the trip.
 /// - There is no automatic re-routing. A vehicle away from the route reads "You are off the
 ///   planned route" and traffic is unknown until it is back on it.
 /// - Location access is requested by `openRadar()` in the live mode, and again in that same
 ///   session when the app becomes active with the access back at "not asked", which is where
-///   an access given for one use ends up (`radarAppActivityDidChange(isActive:)`). Nothing
-///   else asks, and nothing asks while the radar is closed.
+///   an access given for one use ends up (`radarAppActivityDidChange(isActive:)`). The only
+///   other request is the start's: when the start follows the device's current location, the
+///   Map asks while it reads the start (`refreshStartLocation()`), so the radar usually finds
+///   the access already answered.
 /// - The radar shows a snapshot: the geometry, the congestion and the receipt time of one
 ///   answer. The Map's traffic re-ask keeps its old line on screen; the radar takes the whole
 ///   new answer, and when its route differs the tracker starts again on it. One exception:
@@ -231,8 +238,8 @@ extension WaitItOutModel {
     /// radar on screen.
     ///
     /// In the Demo data mode this starts the simulated drive, paused at mile 0. On the team
-    /// backend it starts the location source, which is the one moment the driver is asked for
-    /// location access, places a tracker on the route the app has, and asks for the route
+    /// backend it starts the location source, which asks the driver for location access unless
+    /// the Map already did for the start, places a tracker on the route the app has, and asks for the route
     /// again only when the last request is `radarRouteInterval` old or there is none.
     public func openRadar() {
         guard radarTracking.session == nil else { return }
@@ -241,12 +248,15 @@ extension WaitItOutModel {
         case .unavailable:
             return
         case .simulation:
+            stopLocatingStart()
             beginRadarSession(.simulation, at: now)
             var simulation = RadarSimulation()
             simulation.setRangePreference(preferences.radarRangePreference)
             radarTracking.simulation = simulation
         case .live:
             guard let vehicleLocator else { return }
+            // The trip's own fixes take over from the start's one-shot read.
+            stopLocatingStart()
             beginRadarSession(.live, at: now)
             placeRadarTracker(at: now)
             startRadarLocator(vehicleLocator)
@@ -280,12 +290,16 @@ extension WaitItOutModel {
         radarTracking.autoRange = nil
         radarTracking.wasMoving = false
         radarTracking.lastTickAt = nil
+        radarTracking.hasPinnedStart = false
         if radarPresentation != nil {
             radarPresentation = nil
         }
         if drivingPresentation != nil {
             drivingPresentation = nil
         }
+        // The trip may have ended far from where it started: the start follows the device
+        // again (a no-op when it does not, or outside the team backend).
+        refreshStartLocation()
     }
 
     /// The app became active or stopped being active while the radar may be open. The screen
@@ -332,6 +346,7 @@ extension WaitItOutModel {
         radarTracking.autoRange = nil
         radarTracking.wasMoving = false
         radarTracking.lastTickAt = now
+        radarTracking.hasPinnedStart = false
         radarDisplayWaker?.setKeptAwake(true)
     }
 
@@ -584,6 +599,13 @@ extension WaitItOutModel {
         case .authorization(let authorization):
             radarTracking.authorization = authorization
         case .fix(let fix):
+            // A trip from the current location starts where its first accurate fix is. Moving
+            // the start asks for the route from there and resets the radar's route; the fix
+            // is kept and placed on the new route once it arrives.
+            if pinTripStartIfNeeded(with: fix) {
+                radarTracking.lastFix = fix
+                break
+            }
             // Before this fix is the newest: a tracker that starts again in here replays the
             // one before it, so no fix is ever counted twice.
             adoptPendingRadarSnapshotIfOutOfDate(at: now)

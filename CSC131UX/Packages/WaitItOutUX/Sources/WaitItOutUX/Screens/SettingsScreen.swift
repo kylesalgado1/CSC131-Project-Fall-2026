@@ -243,7 +243,7 @@ public struct SettingsScreen: View {
                 monitorsTrips: model.usesTripMonitoring,
                 hasDefaultAddress: model.defaultBackendURL != nil,
                 searchesPlaces: model.canSearchPlaces,
-                locatesVehicle: model.radarLocatesVehicle
+                locatesVehicle: model.usesDeviceLocation
             ))
         }
     }
@@ -597,7 +597,7 @@ public struct SettingsScreen: View {
                 if !model.usesLiveBackend {
                     DemoBadge()
                 }
-                Text(model.prototypeInfo.dataDisclosure(usesLiveBackend: model.usesLiveBackend, searchesPlaces: model.canSearchPlaces, locatesVehicle: model.radarLocatesVehicle))
+                Text(model.prototypeInfo.dataDisclosure(usesLiveBackend: model.usesLiveBackend, searchesPlaces: model.canSearchPlaces, locatesVehicle: model.usesDeviceLocation))
                     .font(.footnote)
             }
         } header: {

@@ -25,9 +25,10 @@ public enum DataSourceWording {
     }
 
     /// How the device's location is used, for every sentence that would otherwise say it is
-    /// not: only by the Traffic Radar, only while it is open, only on this device, and never
-    /// sent. Shown only when the radar would read a position (`radarLocatesVehicle`).
-    public static let vehicleLocationSentence = "Device location is used only while the traffic radar is open, and only on this device, to place the vehicle on the planned route; it is never sent to the team backend."
+    /// not: as the trip's start when the start is Current Location, which is sent as the
+    /// route's origin, and during a trip to place the vehicle on the route, which stays on this
+    /// device. Shown only when the radar would read a position (`radarLocatesVehicle`).
+    public static let vehicleLocationSentence = "Device location is used in two ways: when the trip starts at Current Location, that starting point is sent to the team backend as the origin of the route, the leave-home times and any monitored trip, like any other start; while a trip is under way, the moving position only places the vehicle on the route, on this device, and is never sent."
 
     /// The host's default address, which an empty field uses, or an example.
     public static func addressPlaceholder(defaultAddress: URL?) -> String {
@@ -101,13 +102,14 @@ public enum DataSourceWording {
 
     /// The closing sentence of the place editor's coordinates footer. With `locatesVehicle`
     /// (`radarLocatesVehicle`) it no longer says that no location permission is used, because
-    /// the Traffic Radar asks for one; a place is still never taken from the device's location.
+    /// the start can be the device's position and the Traffic Radar asks for one; a place
+    /// entered here is still used exactly as typed.
     public static func coordinateEntryNote(usesLiveBackend: Bool, searchesPlaces: Bool, locatesVehicle: Bool = false) -> String {
         guard usesLiveBackend else {
             return "No location permission, address search, or network lookup is used."
         }
         let location = locatesVehicle
-            ? "A place is never taken from your location. Only the traffic radar uses it, while it is open and only on this device."
+            ? "A place entered here is used as typed and never moved to your location. The start follows your location only when Current Location is chosen in the place search; the traffic radar's position while driving stays on this device."
             : "No location permission is used."
         return searchesPlaces
             ? location + " To find a place by name or address instead, cancel to go back to the place search. With live data the coordinates are sent to the team backend to plan your trips."

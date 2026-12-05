@@ -4,15 +4,14 @@ import SwiftUI
 /// rows, the data source label, and the map style menu. With the team backend each row opens
 /// the place search, so a start and a destination can be typed and picked from the backend's
 /// results; in the Demo data mode, where nothing is looked up, it opens the coordinate editor.
+/// When the start follows the device the From row reads "Current Location", or says why no
+/// position is known yet. Trips start from the Directions card under the map.
 /// At accessibility text sizes each row stacks its parts so the place name wraps instead of
 /// being cut to a letter or two, and the style menu moves under the rows.
 @MainActor
 struct MapTripBar: View {
     let model: WaitItOutModel
     @Binding var styleChoice: MapStyleChoice
-    /// Starts a trip on the driving map, or `nil` while no trip can be started (the traffic
-    /// radar is unavailable), in which case no button is shown.
-    var onStartTrip: (() -> Void)?
     /// Opens the search or the editor for a row.
     let onEdit: (PlaceRole) -> Void
 
@@ -35,16 +34,12 @@ struct MapTripBar: View {
                 HStack(alignment: .center, spacing: Spacing.sm) {
                     sourceLabel
                     Spacer(minLength: 0)
-                    startTripButton
                     styleMenu
                 }
             } else {
                 HStack(alignment: .center, spacing: Spacing.sm) {
                     rows
-                    VStack(spacing: 0) {
-                        styleMenu
-                        startTripButton
-                    }
+                    styleMenu
                 }
                 sourceLabel
             }
@@ -85,7 +80,12 @@ struct MapTripBar: View {
     }
 
     private func placeRow(_ role: PlaceRole) -> some View {
-        let place = model.places[role]
+        let follows = role == .home && model.usesCurrentLocationStart
+        let name = role == .home
+            ? MapTripBarText.startName(status: model.startLocationStatus, savedName: model.places.home.name)
+            : model.places[role].name
+        // A start that follows the device is never the labeled sample.
+        let isSample = model.isSamplePlace(role) && !follows
         return Button {
             onEdit(role)
         } label: {
@@ -93,11 +93,11 @@ struct MapTripBar: View {
                 if isLargeText {
                     // Stacked, so the name has the row's whole width and wraps.
                     HStack(alignment: .top, spacing: Spacing.sm) {
-                        placeIcon(role)
+                        placeIcon(role, follows: follows)
                         VStack(alignment: .leading, spacing: Spacing.xs) {
-                            placeText(role, name: place.name, lineLimit: 3)
+                            placeText(role, name: name, follows: follows, lineLimit: 3)
                             HStack(spacing: Spacing.sm) {
-                                if model.isSamplePlace(role) {
+                                if isSample {
                                     DemoBadge(text: "SAMPLE")
                                 }
                                 actionIcon
@@ -107,10 +107,10 @@ struct MapTripBar: View {
                     }
                 } else {
                     HStack(spacing: Spacing.sm) {
-                        placeIcon(role)
-                        placeText(role, name: place.name, lineLimit: 1)
+                        placeIcon(role, follows: follows)
+                        placeText(role, name: name, follows: follows, lineLimit: 2)
                         Spacer(minLength: Spacing.xs)
-                        if model.isSamplePlace(role) {
+                        if isSample {
                             DemoBadge(text: "SAMPLE")
                         }
                         actionIcon
@@ -122,24 +122,24 @@ struct MapTripBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(MapTripBarText.accessibilityLabel(for: role, name: place.name, isSample: model.isSamplePlace(role)))
+        .accessibilityLabel(MapTripBarText.accessibilityLabel(for: role, name: name, isSample: isSample))
         .accessibilityHint(MapTripBarText.hint(for: role, canSearch: model.canSearchPlaces))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(AccessibilityID.mapPlace(role))
     }
 
-    private func placeIcon(_ role: PlaceRole) -> some View {
+    private func placeIcon(_ role: PlaceRole, follows: Bool) -> some View {
         // Sized from the circle, so the glyph stops growing where the circle does.
-        Image(systemName: role.systemImage)
+        Image(systemName: follows ? "location.fill" : role.systemImage)
             .font(.system(size: iconSide * 0.46, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: iconSide, height: iconSide)
             .background(MapPinStyle.color(for: role), in: Circle())
     }
 
-    private func placeText(_ role: PlaceRole, name: String, lineLimit: Int) -> some View {
+    private func placeText(_ role: PlaceRole, name: String, follows: Bool, lineLimit: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(MapTripBarText.caption(for: role))
+            Text(follows ? "From" : MapTripBarText.caption(for: role))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(name)
@@ -174,28 +174,6 @@ struct MapTripBar: View {
         .accessibilityIdentifier(AccessibilityID.mapStylePicker)
     }
 
-    /// Starts a trip: the Map turns into the driving map with the traffic radar on it. Shown
-    /// only while the model says the radar can run: the simulated drive in the Demo data mode,
-    /// a real drive when the host supplies a position.
-    @ViewBuilder
-    private var startTripButton: some View {
-        if let onStartTrip {
-            Button(action: onStartTrip) {
-                VStack(spacing: 1) {
-                    Image(systemName: "car.fill")
-                        .font(.body.weight(.medium))
-                    Text("Start")
-                        .font(.caption2.weight(.semibold))
-                }
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel(RadarScreenText.openLabel)
-            .accessibilityHint(RadarScreenText.openHint(for: model.radarAvailability))
-            .accessibilityIdentifier(AccessibilityID.mapStartTrip)
-        }
-    }
-
     @ViewBuilder
     private var sourceLabel: some View {
         if model.usesTestCommute {
@@ -212,6 +190,18 @@ enum MapTripBarText {
         switch role {
         case .home: return "From \u{00B7} \(role.title)"
         case .campus: return "To \u{00B7} \(role.title)"
+        }
+    }
+
+    /// The From row's name: the saved start's own name, "Current Location" once the device's
+    /// position is the start, or why there is no position yet.
+    static func startName(status: StartLocationStatus, savedName: String) -> String {
+        switch status {
+        case .savedPlace: return savedName
+        case .located: return WaitItOutModel.currentLocationName
+        case .locating: return "Finding your location\u{2026}"
+        case .denied: return "Location access is off. Choose a start."
+        case .approximate: return "Precise Location is off. Choose a start."
         }
     }
 

@@ -15,9 +15,14 @@ public struct LiveBackend: Sendable {
     /// Synchronizes trips for server-side monitoring; `nil` when monitoring is not composed.
     public let tripMonitor: (any TripMonitoring)?
     /// The device's location source for the Traffic Radar; `nil` when the host has none, and
-    /// the radar is then unavailable on the team backend. The position it reports stays on
-    /// the device.
+    /// the radar is then unavailable on the team backend. The position it reports places the
+    /// vehicle on the route; when the trip starts at the current location, the trip's first
+    /// accurate fix also pins that start (`WaitItOutModel+StartLocation`).
     public let vehicleLocator: (any VehicleLocating)?
+    /// A second location source for the trip's start: read once when the Map needs where the
+    /// device is, then stopped. `nil` leaves the start a saved place, as without a location
+    /// source. Never the radar's own locator, whose single handler the radar owns.
+    public let startLocator: (any VehicleLocating)?
     /// The device's speech output for the Traffic Radar's voice alerts; `nil` leaves the
     /// radar silent.
     public let radarSpeaker: (any RadarSpeaking)?
@@ -35,7 +40,8 @@ public struct LiveBackend: Sendable {
         configuration: BackendConfiguration,
         vehicleLocator: (any VehicleLocating)? = nil,
         radarSpeaker: (any RadarSpeaking)? = nil,
-        radarDisplayWaker: (any RadarDisplayWaking)? = nil
+        radarDisplayWaker: (any RadarDisplayWaking)? = nil,
+        startLocator: (any VehicleLocating)? = nil
     ) {
         self.commuteEstimator = commuteEstimator
         self.routeProvider = routeProvider
@@ -45,5 +51,6 @@ public struct LiveBackend: Sendable {
         self.vehicleLocator = vehicleLocator
         self.radarSpeaker = radarSpeaker
         self.radarDisplayWaker = radarDisplayWaker
+        self.startLocator = startLocator
     }
 }

@@ -64,6 +64,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     /// Whether the Traffic Radar speaks its alerts. Initially off: the radar never speaks
     /// unless the driver turned this on.
     public var radarVoiceAlerts: Bool
+    /// Whether the trip starts where the device is: on the team backend with a location
+    /// source, the From place is then the device's current location, read when the Map is
+    /// shown, when the app returns to the foreground, and when a trip starts. Initially on.
+    /// Picking a place for the start turns it off; "Current Location" turns it on again.
+    public var startsAtCurrentLocation: Bool
 
     public init(
         appearance: AppearancePreference = .system,
@@ -75,7 +80,8 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         dataMode: DataMode = .live,
         backendAddress: String? = nil,
         radarRangePreference: RadarRangePreference = .automatic,
-        radarVoiceAlerts: Bool = false
+        radarVoiceAlerts: Bool = false,
+        startsAtCurrentLocation: Bool = true
     ) {
         self.appearance = appearance
         self.testCommuteDuration = testCommuteDuration
@@ -87,6 +93,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         self.backendAddress = backendAddress
         self.radarRangePreference = radarRangePreference
         self.radarVoiceAlerts = radarVoiceAlerts
+        self.startsAtCurrentLocation = startsAtCurrentLocation
     }
 
     public static let `default` = UserPreferences()
@@ -102,6 +109,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         case backendAddress
         case radarRangePreference
         case radarVoiceAlerts
+        case startsAtCurrentLocation
     }
 
     /// Missing values decode as their defaults. An unknown appearance falls back to System, an
@@ -109,7 +117,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     /// scenario to Normal, an unusable home or campus to its sample value, an unreadable
     /// reminder flag to off, an unknown data mode to live, an unreadable server address to
     /// none, a radar range that is no preset to Automatic, and an unreadable voice alert flag
-    /// to off, instead of failing the whole load.
+    /// to off, and an unreadable current-location flag to on, instead of failing the whole load.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         appearance = (try? container.decodeIfPresent(AppearancePreference.self, forKey: .appearance)) ?? .system
@@ -122,9 +130,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         backendAddress = (try? container.decodeIfPresent(String.self, forKey: .backendAddress)) ?? nil
         radarRangePreference = (try? container.decodeIfPresent(RadarRangePreference.self, forKey: .radarRangePreference)) ?? .automatic
         radarVoiceAlerts = (try? container.decodeIfPresent(Bool.self, forKey: .radarVoiceAlerts)) ?? false
+        startsAtCurrentLocation = (try? container.decodeIfPresent(Bool.self, forKey: .startsAtCurrentLocation)) ?? true
     }
 
-    /// The two backend fields and the two radar fields are written only when they differ from
+    /// The two backend fields, the two radar fields and the current-location flag are written
+    /// only when they differ from
     /// their defaults, so a settings file that never used them keeps exactly the keys it
     /// always had.
     public func encode(to encoder: Encoder) throws {
@@ -144,6 +154,9 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         }
         if radarVoiceAlerts {
             try container.encode(radarVoiceAlerts, forKey: .radarVoiceAlerts)
+        }
+        if !startsAtCurrentLocation {
+            try container.encode(startsAtCurrentLocation, forKey: .startsAtCurrentLocation)
         }
     }
 }

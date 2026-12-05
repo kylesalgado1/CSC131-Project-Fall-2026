@@ -236,7 +236,7 @@ final class TrafficRadarUITests: XCTestCase {
     private func startTrip() {
         let start = app.buttons["map.startTrip"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "The Demo data mode offers a trip on the Map")
-        XCTAssertEqual(start.label, "Start trip")
+        XCTAssertEqual(start.label, "Start Directions")
         XCTAssertEqual(app.floatingTabBar.buttons.count, 3, "The radar is not a tab")
         start.tap()
         XCTAssertTrue(element("driving.banner").waitForExistence(timeout: 10), "The turn banner is on the Map")

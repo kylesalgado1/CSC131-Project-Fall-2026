@@ -109,6 +109,15 @@ public enum MapRouteText {
         "The dashed line is a schematic connection, not a driving route. Straight-line distance \(distance)."
     }
 
+    /// The route section's note while the start waits for the device's position
+    /// (`WaitItOutModel.isStartPending`): no line is drawn and no route is asked.
+    public static let pendingStartNote = "No route yet: the trip starts at your current location, which is not available yet."
+
+    /// The map's spoken description while the start is pending: only the destination is shown.
+    public static func pendingStartMapDescription(destination: String) -> String {
+        "Map with destination \(destination). No route yet: the trip starts at your current location, which is not available yet."
+    }
+
     /// The map's spoken description of the line between the two pins.
     public static func mapLineDescription(for state: RouteState) -> String {
         if let route = state.geometry {
@@ -122,7 +131,14 @@ public enum MapRouteText {
     /// route is shown. With `locatesVehicle` (`radarLocatesVehicle`) it no longer says that no
     /// device location is used: the pins are still not a position, and the Traffic Radar's
     /// use of the location is stated instead.
-    public static func status(showsBothPlaces: Bool, usesLiveBackend: Bool, route: RouteState, locatesVehicle: Bool = false) -> String {
+    /// With `startPending` only the destination is drawn and nothing is asked for the route, so
+    /// the line says that instead.
+    public static func status(showsBothPlaces: Bool, usesLiveBackend: Bool, route: RouteState, locatesVehicle: Bool = false, startPending: Bool = false) -> String {
+        if startPending, usesLiveBackend {
+            let position = showsBothPlaces ? "The destination is in view." : "Panned away from the destination."
+            let location = locatesVehicle ? " " + DataSourceWording.vehicleLocationSentence : ""
+            return position + " The start is your current location, which is not available yet; once it is, leave-home times and the driving route come from the team backend over the network." + location + " Map tiles need a network connection too."
+        }
         let position = showsBothPlaces
             ? "Home and campus are both in view."
             : "Panned away from home and campus."
@@ -141,7 +157,7 @@ public enum MapRouteText {
             line = "Leave-home times come from the team backend over the network. This server setup provides no driving route, so the dashed line is only a schematic connection."
         }
         let pins = locatesVehicle
-            ? " Pins are the home and campus shown in the From and To bar, not your position. " + DataSourceWording.vehicleLocationSentence + " "
+            ? " Pins are the start and destination shown in the From and To bar, not your live position. " + DataSourceWording.vehicleLocationSentence + " "
             : " Pins are the home and campus shown in the From and To bar; no device location is used. "
         return position + pins + line + " Map tiles need a network connection too."
     }

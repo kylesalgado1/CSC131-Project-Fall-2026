@@ -102,9 +102,12 @@ Rules:
   with a delay of 10 minutes or more is sent as heavy.
 - No `/route` request carries the vehicle's moving position. The route is always asked for
   the trip's start and destination, so the server's cached TomTom answer serves every ask
-  inside its cache time (5 minutes for live traffic). The Swift app's start is always a
-  saved place. In the React Native app a trip may start from "current location"; there the
-  radar asks with one start point, the first position the phone reported for that trip's
+  inside its cache time (5 minutes for live traffic). Both apps let a trip start from
+  "current location". In the Swift app (since 2026-12-04, the default in Live mode) the start
+  is the position read when the Map was shown, and a trip pins it once more from its first
+  accurate fix (100 m or better) when that is 100 m or more away, then never moves it during
+  the trip (`WaitItOutModel+StartLocation`). In the React Native app the radar asks with one
+  start point, the first position the phone reported for that trip's
   advice, pinned for the trip and never updated as the vehicle moves. That app's advice
   request (`/verdict`) is paused while the radar is open, so nothing reports the moving
   position during a drive.
@@ -446,7 +449,7 @@ the route drawn. The map places it and decides nothing.
 
 **Starting and ending.**
 
-- The Map's From and To bar shows Start (`map.startTrip`, spoken "Start trip") while the radar
+- The Map's Directions card shows Start Directions (`map.startTrip`) while the radar
   can run (`radarAvailability.canOpen`): always in the Demo data mode, and in Live mode when
   the host supplied both a route provider and a location source.
 - Start opens the radar's session (`openRadar()`) and calls `startRadarSimulation()`. In the
@@ -492,7 +495,9 @@ the route drawn. The map places it and decides nothing.
   vehicle is.
 
 **The vehicle.** The app's `Vehicle` art on a white disc, at the place on the route the
-tracker gave it (section 4.1). The device's own location is never drawn.
+tracker gave it (section 4.1). The device's live location is never drawn; a trip that starts
+at the current location shows that start as an ordinary pin labeled "Start", where the trip
+began.
 
 **The traffic light** (`driving.light`, `DrivingLight.make`). A small vertical light at the
 right edge under the banner: red on top, yellow in the middle, green at the bottom. The lamp is
@@ -572,7 +577,8 @@ following until Re-center (`driving.recenter`). The compass is hidden while driv
 **Other parts.**
 
 - In the simulated drive a `Simulated destination` marker sits at the end of the route and the
-  home and campus pins are not drawn; on a real drive the pins stay.
+  home and campus pins are not drawn; on a real drive the pins stay (a current-location start
+  reads "Start", and a start not yet known is not drawn).
 - The scan sheet (`radar.screen`, `TrafficRadarScreen`) is the radar of sections 4.3 to 4.7:
   the horizontal light, the four lines, the scope with its source note, the range and voice
   options, and in development builds the simulation panel. It neither opens nor closes the
@@ -597,9 +603,11 @@ following until Re-center (`driving.recenter`). The compass is hidden while driv
   the radar on screen. It is released when the radar closes, the data source changes or the
   app is no longer active. iOS has the adapter; React Native does not (section 8). On iOS
   "open" means a trip is under way on the driving map (section 4.8).
-- iOS asks for location access when the radar opens (Start on the Map), and again when access
-  given once has run out: whenever the status goes back to "not determined" during a session,
-  and when the app becomes active with the radar open and the status not determined.
+- iOS asks for location access when the radar opens (Start Directions on the Map) if it was
+  not asked already, which in Live mode it usually was, when the Map first needed the trip's
+  current-location start; and again when access given once has run out: whenever the status
+  goes back to "not determined" during a session, and when the app becomes active with the
+  radar open and the status not determined.
 - At accessibility text sizes the scan sheet's title may shrink to half size to stay on one
   line beside Close; it is never drawn under it.
 - The driving map's compact light follows the same rules as the horizontal one: a lamp change
@@ -698,7 +706,7 @@ What is connected, what ran on 2026-12-04, and what did not.
 
 **Connected**
 
-- SwiftUI app: the radar engine in `Packages/WaitItOutUX/Sources/WaitItOutUX/Radar/`, the driving map on the Map tab (Start, section 4.8) with the turn banner, the highlighted route, the compact light and the arrival bar, the scan sheet with the scope opened from it, live mode from the route provider and location source the host supplies, the simulated drive in the Demo data mode (its controls in development builds), voice alerts, the display kept awake while a trip is under way, and the route ask (`POST /route`) with the `congestion` and `guidance` fields.
+- SwiftUI app: the radar engine in `Packages/WaitItOutUX/Sources/WaitItOutUX/Radar/`, the driving map on the Map tab (Start Directions, section 4.8) with the turn banner, the highlighted route, the compact light and the arrival bar, the scan sheet with the scope opened from it, live mode from the route provider and location source the host supplies, the simulated drive in the Demo data mode (its controls in development builds), voice alerts, the display kept awake while a trip is under way, and the route ask (`POST /route`) with the `congestion` and `guidance` fields.
 - React Native app: the radar page from Home, the route ask in `src/api/route.ts` and `src/hooks/useRadarRoute.ts`, the simulated drive in development builds, and the advice request paused while the radar is open (`useVerdict` `paused`). These files are on the `rn-lighting` branch; `src/` on `swift-backend-integration` has no radar files at all. Neither has a driving map, a turn banner or anything that reads `guidance` (a search of both for `guidance`, `maneuver` and the driving map's names finds nothing).
 - Team backend: `POST /route` returns `congestion` from TomTom (`backend/prediction/congestion.ts`, `providers/routing/tomtom.ts`), with a 6-hour route cache and a 5-minute live traffic cache, and `guidance` (`backend/prediction/guidance.ts`) from TomTom's coded instructions on the route for right now and from OSRM's steps; the fixture server sets it with `POST /fixture/guidance`.
 - Blender: `scripts/blender/build_radar_assets.py` writes the assets in `design/radar/`, `RadarLightHousingCompact` included; no text is baked in.

@@ -65,7 +65,8 @@ extension WaitItOutModel {
     /// `retriesUnsupported` lets a forced request through to a server that answered it has no
     /// route feature; only the open Traffic Radar passes it, so the Map itself never does.
     func refreshRoute(force: Bool = false, trafficOnly: Bool = false, retriesUnsupported: Bool = false) {
-        guard usesLiveBackend, let provider = liveBackend?.routeProvider else {
+        // A start that follows the device but has no position yet is not asked from the old one.
+        guard usesLiveBackend, let provider = liveBackend?.routeProvider, !isStartPending else {
             clearRoute()
             return
         }

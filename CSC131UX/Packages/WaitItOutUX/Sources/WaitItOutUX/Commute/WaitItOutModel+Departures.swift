@@ -456,6 +456,10 @@ extension WaitItOutModel {
         let state: DepartureState
         if !request.hasUsableDestination {
             state = .unavailable(.noDestination)
+        } else if let message = pendingStartMessage {
+            // The start follows the device and its position is not known: nothing is asked
+            // from the old start. Reading the position changes the request, which asks again.
+            state = .unavailable(.noEstimate(message: message))
         } else if let previous, previous.request == request,
                   let earlier = previous.state.calculation ?? previous.state.staleCalculation {
             state = .refreshing(earlier)

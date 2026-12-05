@@ -6,9 +6,9 @@ import XCTest
 ///
 /// The app used to say, truthfully, that no device location is used. With a location source
 /// that is true only in the Demo data mode and in a build without one. Everywhere else the
-/// four sentences that made the claim say instead when the location is used (only while the
-/// traffic radar is open), where it stays (on this device), what for (to place the vehicle on
-/// the planned route) and that it is never sent to the team backend. The Demo wording and the
+/// four sentences that made the claim say instead how the location is used: a Current Location
+/// start is sent to the team backend as the route's origin, and the moving position during a
+/// trip only places the vehicle on the route, on this device, and is never sent. The Demo wording and the
 /// wording of a build without a location source are pinned unchanged by the older tests.
 ///
 /// No location source and no network are used. Fixture clock: Mon 2026-10-26 07:00 PDT.
@@ -17,7 +17,7 @@ final class RadarLocationDisclosureTests: XCTestCase {
     private let start = TestFixtures.date(2026, 10, 26, 7, 0)
     private let info = PrototypeInfo(appName: "Test", version: "1", build: "1")
 
-    private let sentence = "Device location is used only while the traffic radar is open, and only on this device, to place the vehicle on the planned route; it is never sent to the team backend."
+    private let sentence = "Device location is used in two ways: when the trip starts at Current Location, that starting point is sent to the team backend as the origin of the route, the leave-home times and any monitored trip, like any other start; while a trip is under way, the moving position only places the vehicle on the route, on this device, and is never sent."
 
     /// The claims that are false once the radar reads a position.
     private let staleClaims = ["no device location", "No device location", "No location permission", "never read"]
@@ -80,10 +80,10 @@ final class RadarLocationDisclosureTests: XCTestCase {
 
     func testThePrototypeInformationSaysHowTheLocationIsUsed() {
         let typed = info.dataDisclosure(usesLiveBackend: true, searchesPlaces: false, locatesVehicle: true)
-        XCTAssertEqual(typed, "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. Home and campus are coordinates typed from the Map; no address lookup or account is used. Device location is used only while the traffic radar is open, and only on this device, to place the vehicle on the planned route; it is never sent to the team backend. Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE.")
+        XCTAssertEqual(typed, "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. Home and campus are coordinates typed from the Map; no address lookup or account is used. Device location is used in two ways: when the trip starts at Current Location, that starting point is sent to the team backend as the origin of the route, the leave-home times and any monitored trip, like any other start; while a trip is under way, the moving position only places the vehicle on the route, on this device, and is never sent. Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE.")
 
         let searching = info.dataDisclosure(usesLiveBackend: true, searchesPlaces: true, locatesVehicle: true)
-        XCTAssertEqual(searching, "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. Home and campus are set from the Map: picked from the team backend's place search, which receives the text typed there, or typed as coordinates; no account is used. Device location is used only while the traffic radar is open, and only on this device, to place the vehicle on the planned route; it is never sent to the team backend. Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE.")
+        XCTAssertEqual(searching, "Leave-home times, and the Map's driving route when the server provides one, come from the team backend over the network. Each recommendation names the traffic source the backend reported, and live traffic is claimed only when the backend had it. Home and campus are set from the Map: picked from the team backend's place search, which receives the text typed there, or typed as coordinates; no account is used. Device location is used in two ways: when the trip starts at Current Location, that starting point is sent to the team backend as the origin of the route, the leave-home times and any monitored trip, like any other start; while a trip is under way, the moving position only places the vehicle on the route, on this device, and is never sent. Notification permission is asked for only when you turn leave-home reminders on or choose Allow Notifications. Sample activities and sample locations stay labeled SAMPLE.")
 
         for text in [typed, searching] {
             for claim in staleClaims {
@@ -106,20 +106,20 @@ final class RadarLocationDisclosureTests: XCTestCase {
 
     func testTheMapStatusSaysThePinsAreNotThePositionAndHowTheLocationIsUsed() {
         let withRoute = MapRouteText.status(showsBothPlaces: true, usesLiveBackend: true, route: .route(TestBackend.route()), locatesVehicle: true)
-        XCTAssertEqual(withRoute, "Home and campus are both in view. Pins are the home and campus shown in the From and To bar, not your position. Device location is used only while the traffic radar is open, and only on this device, to place the vehicle on the planned route; it is never sent to the team backend. Leave-home times and the driving route come from the team backend over the network. Map tiles need a network connection too.")
+        XCTAssertEqual(withRoute, "Home and campus are both in view. Pins are the start and destination shown in the From and To bar, not your live position. Device location is used in two ways: when the trip starts at Current Location, that starting point is sent to the team backend as the origin of the route, the leave-home times and any monitored trip, like any other start; while a trip is under way, the moving position only places the vehicle on the route, on this device, and is never sent. Leave-home times and the driving route come from the team backend over the network. Map tiles need a network connection too.")
 
         let states: [RouteState] = [.schematic, .loading, .unavailable, .route(TestBackend.route())]
         for state in states {
             for showsBoth in [true, false] {
                 let located = MapRouteText.status(showsBothPlaces: showsBoth, usesLiveBackend: true, route: state, locatesVehicle: true)
-                XCTAssertTrue(located.contains("not your position. " + sentence + " "), located)
+                XCTAssertTrue(located.contains("not your live position. " + sentence + " "), located)
                 for claim in staleClaims {
                     XCTAssertFalse(located.contains(claim), "\(claim): \(located)")
                 }
                 // Only the sentence about the pins differs from a build without a location source.
                 let plain = MapRouteText.status(showsBothPlaces: showsBoth, usesLiveBackend: true, route: state)
                 XCTAssertEqual(
-                    located.replacingOccurrences(of: ", not your position. " + sentence + " ", with: "; no device location is used. "),
+                    located.replacingOccurrences(of: "start and destination shown in the From and To bar, not your live position. " + sentence + " ", with: "home and campus shown in the From and To bar; no device location is used. "),
                     plain
                 )
                 // The Demo text is the prototype's own, with or without a location source.
@@ -135,14 +135,14 @@ final class RadarLocationDisclosureTests: XCTestCase {
 
     func testTheDataSourceFooterNoLongerSaysTheLocationIsNeverRead() {
         let recommendations = MonitoringText.dataSentFooter(remindersEnabled: false, locatesVehicle: true)
-        XCTAssertEqual(recommendations, "For a recommendation the app sends the home and campus coordinates and your ideal arrival to the team backend. There is no account. Device location is used only while the traffic radar is open, and only on this device, to place the vehicle on the planned route; it is never sent to the team backend.")
+        XCTAssertEqual(recommendations, "For a recommendation the app sends the home and campus coordinates and your ideal arrival to the team backend. There is no account. Device location is used in two ways: when the trip starts at Current Location, that starting point is sent to the team backend as the origin of the route, the leave-home times and any monitored trip, like any other start; while a trip is under way, the moving position only places the vehicle on the route, on this device, and is never sent.")
 
         let alerts = MonitoringText.dataSentFooter(remindersEnabled: true, locatesVehicle: true)
         XCTAssertTrue(alerts.hasSuffix(" There is no account. " + sentence), alerts)
         XCTAssertTrue(alerts.contains("this device's push token"), alerts)
 
         let footer = DataSourceWording.footer(usesLiveBackend: true, remindersEnabled: false, monitorsTrips: true, hasDefaultAddress: true, searchesPlaces: true, locatesVehicle: true)
-        XCTAssertEqual(footer, "For a recommendation the app sends the home and campus coordinates and your ideal arrival to the team backend. There is no account. Device location is used only while the traffic radar is open, and only on this device, to place the vehicle on the planned route; it is never sent to the team backend. The Map's driving route is requested with the same two coordinates. Searching for a place from the Map's From and To bar sends the text typed there, cut to 100 characters, and the coordinates of the trip's other end, so nearby places come first. Leave the server address empty to use this app's built-in address.")
+        XCTAssertEqual(footer, "For a recommendation the app sends the home and campus coordinates and your ideal arrival to the team backend. There is no account. Device location is used in two ways: when the trip starts at Current Location, that starting point is sent to the team backend as the origin of the route, the leave-home times and any monitored trip, like any other start; while a trip is under way, the moving position only places the vehicle on the route, on this device, and is never sent. The Map's driving route is requested with the same two coordinates. Searching for a place from the Map's From and To bar sends the text typed there, cut to 100 characters, and the coordinates of the trip's other end, so nearby places come first. Leave the server address empty to use this app's built-in address.")
         for text in [recommendations, alerts, footer] {
             for claim in staleClaims {
                 XCTAssertFalse(text.contains(claim), "\(claim): \(text)")
@@ -165,11 +165,11 @@ final class RadarLocationDisclosureTests: XCTestCase {
     func testThePlaceEditorNoLongerSaysNoLocationPermissionIsUsed() {
         XCTAssertEqual(
             DataSourceWording.coordinateEntryNote(usesLiveBackend: true, searchesPlaces: true, locatesVehicle: true),
-            "A place is never taken from your location. Only the traffic radar uses it, while it is open and only on this device. To find a place by name or address instead, cancel to go back to the place search. With live data the coordinates are sent to the team backend to plan your trips."
+            "A place entered here is used as typed and never moved to your location. The start follows your location only when Current Location is chosen in the place search; the traffic radar's position while driving stays on this device. To find a place by name or address instead, cancel to go back to the place search. With live data the coordinates are sent to the team backend to plan your trips."
         )
         XCTAssertEqual(
             DataSourceWording.coordinateEntryNote(usesLiveBackend: true, searchesPlaces: false, locatesVehicle: true),
-            "A place is never taken from your location. Only the traffic radar uses it, while it is open and only on this device. With live data the coordinates are sent to the team backend to plan your trips."
+            "A place entered here is used as typed and never moved to your location. The start follows your location only when Current Location is chosen in the place search; the traffic radar's position while driving stays on this device. With live data the coordinates are sent to the team backend to plan your trips."
         )
         XCTAssertEqual(
             DataSourceWording.coordinateEntryNote(usesLiveBackend: false, searchesPlaces: true, locatesVehicle: true),

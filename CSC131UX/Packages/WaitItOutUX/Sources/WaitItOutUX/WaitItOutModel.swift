@@ -91,6 +91,9 @@ public final class WaitItOutModel {
     /// Where the Map's place search for its From and To fields stands (live backend only).
     /// Never stored. See `Places/WaitItOutModel+PlaceSearch.swift`.
     public internal(set) var placeSearch: PlaceSearchState = .idle
+    /// Location access as the start's location source last reported it
+    /// (`WaitItOutModel+StartLocation`).
+    public internal(set) var startLocationAccess: VehicleLocationAuthorization = .notDetermined
     /// Where server-side trip monitoring stands (stage S2). Never stored. `.active` only after
     /// the server acknowledged the current trips. See `WaitItOutModel+Monitoring.swift`.
     public internal(set) var monitoringStatus: MonitoringStatus = .off
@@ -119,7 +122,9 @@ public final class WaitItOutModel {
     /// The labeled sample campus: the campus time zone, the campus destination id, and the
     /// value "Use Sample Campus" restores.
     public let sampleCampus: SampleLocation
-    /// The labeled sample home "Use Sample Home" restores (step 0006).
+    /// The labeled sample home: the start in the Demo data mode and before stored preferences
+    /// load (step 0006). With the team backend and a location source the start is the device's
+    /// current location instead.
     public let sampleHome: SampleLocation
     public let prototypeInfo: PrototypeInfo
 
@@ -180,6 +185,7 @@ public final class WaitItOutModel {
     @ObservationIgnored var routeTracking = RouteTracking()
     @ObservationIgnored var placeSearchTask: Task<Void, Never>?
     @ObservationIgnored var placeSearchTracking = PlaceSearchTracking()
+    @ObservationIgnored var startLocating = StartLocating()
     @ObservationIgnored var monitoringTracking = MonitoringTracking()
     @ObservationIgnored var radarTracking = RadarTracking()
     /// A trip a notification named before the schedule had loaded; opened right after the load.
@@ -617,6 +623,9 @@ public final class WaitItOutModel {
         applyReminderSettings()
         reconcileReminders(force: true)
         refreshRoute()
+        // The stored settings decide whether the start follows the device; a read the Map
+        // asked for before they loaded was held back until now.
+        refreshStartLocation()
     }
 
     /// Applies the appearance immediately and persists it in the background.

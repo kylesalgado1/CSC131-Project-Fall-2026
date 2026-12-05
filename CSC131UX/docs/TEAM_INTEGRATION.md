@@ -47,7 +47,7 @@ scheme that lists them as testables, with an iOS simulator destination.
 | Language mode | Swift 5 | Package default for tools 5.9 |
 | Apple frameworks used | SwiftUI, Observation, MapKit, CoreLocation (coordinate types only), CoreGraphics (`CGFloat` geometry in the pure `Calendar/` layout code), Foundation, `os` (`OSAllocatedUnfairLock`), Accessibility, Security (the Keychain credential store), CryptoKit (a digest of the trips last sent), UIKit (only `UIApplication.openSettingsURLString` for the "Open Settings" button) | `import` lines in the sources |
 | Third-party dependencies | None | `Package.swift` |
-| Permissions requested | The package itself asks for nothing and names no notification API. With a `LiveBackend` in Live mode it asks the host's `PushRegistering` adapter for notification permission, only when the user turns leave-home reminders on or taps Allow Notifications. With a `VehicleLocating` adapter composed (the host's `SystemVehicleLocator`), opening the traffic radar in Live mode asks for location access while the app is in use, and the host's Info.plist carries the one usage string for it; the position stays on the device. An access given once that has run out is asked for again when the app is active with the radar still open, and access to an approximate location only is said in words ("Precise Location is off for this app"). With a `RadarDisplayWaking` adapter composed (the host's `SystemRadarDisplayWaker`, in both data modes), the display is kept awake while the radar is open and the app is active; that needs no permission. No calendar permission | Checked by `scripts/check_project_structure.py` |
+| Permissions requested | The package itself asks for nothing and names no notification API. With a `LiveBackend` in Live mode it asks the host's `PushRegistering` adapter for notification permission, only when the user turns leave-home reminders on or taps Allow Notifications. With a `VehicleLocating` adapter composed (the host's `SystemVehicleLocator`), opening the traffic radar in Live mode asks for location access while the app is in use, and the host's Info.plist carries the one usage string for it; the moving position stays on the device. With a second instance composed as `LiveBackend.startLocator`, the trip's start follows the device's current location by default (`UserPreferences.startsAtCurrentLocation`): the same access is then first asked soon after launch in Live mode (once stored settings load) or when the Map is shown, and that start's coordinate is sent to the backend as the origin of the route, leave-home times and monitored trips, like any start. An access given once that has run out is asked for again when the app is active with the radar still open, and access to an approximate location only is said in words ("Precise Location is off for this app"). With a `RadarDisplayWaking` adapter composed (the host's `SystemRadarDisplayWaker`, in both data modes), the display is kept awake while the radar is open and the app is active; that needs no permission. No calendar permission | Checked by `scripts/check_project_structure.py` |
 | Host capabilities for Live mode | Push Notifications (the `aps-environment` entitlement), outgoing network access to the backend (https, or plain http only on the local network through `NSAllowsLocalNetworking`), the Keychain. No background mode | The host's entitlements and Info.plist; see [`BACKEND_INTEGRATION.md`](BACKEND_INTEGRATION.md) |
 
 An app whose deployment target is below iOS 17 cannot link the package as it is; the package
@@ -138,7 +138,7 @@ What the model owns, and how it changes:
 | State | Meaning | Changed only through |
 | --- | --- | --- |
 | `activities`, `activitiesStatus`, `activityStorageIssue` | The schedule exactly as the repository last returned it | `loadActivities()`, `saveActivity(_:)`, `deleteActivity(id:)`, `saveDraft()`, `deleteDraftActivity()`, the sample actions, `retryLoadingStorage()`, `setAsideUnreadableStorage()` |
-| `preferences`, `preferencesStatus`, `preferencesStorageIssue` | `UserPreferences`: appearance, places, reminder wish, prototype test values | `loadPreferences()` and the setters (`setAppearance`, `applyPlaceInput`, `setPlace`, `choosePlace`, `resetPlacesToSample`, `setRemindersEnabled`, `setTestCommuteDuration`, `setTestCommuteScenario`, ...) |
+| `preferences`, `preferencesStatus`, `preferencesStorageIssue` | `UserPreferences`: appearance, places, reminder wish, prototype test values | `loadPreferences()` and the setters (`setAppearance`, `applyPlaceInput`, `setPlace`, `choosePlace`, `useCurrentLocationAsStart`, `resetPlacesToSample`, `setRemindersEnabled`, `setTestCommuteDuration`, `setTestCommuteScenario`, ...) |
 | `editSession` | The one pending `ActivityDraft` (create, edit, or calendar adjustment) | `beginNewActivity()`, `beginNewActivity(spanning:)`, `beginEditing(activityID:)`, `beginAdjusting(activityID:)`, `updateDraft`, `replaceDraft`, `saveDraft()`, `cancelDraft()`, `deleteDraftActivity()` |
 | `departures`, `draftDeparture` | Leave-home calculations for the saved occurrences of the next 7 days and for the draft | `refreshDepartures()`, `retryDepartures()`, and internally on every reload, draft change, and settings change |
 | `placeSearch` | The Map's From or To place search (Live mode with a `PlaceSearching`): idle, searching (with the earlier answer's places), results, or failed with or without Try Again. Never stored | `searchPlaces(_:for:debounce:)`, `retryPlaceSearch()`, `cancelPlaceSearch()`, `choosePlace(_:for:)`, and internally on a data-source change |
@@ -171,7 +171,7 @@ writes the equivalent in its own app, choosing an implementation for each bounda
 | Settings | `PreferencesStoring` | `FilePreferencesStore` on `preferences.json` | An adapter over the team's settings storage (section 7) |
 | File I/O for the JSON stores | `FileAccessing` | `LocalFileAccess()` | Nothing, unless the JSON stores are kept |
 | Commute estimates | `CommuteEstimating` | `TestCommuteProvider` (labeled TEST DATA) | A provider over the team's routing or travel-time service (section 6) |
-| Live backend (stage S1) | `LiveBackend`: a `CommuteEstimating`, an optional `RouteProviding`, an optional `PlaceSearching` (the Map's From and To search), an optional `TripMonitoring`, and the `BackendConfiguration` | `BackendCommuteProvider`, `BackendRouteProvider`, and `BackendPlaceSearch` on one `BackendClient` with `URLSessionTransport` (stage S3), unless the launch asks for the standalone demo | The same, or the team's own implementations of the protocols |
+| Live backend (stage S1) | `LiveBackend`: a `CommuteEstimating`, an optional `RouteProviding`, an optional `PlaceSearching` (the Map's From and To search), an optional `TripMonitoring`, the `BackendConfiguration`, the traffic radar's optional adapters (`vehicleLocator`, `radarSpeaker`, `radarDisplayWaker`), and an optional `startLocator` (a second `VehicleLocating` for the current-location start) | `BackendCommuteProvider`, `BackendRouteProvider`, and `BackendPlaceSearch` on one `BackendClient` with `URLSessionTransport` (stage S3), unless the launch asks for the standalone demo | The same, or the team's own implementations of the protocols |
 | Trip monitoring (stage S2) | `TripMonitoring` (and `MonitoredTripSource` for the commute provider) | One `BackendSession(client:credentials:push:clock:)` passed both as `LiveBackend.tripMonitor` and as `BackendCommuteProvider`'s `monitoredTrips` | The same, or the team's own implementation. Besides `synchronize`, `refresh`, `refreshTrip`, `markDeparted`, and `unregister(from:)` it implements `withdrawTrips()` (an empty set under the credential it already has; it must never register a device) and may implement `serversLeftBehind()` (other servers it still holds a credential for; the default is none) |
 | Device credential (stage S2) | `CredentialStoring` | `KeychainCredentialStore()` | The same, or a store over the team's secure storage. `load`, `save`, `clear`, and `origins()`, which lists every server origin that still has a credential |
 | Notification permission and push registration (stage S2) | `PushRegistering` | `SystemPushRegistrar` in the host: the system notification center and the application's remote-notification registration | The same adapter in the team's host, with `apnsEnvironment` matching the team's signed push entitlement |
@@ -219,6 +219,9 @@ let live = LiveBackend(
     placeSearch: BackendPlaceSearch(client: client),  // nil: the From and To rows open the coordinate editor
     tripMonitor: session,            // the same session, on purpose
     configuration: configuration
+    // Optional, in this order: vehicleLocator:, radarSpeaker:, radarDisplayWaker: (the traffic
+    // radar, below) and startLocator: (a second VehicleLocating, so the start can follow the
+    // device's current location; nil keeps the start a saved place).
 )
 ```
 
@@ -311,8 +314,9 @@ navigation from a new button.
 
 ### The traffic radar
 
-The radar runs on the Map as the driving map (contract section 4.8). The Map's Start button
-(`map.startTrip`, shown when `model.radarAvailability.canOpen`) calls `model.openRadar()`, and
+The radar runs on the Map as the driving map (contract section 4.8). Start Directions on the
+Map's Directions card (`map.startTrip`, shown when `model.radarAvailability.canOpen`; no
+calendar activity is needed) calls `model.openRadar()`, and
 in the Demo data mode also starts the simulated drive; the same map then shows the turn banner,
 the traffic highlights along the route, the small vertical traffic light and the arrival bar,
 all read from `model.drivingPresentation`. End calls `model.closeRadar()`. The radar's clock,
@@ -331,12 +335,14 @@ initializer):
 | --- | --- | --- |
 | `RouteProviding.routeAnswer(from:to:)` returning `RouteAnswer.congestion` | `BackendRouteProvider` | The radar cannot open in Live mode |
 | `VehicleLocating` | `SystemVehicleLocator` (when-in-use location, only while the radar is open) | The radar cannot open in Live mode, and every sentence about location keeps saying none is used |
+| `VehicleLocating` as `LiveBackend.startLocator` | A second `SystemVehicleLocator`, read once at launch, when the Map is shown, or when the app returns to the foreground, then stopped | The start stays a saved place (no Current Location in the place search) |
 | `RadarSpeaking` | `SystemRadarSpeaker` | The voice switch is not offered |
 | `RadarDisplayWaking` | `SystemRadarDisplayWaker` | The display dims and locks on its own timer during a drive |
 
-The host's `Info.plist` needs `NSLocationWhenInUseUsageDescription`. Preferences gained two
+The host's `Info.plist` needs `NSLocationWhenInUseUsageDescription`. Preferences gained three
 optional members, `radarRangePreference` and `radarVoiceAlerts`, written only when they differ
-from the defaults (Automatic, off). In the Demo data mode the radar is a simulated drive and
+from the defaults (Automatic, off), and `startsAtCurrentLocation` (default true, written only
+when false). In the Demo data mode the radar is a simulated drive and
 needs none of the adapters above except, optionally, the display one.
 
 ## 7. Activities and settings storage
@@ -392,7 +398,9 @@ public protocol PreferencesStoring: Sendable {
 ```
 
 `UserPreferences` holds `appearance`, `places` (home and campus as `CommutePlaces`),
-`leaveHomeRemindersEnabled` (the user's wish), and three prototype test values
+`leaveHomeRemindersEnabled` (the user's wish), `startsAtCurrentLocation` (whether the start
+follows the device in Live mode, default true; with it on, `places.home` holds the last read
+position named "Current Location"), and three prototype test values
 (`testCommuteDuration`, `testCommuteScenario`, `simulatesReminderFailure`) that only matter
 with `TestCommuteProvider` and `PreviewReminderScheduler`. An adapter can build
 `UserPreferences` from the team's own settings plus defaults (`UserPreferences()` has every
@@ -441,7 +449,8 @@ schema:
 - The preferences payload is `UserPreferences`: `appearance` (`"system"`, `"light"`,
   `"dark"`), `places` (`home` and `campus`, each `name` and `coordinate`),
   `leaveHomeRemindersEnabled`, `testCommuteDuration` (seconds), `testCommuteScenario`
-  (`"normal"`, `"slow"`, `"unavailable"`, `"error"`), and `simulatesReminderFailure`. Decoding
+  (`"normal"`, `"slow"`, `"unavailable"`, `"error"`), `simulatesReminderFailure`, and, only
+  when false, `startsAtCurrentLocation`. Decoding
   is tolerant per field: a missing or unusable value falls back to its default.
 - Never stored: drafts, leave-home times, estimates, loading or refreshing states, reminder
   previews, and delivery status.
@@ -544,7 +553,8 @@ backend: server-side monitoring"), and the states and their wording in
 - **Sample places.** `SampleLocation.demoHome` and `.demoCampus` are labeled coarse demo
   points. The Map's From and To bar shows them with a SAMPLE badge until the user changes
   them (Settings has no places section since 2026-12-03); `isSamplePlace(_:)` tells whether a
-  place is still a sample, and `placesSummary` says which of the two are.
+  place is still a sample, and `placesSummary` says which of the two are (or, while the start
+  follows the device, "Current location, ..." or "Current location not known yet, ...").
 - **Campus identity and time zone.** `sampleCampus` supplies the campus destination id
   (`demo-campus`), which campus activities use to resolve to the campus currently set, and
   the campus time zone new activities default to (`campusTimeZone`, `America/Los_Angeles`).

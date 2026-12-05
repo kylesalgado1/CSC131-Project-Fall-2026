@@ -1,25 +1,30 @@
 import CoreLocation
 import WaitItOutUX
 
-/// The host's `VehicleLocating` adapter: the device's position for the Traffic Radar, read from
-/// the system's location service, which the package never names. This is the only file in the
-/// app that may name the location manager (`scripts/check_project_structure.py`).
+/// The host's `VehicleLocating` adapter: the device's position, read from the system's location
+/// service, which the package never names. This is the only file in the app that may name the
+/// location manager (`scripts/check_project_structure.py`). The host makes two instances
+/// (`AppDependencies`): the Traffic Radar's (`LiveBackend.vehicleLocator`) and the trip's
+/// start's (`LiveBackend.startLocator`), which the model runs only to read the current-location
+/// start once and then stops (`WaitItOutModel+StartLocation`).
 ///
 /// What it does, and nothing more:
-/// - Access is requested for use while the app is open only, and only during a running radar
-///   session: when the session starts and the driver has not been asked, and again when the
-///   session's access falls back to "not asked", which is what an access given once ("Allow
-///   Once") does after the app was out of use. Nothing asks while the radar is closed. There
-///   is no request for access at all times, no background update, and no background mode.
+/// - Access is requested for use while the app is open only, and only during a running
+///   session (an open radar, or a read of the start): when the session starts and the driver
+///   has not been asked, and again when the session's access falls back to "not asked", which
+///   is what an access given once ("Allow Once") does after the app was out of use. Nothing
+///   asks while no session runs. There is no request for access at all times, no background
+///   update, and no background mode.
 /// - Access to an approximate location only (Precise Location switched off) is reported as
 ///   such and no position is read meanwhile: an area kilometres wide cannot place a vehicle
 ///   on a road. The location manager is kept, so switching Precise Location on is heard.
 /// - A location manager is kept only between `start` and `stop`, so no position is read while
-///   the radar is closed. Reading the authorization while stopped looks at a manager that is
+///   no session runs. Reading the authorization while stopped looks at a manager that is
 ///   let go at once: it reads no position and shows no prompt.
-/// - Every fix is handed to the model as it was measured. The model uses it only on this
-///   device, to place the vehicle on the route it already has; no request to the backend
-///   carries it.
+/// - Every fix is handed to the model as it was measured. The radar's fixes are used only on
+///   this device, to place the vehicle on the route it already has; no request to the backend
+///   carries them. The one exception is the trip's start when it follows the device: one fix
+///   becomes the start, which is sent as the route's origin like any start.
 ///
 /// The radar is an awareness aid for road congestion that a traffic service reported. The
 /// position only says where on the planned route the vehicle is.

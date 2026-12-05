@@ -85,9 +85,10 @@ enum AppDependencies {
     ///
     /// The Traffic Radar's two device adapters are composed here only. Making them touches
     /// neither the location service nor the speech synthesizer: location access is asked for
-    /// when the driver opens the radar on the team backend, and the position stays on the
-    /// device. In the Demo data mode the radar is the simulated drive and never starts the
-    /// locator.
+    /// when the Map first needs the trip's start (the current location) or when the driver
+    /// starts a trip on the team backend. The start's position is sent to the backend as the
+    /// route's origin; the moving position during a trip stays on the device. In the Demo data
+    /// mode the radar is the simulated drive and neither locator is started.
     @MainActor
     private static func makeLiveBackend(defaultBaseURL: URL?, clock: any WallClock) -> (backend: LiveBackend, session: BackendSession) {
         let configuration = BackendConfiguration(defaultBaseURL: defaultBaseURL)
@@ -105,7 +106,10 @@ enum AppDependencies {
             tripMonitor: session,
             configuration: configuration,
             vehicleLocator: SystemVehicleLocator(),
-            radarSpeaker: SystemRadarSpeaker()
+            radarSpeaker: SystemRadarSpeaker(),
+            // A second instance for the trip's start, read once while the Map is shown; the
+            // radar keeps its own, whose handler it owns.
+            startLocator: SystemVehicleLocator()
         )
         return (backend, session)
     }

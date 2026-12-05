@@ -58,7 +58,7 @@ public enum VehicleLocationEvent: Equatable, Sendable {
 ///
 /// Rules for an implementation:
 /// - Access is requested for use while the app is open only, and only during a running
-///   session: by `start` when the driver has not been asked yet, and again when the access of
+///   session (the radar's, or the start's one-shot read): by `start` when the driver has not been asked yet, and again when the access of
 ///   a running session falls back to `notDetermined`, which is what an access given for one
 ///   use does once the app has been out of use. Nothing asks while the radar is closed. No
 ///   background updates.
@@ -68,8 +68,11 @@ public enum VehicleLocationEvent: Equatable, Sendable {
 ///   `.authorized`, and reported again when the driver switches Precise Location on or off.
 /// - `stop` ends the updates. Nothing is reported after it.
 ///
-/// The position stays on the device: the model uses it only to place the vehicle on the route
-/// it already has. It is never sent to the backend and never becomes a route's origin.
+/// The moving position stays on the device: the model uses it to place the vehicle on the route
+/// it already has, and never sends it. The one exception is the trip's start when it follows
+/// the device (`WaitItOutModel+StartLocation`): one fix, read once, becomes the start, which is
+/// sent as the route's origin like any start. The host composes a second instance for that
+/// read (`LiveBackend.startLocator`), so the radar's own handler is never replaced.
 @MainActor
 public protocol VehicleLocating: AnyObject, Sendable {
     /// The authorization as it stands, read without asking the driver anything.
