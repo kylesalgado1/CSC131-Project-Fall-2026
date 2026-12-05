@@ -299,7 +299,7 @@ again, the sentence goes, and "I've Left" is offered for the new time.
 | Setting | Where | Meaning |
 | --- | --- | --- |
 | Server address (user) | Settings > Data source > Server address | Overrides the built-in address; empty returns to it. Stored with the settings |
-| Server address (build) | `WaitItOutUXPrototype/Info.plist`, key `WaitItOutBackendURL` | The built-in address: `http://localhost:3000`, a development server on the same machine as the simulator |
+| Server address (build) | `WaitItOutUXPrototype/Info.plist`, key `WaitItOutBackendURL` | The built-in address: `https://wait-it-out-api.onrender.com`, the team backend on Render, so a build on a phone works with no setup. To use a development server on this Mac instead, set `WAIT_IT_OUT_BACKEND_URL` or change the address in Settings |
 | `WAIT_IT_OUT_BACKEND_URL` | Launch environment | Replaces the built-in address for one launch. An unusable value leaves the app "Not configured" rather than falling back to another server |
 | `WAIT_IT_OUT_DATA_MODE` | Launch environment | `demo` composes the standalone prototype with no backend (UI tests). Anything else, or nothing, composes the live backend |
 | `WAIT_IT_OUT_STORAGE_FOLDER` | Launch environment | A separate storage folder, as before |

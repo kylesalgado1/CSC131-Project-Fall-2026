@@ -469,7 +469,7 @@ Stage S3 makes the backend the running app's normal flow.
   environment composes the standalone prototype with no backend at all; every existing UI test
   sets it, so those tests exercise exactly the deterministic demo they were written for. The
   default server address is `WAIT_IT_OUT_BACKEND_URL` when set, else the Info.plist key
-  `WaitItOutBackendURL` (`http://localhost:3000`). An unusable environment address leaves the
+  `WaitItOutBackendURL` (`https://wait-it-out-api.onrender.com`, the team backend on Render). An unusable environment address leaves the
   app "Not configured" instead of falling back to another server.
 - **Settings.** A "Data source" section after "Saved data" (only with a live backend): the
   "Traffic data" choice between "Live (team backend)" and "Demo (simulated)", the server
