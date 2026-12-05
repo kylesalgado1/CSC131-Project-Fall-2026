@@ -79,6 +79,11 @@ public final class WaitItOutModel {
     /// When the device received the last route answer, which `routeTraffic` came with. Expiry
     /// (`TrafficReading.isExpired`) is judged from this, never from the server's stamp.
     public internal(set) var routeTrafficReceivedAt: Date?
+    /// The congestion that came with the route on screen, measured along that same route, or
+    /// `nil` when the answer had none (an older server, a fallback route) or its route is not
+    /// the one on screen. The Map colours the route line from it (`RouteLineColoring`).
+    /// Received with `routeTraffic`, so it expires on the same clock. Never stored.
+    public internal(set) var routeCongestion: RouteCongestion?
     /// What the Traffic Radar shows, or `nil` while it is closed. One value built from the
     /// route answer and the vehicle's position on a real drive, or from the simulated drive in
     /// the Demo data mode. Never stored. See `Radar/WaitItOutModel+Radar.swift`.

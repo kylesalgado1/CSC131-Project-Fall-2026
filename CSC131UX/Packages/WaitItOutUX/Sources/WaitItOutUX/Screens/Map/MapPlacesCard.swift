@@ -40,6 +40,12 @@ struct MapPlacesCard: View {
                 .accessibilityLabelElement(schematicText)
                 .accessibilityIdentifier(AccessibilityID.mapSchematicNote)
             TrafficStatusRow(status: trafficStatus, identifier: AccessibilityID.mapTraffic)
+            if let lineLegend {
+                Text(lineLegend)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(AccessibilityID.mapTrafficLegend)
+            }
             Text(statusText)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -66,6 +72,11 @@ struct MapPlacesCard: View {
         let distance = Measurement(value: meters, unit: UnitLength.meters)
             .formatted(.measurement(width: .abbreviated, usage: .road).locale(locale))
         return MapRouteText.schematicNote(distance: distance)
+    }
+
+    /// What the line's traffic colours mean, while the route is coloured by traffic.
+    private var lineLegend: String? {
+        model.routeLineLegend(at: now)
     }
 
     /// The traffic level that came with the route, neutral whenever there is no current one.

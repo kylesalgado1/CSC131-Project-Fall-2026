@@ -848,6 +848,26 @@ replacing the test provider is in [`docs/COMMUTE_ESTIMATION.md`](docs/COMMUTE_ES
   map); while the start is pending only the destination pin is drawn. The map labels the line
   "Schematic line, not a route" at its midpoint, and the places card repeats it in words. The
   line ignores roads; it only shows which two places a trip connects.
+- **Route line colored by traffic (2026-12-04).** Once the team backend gives a driving route
+  with its congestion (`POST /route`'s `congestion`, current by the radar's rule of 10 minutes
+  after receipt or 15 after the service's check), the whole line is colored, on a dark casing so
+  yellow reads on light tiles (`RouteLineColoring`, `WaitItOutModel.routeCongestion`). The line
+  never looks better than the traffic row: its worst color is never better than the trip's
+  level (green light, yellow moderate, red heavy). On a light trip, or when the backend sends
+  no usable minor-stretch extension, the base color is the trip's level and the backend's
+  congested zones can only make a stretch worse (red over a heavy zone on a yellow line,
+  yellow over a moderate zone on a green one). On a moderate or heavy trip whose congestion
+  also carries `minorStretches` and `unmarkedLevel`, checked with the same reading, the zones
+  and the minor stretches are marked and the rest of the line takes the backend's level for
+  the delay no stretch carries, so a trip slowed on a few stretches is green between them; if
+  nothing marked is as slow as the trip on its own, the marks are raised to the trip's color.
+  With nothing marked the whole line keeps the trip's color. While the row is neutral (no
+  reading, a fallback route, an out-of-date reading, the demo) the line stays its usual blue.
+  Congestion is used only while current and only for the route it came with. The Route card
+  adds a legend under the traffic row (`map.trafficLegend`): the trip's level and delay, what
+  the marks and the rest of the line mean, and up to three stretches by road name (heavy,
+  then moderate, then minor), marked as test data unless the source is TomTom. The app never
+  grades a level or a severity; the radar and the driving map still use zones alone.
 - **Camera.** `MapCameraFit` (pure) returns the region: the smallest box holding both places,
   taking the short way around the 180th meridian, enlarged 1.6 times (`paddingFactor`), never
   smaller than 0.02 degrees (`minimumSpan`, about 2.2 km of latitude), and kept inside the

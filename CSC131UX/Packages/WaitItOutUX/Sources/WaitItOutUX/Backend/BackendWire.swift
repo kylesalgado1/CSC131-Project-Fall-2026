@@ -206,7 +206,9 @@ struct WireTraffic: Decodable, Sendable {
 }
 
 /// `congestion` on POST /route (Traffic Radar contract, section 2): `{ checkedAt, source,
-/// lengthMeters, zones, roads }` or `null`. Every field is optional and read without throwing;
+/// lengthMeters, zones, roads, minorStretches, unmarkedDelaySeconds, unmarkedLevel }` or
+/// `null`. The last three are the minor-stretch extension, absent on older servers. Every
+/// field is optional and read without throwing;
 /// the mapper decides what is usable. `checkedAt` stays text here because the decoder's date
 /// strategy throws on a malformed date. `zones` and `roads` are `nil` when the member is
 /// missing or is not a list, and an element of either list that is not an object is read as an
@@ -215,10 +217,13 @@ struct WireTraffic: Decodable, Sendable {
 /// The two lists are read differently, because a zone must never be lost without a trace: the
 /// stretch it covered would then be drawn as clear. Every element of `zones` is kept, a `null`
 /// one as a zone with no fields, so the mapper sees it and reports no traffic at all. A road
-/// that cannot be read only costs its own name.
+/// that cannot be read only costs its own name. `minorStretches` is read like `zones`, in full
+/// or not at all, because a minor stretch dropped on its own would lose its delay.
 struct WireCongestion: Decodable, Sendable {
     /// One congested stretch: `{ id, startMeters, endMeters, severity, delaySeconds, roadName,
-    /// direction, kind }`. Offsets are metres along the points the server sent.
+    /// direction, kind }`. Offsets are metres along the points the server sent. A minor
+    /// stretch has the same members without `severity`, and is read with this shape too; any
+    /// `severity` it carries is ignored.
     struct Zone: Decodable, Sendable {
         let id: String?
         let startMeters: Double?
@@ -316,17 +321,41 @@ struct WireCongestion: Decodable, Sendable {
     let zones: [Zone]?
     /// `nil` when the member is missing or is not a list: there are then no road names.
     let roads: [Road]?
+    /// `nil` when the member is missing (an older server), is not a list, or could not be read
+    /// to its end. An element that is no stretch is still an element here.
+    let minorStretches: [Zone]?
+    /// `nil` when the member is missing or `null`, and when it is not a number.
+    let unmarkedDelaySeconds: Double?
+    /// `nil` when the member is missing or `null`, and when it is not text.
+    let unmarkedLevel: String?
+    /// True when `unmarkedDelaySeconds` or `unmarkedLevel` is present and not `null` but is not
+    /// the type the contract gives it: the extension is then not readable as a whole.
+    let unmarkedIsMalformed: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case checkedAt, source, lengthMeters, zones, roads
+        case checkedAt, source, lengthMeters, zones, roads, minorStretches, unmarkedDelaySeconds, unmarkedLevel
     }
 
-    init(checkedAt: String?, source: String?, lengthMeters: Double?, zones: [Zone]?, roads: [Road]? = nil) {
+    init(
+        checkedAt: String?,
+        source: String?,
+        lengthMeters: Double?,
+        zones: [Zone]?,
+        roads: [Road]? = nil,
+        minorStretches: [Zone]? = nil,
+        unmarkedDelaySeconds: Double? = nil,
+        unmarkedLevel: String? = nil,
+        unmarkedIsMalformed: Bool = false
+    ) {
         self.checkedAt = checkedAt
         self.source = source
         self.lengthMeters = lengthMeters
         self.zones = zones
         self.roads = roads
+        self.minorStretches = minorStretches
+        self.unmarkedDelaySeconds = unmarkedDelaySeconds
+        self.unmarkedLevel = unmarkedLevel
+        self.unmarkedIsMalformed = unmarkedIsMalformed
     }
 
     /// Throws only when `congestion` itself is not an object; the route reads that as none.
@@ -337,6 +366,24 @@ struct WireCongestion: Decodable, Sendable {
         lengthMeters = try? container.decodeIfPresent(Double.self, forKey: .lengthMeters)
         zones = Self.list(of: Zone.self, in: container, forKey: .zones, nullElement: Zone())
         roads = Self.list(of: Road.self, in: container, forKey: .roads, nullElement: nil)
+        minorStretches = Self.list(of: Zone.self, in: container, forKey: .minorStretches, nullElement: Zone())
+        let delay = Self.value(of: Double.self, in: container, forKey: .unmarkedDelaySeconds)
+        let level = Self.value(of: String.self, in: container, forKey: .unmarkedLevel)
+        unmarkedDelaySeconds = delay.value
+        unmarkedLevel = level.value
+        unmarkedIsMalformed = delay.isMalformed || level.isMalformed
+    }
+
+    /// Reads one optional member without throwing. `isMalformed` is true only when the member
+    /// is present, is not `null`, and is not of `type`.
+    private static func value<Value: Decodable>(
+        of type: Value.Type,
+        in container: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys
+    ) -> (value: Value?, isMalformed: Bool) {
+        guard container.contains(key), (try? container.decodeNil(forKey: key)) == false else { return (nil, false) }
+        guard let value = try? container.decode(Value.self, forKey: key) else { return (nil, true) }
+        return (value, false)
     }
 
     /// Reads a list whose elements never fail to decode. `nil` when the member is missing,

@@ -108,6 +108,24 @@ final class DrivingMapTests: XCTestCase {
         XCTAssertEqual(light(progress: 0).accessibilityLabel, "Traffic light: yellow. US-50 East. Moderate · 8.4 mi ahead.")
     }
 
+    /// Minor stretches are for the overview line only: on the driving map a route with
+    /// nothing but minor stretches is clear, green over the scan, and lights the green lamp.
+    func testMinorStretchesNeverColourTheDrivingMapOrLightALamp() {
+        let minor = [
+            MinorStretch(id: "m1", startMiles: 2, endMiles: 3, delayMinutes: 2, roadName: "J Street"),
+            MinorStretch(id: "m2", startMiles: 5, endMiles: 6, delayMinutes: nil),
+        ]
+        let onlyMinor = RadarTraffic.known(RouteCongestion(zones: [], checkedAt: now, origin: .tomTom,
+                                                           minorStretches: minor, unmarkedLevel: .moderate, unmarkedDelayMinutes: 6))
+        XCTAssertEqual(spans(DrivingHighlights.make(route: route, traffic: onlyMinor, progressMiles: 0, rangeMiles: 10)), ["clear 0.00-10.00"])
+        XCTAssertEqual(light(progress: 0, range: 10, traffic: onlyMinor), DrivingLight(lamp: .green, title: "Capitol Mall", status: "Clear · next 10 mi", reason: nil))
+        let withZones = RadarTraffic.known(RouteCongestion(zones: [moderate, heavy], checkedAt: now, origin: .tomTom,
+                                                           minorStretches: minor, unmarkedLevel: .light, unmarkedDelayMinutes: 1))
+        XCTAssertEqual(DrivingHighlights.make(route: route, traffic: withZones, progressMiles: 0, rangeMiles: 25),
+                       DrivingHighlights.make(route: route, traffic: known(), progressMiles: 0, rangeMiles: 25),
+                       "Zones alone decide the driving map")
+    }
+
     // MARK: The turn banner
 
     private let guidance = RouteGuidance(steps: RadarSimulation.mainSteps, origin: .simulation)

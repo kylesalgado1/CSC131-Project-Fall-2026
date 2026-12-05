@@ -189,6 +189,7 @@ extension WaitItOutModel {
             routeState = .schematic
         }
         setRouteTraffic(nil, receivedAt: nil)
+        setRouteCongestion(nil)
         radarRouteDidReset()
     }
 
@@ -199,6 +200,13 @@ extension WaitItOutModel {
         }
         if routeTrafficReceivedAt != receivedAt {
             routeTrafficReceivedAt = receivedAt
+        }
+    }
+
+    /// Publishes the route's congestion only when it changed.
+    private func setRouteCongestion(_ congestion: RouteCongestion?) {
+        if routeCongestion != congestion {
+            routeCongestion = congestion
         }
     }
 
@@ -229,6 +237,9 @@ extension WaitItOutModel {
                 // they are, even for different geometry or a fallback answer. A fallback's
                 // missing reading makes the indicator neutral.
                 setRouteTraffic(answer.traffic, receivedAt: receivedAt)
+                // Congestion is measured along its own answer's route: it colours the line on
+                // screen only when that is the same route, and never a different road.
+                setRouteCongestion(answer.geometry == routeState.geometry ? answer.congestion : nil)
                 return
             }
             let geometry = answer.geometry
@@ -238,6 +249,7 @@ extension WaitItOutModel {
                 routeState = .route(geometry)
             }
             setRouteTraffic(answer.traffic, receivedAt: receivedAt)
+            setRouteCongestion(answer.congestion)
         case .failed(let isTransient, let isUnsupported):
             routeTracking.failedAttempts += 1
             routeTracking.lastFailureIsTransient = isTransient

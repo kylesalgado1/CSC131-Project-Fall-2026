@@ -190,6 +190,29 @@ final class RadarReadingTests: XCTestCase {
         XCTAssertEqual(reading(RadarTestFixtures.known([]), at: 2).title, "Current route")
     }
 
+    /// A route with nothing but minor stretches is clear: they are lighter than any zone, and
+    /// the device never grades a severity, so no yellow or red lamp is lit for them.
+    func testOnlyMinorStretchesReadClear() {
+        let minor = [
+            MinorStretch(id: "m1", startMiles: 1, endMiles: 2, delayMinutes: 1.5, roadName: "J Street"),
+            MinorStretch(id: "m2", startMiles: 4, endMiles: 4.5),
+        ]
+        let onlyMinor = RadarTraffic.known(RouteCongestion(zones: [], checkedAt: RadarTestFixtures.checked, origin: .tomTom,
+                                                           minorStretches: minor, unmarkedLevel: .moderate, unmarkedDelayMinutes: 5))
+        for progress in [0, 1, 1.5, 4.2, 10] {
+            let clear = reading(onlyMinor, at: progress, range: 5)
+            XCTAssertEqual(clear.lamp, .green, "progress \(progress)")
+            XCTAssertEqual(clear.phase, reading(RadarTestFixtures.known([]), at: progress, range: 5).phase, "progress \(progress)")
+            XCTAssertNil(clear.zone, "progress \(progress)")
+            XCTAssertEqual(clear.heading, "TRAFFIC CLEAR")
+        }
+        let withZones = RadarTraffic.known(RouteCongestion(zones: [RadarTestFixtures.us50, RadarTestFixtures.i80], checkedAt: RadarTestFixtures.checked, origin: .tomTom,
+                                                           minorStretches: minor, unmarkedLevel: .light, unmarkedDelayMinutes: 1))
+        for row in RadarTestFixtures.scenarioRows {
+            RadarTestFixtures.assert(reading(withZones, at: row.progress, range: row.range), matches: row)
+        }
+    }
+
     func testTheClearDistanceIsTheRangeOrTheMilesLeft() {
         let clear = RadarTestFixtures.known([])
         XCTAssertEqual(reading(clear, at: 0, range: 25).distanceLine, "Next 25 miles")

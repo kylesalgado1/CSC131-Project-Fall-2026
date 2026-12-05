@@ -22,7 +22,7 @@ otherwise.
 
 | Part | Decides | Never does |
 | --- | --- | --- |
-| Backend (TomTom) | Which stretches are congested, their severity, delay, road name, direction, and when that was read | Vehicle position, drawing |
+| Backend (TomTom) | Which stretches are congested, their severity, delay, road name, direction, and when that was read; which lighter stretches are minor stretches, and the level of the delay no stretch carries (`unmarkedLevel`) | Vehicle position, drawing |
 | Device | Where the vehicle is along the route (GPS snapped to the route), what is in range, what to show | Classifying traffic; a client never computes a severity |
 | Blender | The traffic light housing, lens shading, lens glow, navigation arrow, congestion diamond | Any text, distance, route or state |
 
@@ -54,7 +54,18 @@ congestion: null | {
     startMeters: number,
     endMeters: number,
     name: string                // same display rule as roadName
-  }]
+  }],
+  minorStretches: [{            // since 2026-12-04; missing on older servers
+    id: string,                 // unique across zones and minor stretches together
+    startMeters: number,
+    endMeters: number,
+    delaySeconds: number | null,// null when the service graded it minor without a delay
+    roadName: string | null,
+    direction: 'north' | 'east' | 'south' | 'west' | null,
+    kind: 'jam' | 'road_work' | 'other'   // never 'closure': a closure is always a heavy zone
+  }],                           // no `severity` member
+  unmarkedDelaySeconds: number | null,    // whole seconds, >= 0
+  unmarkedLevel: 'light' | 'moderate' | 'heavy' | null
 }
 ```
 
@@ -100,6 +111,23 @@ Rules:
   already ends in a direction ("I-80 W"), that word is the one in the name.
 - `POST /fixture/congestion` zones go through the same rules, so a zone posted as moderate
   with a delay of 10 minutes or more is sent as heavy.
+- `minorStretches`, `unmarkedDelaySeconds` and `unmarkedLevel` (since 2026-12-04) say where the
+  rest of a slower trip's delay lies. Only the Map's overview line and its legend use them
+  (section 4.8). A minor stretch is a stretch the backend found slower than free flow but
+  lighter than a zone; it has no severity, is never a zone, lights no lamp, is never drawn on
+  the driving map and is never spoken. Minor stretches are sorted by `startMeters`, overlap
+  neither each other nor any zone, are measured along `points` like zones, and the list is
+  present whenever `congestion` is not null (empty when nothing qualifies). Which sections
+  qualify is the backend's decision (`backend/prediction/congestion.ts`).
+- `unmarkedDelaySeconds` is the trip's delay (`traffic`'s live less free-flow time, in whole
+  seconds) less the delays on the zones and minor stretches, never below zero.
+  `unmarkedLevel` is the level the backend's trip thresholds give that delay alone, as if it
+  were the whole trip's, so it is never worse than `traffic.level`. Both are `null` when
+  `traffic` is `null` or was read at another moment than this `congestion` (its `checkedAt`
+  differs). Clients never grade a level or a severity themselves.
+- The three are additions only: `zones` and `roads` are the same with or without them, an
+  older client ignores them, and a newer client talking to an older server behaves exactly
+  as before.
 - No `/route` request carries the vehicle's moving position. The route is always asked for
   the trip's start and destination, so the server's cached TomTom answer serves every ask
   inside its cache time (5 minutes for live traffic). Both apps let a trip start from
@@ -121,6 +149,16 @@ How a client reads the answer (both platforms):
   wholly outside the route): traffic is not reported. A zone is never dropped on its own,
   because the stretch it covered would then draw as clear.
 - Offsets are clamped into the route; a zone that runs past the end is kept up to the end.
+- The minor-stretch extension is read as one unit, after the zones and never changing them.
+  It is absent (all three members) when `minorStretches` is missing or not a list, when any
+  minor stretch cannot be read (not an object, offsets that are not numbers, a reversed or
+  empty stretch once clamped, or one wholly outside the route), when `unmarkedLevel` is not
+  exactly `light`, `moderate` or `heavy`, or when `unmarkedDelaySeconds` is not a number of at
+  least zero. A `null` (or missing) `unmarkedLevel` or `unmarkedDelaySeconds` is only no value
+  for that member. A missing list and an empty list stay different: missing is an older
+  server, empty is "nothing minor found". A minor stretch's other members are read as a
+  zone's are; any `severity` it carries is ignored, and one without an `id` is named
+  `minor-<start metres rounded>-<end metres rounded>`.
 - `delaySeconds` of zero or less is no delay; a blank `roadName` is no name; an unknown
   `direction` is no direction; an unknown `kind` is `other`; a missing `roads` list is empty;
   a zone without an `id` is named `zone-<start metres rounded>-<end metres rounded>`.
@@ -494,6 +532,43 @@ the route drawn. The map places it and decides nothing.
   in its usual colour, with no highlight and no vehicle, since nothing may suggest where the
   vehicle is.
 
+Before a trip (SwiftUI app, 2026-12-04) the Map's overview colours the whole route
+(`RouteLineColoring`). The line never looks better than the traffic row: its worst colour is
+never better than the trip's level from `traffic` (green light, yellow moderate, red heavy).
+While the row is neutral the line keeps its usual colour. Only current congestion of the
+route on screen is used, and a "now" earlier than the receipt (the Map's last minute tick)
+counts as the receipt. One plan (`RouteLinePlan`) feeds the line, the legend under the
+traffic row and the map's spoken description, so the three always agree.
+
+- **No current congestion.** The whole line is the trip's colour, and the legend says where
+  along the route is not known right now.
+- **A light trip, or congestion without a usable minor-stretch extension.** The base colour is
+  the trip's level and zones only make stretches worse, by DrivingHighlights' rule at progress
+  0 with the scan set to the route's length: a heavy zone is red on a yellow line, a moderate
+  zone yellow on a green one. Minor stretches are never drawn on a light trip. The extension
+  is usable only when `minorStretches` came, `unmarkedLevel` is not `null` and is no worse
+  than the trip's level, and `congestion.checkedAt` equals `traffic.checkedAt`; otherwise the
+  line is exactly what it was before the extension existed.
+- **A moderate or heavy trip with the extension.** The zones (in their own colour) and the
+  minor stretches (yellow) are marks; the rest of the line takes `unmarkedLevel`'s colour,
+  so a trip whose delay sits on a few stretches is green between them. With nothing marked,
+  the whole line is the trip's colour; when every zone and minor stretch is too short to draw
+  (`DrivingHighlights.minimumMiles`), the zones rule above is used, so the legend still names
+  the zones. On a heavy trip whose rest is yellow, the legend names the red marks first and
+  then the yellow ones, so the minutes it gives for the rest are only `unmarkedDelaySeconds`. A mark is drawn in its own colour or
+  the base's, whichever is worse. When neither the base nor any mark reaches the trip's colour
+  (a heavy trip made of moderate and minor stretches), every mark below it is raised to it,
+  and the legend says that none is heavy on its own. The base is cut around the marks with
+  `DrivingHighlights.clearGaps`, whose gaps here mean the base colour, not "confirmed clear",
+  and heavier colours are drawn last.
+
+The backend reports a zone only when a stretch alone is at least moderate
+(`congestionSeverity`; lighter neighbouring sections are joined and kept only if together they
+reach it), so a delay made of many small slowdowns has no zone; the minor stretches and the
+unmarked level are what let the overview show where such a delay lies. The device never
+grades either. The driving map keeps the rule above: only the scan ahead is coloured, from
+zones alone, and a minor stretch inside the scan is still drawn green there.
+
 **The vehicle.** The app's `Vehicle` art on a white disc, at the place on the route the
 tracker gave it (section 4.1). The device's live location is never drawn; a trip that starts
 at the current location shows that start as an ordinary pin labeled "Start", where the trip
@@ -664,6 +739,9 @@ East`, heavy, miles 18.2 to 21.0, delay 18 minutes. Range 25 unless stated.
 At progress 3, range 25, the markers are 5.4 and 15.2 miles ahead. At progress 0 they are 8.4
 and 18.2.
 
+Minor stretches never change this table: a route with only minor stretches reads the clear
+rows, and minor stretches light no lamp (`RadarReadingTests`, `DrivingMapTests`).
+
 ### 7.1 Simulated drive (development only)
 
 The simulation feeds the same engine as a real drive: it only supplies a route, zones and a
@@ -706,9 +784,9 @@ What is connected, what ran on 2026-12-04, and what did not.
 
 **Connected**
 
-- SwiftUI app: the radar engine in `Packages/WaitItOutUX/Sources/WaitItOutUX/Radar/`, the driving map on the Map tab (Start Directions, section 4.8) with the turn banner, the highlighted route, the compact light and the arrival bar, the scan sheet with the scope opened from it, live mode from the route provider and location source the host supplies, the simulated drive in the Demo data mode (its controls in development builds), voice alerts, the display kept awake while a trip is under way, and the route ask (`POST /route`) with the `congestion` and `guidance` fields.
+- SwiftUI app: the radar engine in `Packages/WaitItOutUX/Sources/WaitItOutUX/Radar/`, the driving map on the Map tab (Start Directions, section 4.8) with the turn banner, the highlighted route, the compact light and the arrival bar, the scan sheet with the scope opened from it, live mode from the route provider and location source the host supplies, the simulated drive in the Demo data mode (its controls in development builds), voice alerts, the display kept awake while a trip is under way, and the route ask (`POST /route`) with the `congestion` and `guidance` fields. The Map's overview line and its legend read the minor-stretch extension (`minorStretches`, `unmarkedLevel`, `unmarkedDelaySeconds`) through `RouteLinePlan` and `RouteLineColoring` (section 4.8); the radar and the driving map do not.
 - React Native app: the radar page from Home, the route ask in `src/api/route.ts` and `src/hooks/useRadarRoute.ts`, the simulated drive in development builds, and the advice request paused while the radar is open (`useVerdict` `paused`). These files are on the `rn-lighting` branch; `src/` on `swift-backend-integration` has no radar files at all. Neither has a driving map, a turn banner or anything that reads `guidance` (a search of both for `guidance`, `maneuver` and the driving map's names finds nothing).
-- Team backend: `POST /route` returns `congestion` from TomTom (`backend/prediction/congestion.ts`, `providers/routing/tomtom.ts`), with a 6-hour route cache and a 5-minute live traffic cache, and `guidance` (`backend/prediction/guidance.ts`) from TomTom's coded instructions on the route for right now and from OSRM's steps; the fixture server sets it with `POST /fixture/guidance`.
+- Team backend: `POST /route` returns `congestion` from TomTom (`backend/prediction/congestion.ts`, `providers/routing/tomtom.ts`), with `minorStretches`, `unmarkedDelaySeconds` and `unmarkedLevel` since 2026-12-04, with a 6-hour route cache and a 5-minute live traffic cache, and `guidance` (`backend/prediction/guidance.ts`) from TomTom's coded instructions on the route for right now and from OSRM's steps; the fixture server sets it with `POST /fixture/guidance`.
 - Blender: `scripts/blender/build_radar_assets.py` writes the assets in `design/radar/`, `RadarLightHousingCompact` included; no text is baked in.
 
 **Ran on 2026-12-04**
@@ -716,6 +794,7 @@ What is connected, what ran on 2026-12-04, and what did not.
 - iOS unit tests (`WaitItOutUXTests`, iPhone 17e simulator): 1323 executed, 1 skipped (the existing keychain test), 0 failures.
 - iOS UI tests `TrafficRadarUITests` (3) and `LiveModeUITests` (3): 6 executed, 0 failures.
 - `scripts/check_project_structure.py`: 0 errors, 0 warnings.
+- The overview line with the minor-stretch extension (`RouteLineColoringTests`, `RadarWireTests`, `RadarReadingTests`, `DrivingMapTests`) was checked on 2026-12-04 on an iPhone 17e simulator: the package tests ran 1449 tests, 1 skipped (the existing keychain test), 0 failures.
 - React Native: `npm test` 68 suites and 1441 tests passed; `npm run typecheck`, `npm run lint` and `npx prettier --check` clean on the changed files.
 - Backend Node test runner (`backend`): 813 passed, 0 failed.
 - The simulator demonstrated the live unknown state, the denied-location state, and the development simulated drive (US-50 at 8.4 miles, the vehicle moving, the I-80 marker at its distance).
@@ -738,6 +817,7 @@ What is connected, what ran on 2026-12-04, and what did not.
 **Not run, or not verified**
 
 - No live TomTom key was used; the traffic values were not checked against TomTom.
+- Nobody has checked whether TomTom sends minor (magnitude 1) or delayed lighter TRAFFIC sections on the user's route, or how much of the trip's delay they carry. If it sends none, or they carry under about 269 s of a 2004/1446 s trip, the overview line stays all yellow (the legend's "not tied to any one stretch" cases) and only the legend is more precise. Run `cd backend && npm run check-trip -- --sections` with a key before calling the all-yellow line fixed.
 - The team backend was not running in the simulator, so live mode reports the backend as unreachable there.
 - No physical device was used. The React Native app was never run on a device, and the React Native radar was not run in a simulator in this round.
 - Audible speech (voice alerts) was never heard.

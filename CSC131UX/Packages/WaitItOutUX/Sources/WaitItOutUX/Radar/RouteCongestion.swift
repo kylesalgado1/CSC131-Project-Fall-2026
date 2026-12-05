@@ -48,6 +48,21 @@ public struct RouteCongestion: Equatable, Sendable {
     public let checkedAt: Date
     /// Where the congestion came from.
     public let origin: Origin
+    /// The stretches the backend found slower than free flow but lighter than a zone, ordered by
+    /// where they start, or `nil` when the answer has none to give: an older server, or a
+    /// reply this app could not read. An empty list is a statement, "asked, and nothing minor
+    /// was found". Never a zone: no lamp, radar line or voice alert uses them.
+    ///
+    /// The three members of this extension are read as one unit: `minorStretches`,
+    /// `unmarkedLevel` and `unmarkedDelayMinutes` are all `nil` whenever the list is.
+    public let minorStretches: [MinorStretch]?
+    /// The level the backend gives the delay that no zone or minor stretch carries, graded as
+    /// if it were a whole trip's delay, or `nil` when it sent none. Never worse than the trip's
+    /// own level when it came with the same traffic reading. The app never grades it itself.
+    public let unmarkedLevel: TrafficLevel?
+    /// The minutes of the trip's delay that no zone or minor stretch carries, never below zero,
+    /// or `nil` when the backend sent none.
+    public let unmarkedDelayMinutes: Double?
 
     /// How long after the device receives congestion it is shown: the same 10 minutes as a
     /// traffic reading. Afterwards the radar reads "Traffic data is out of date".
@@ -59,7 +74,22 @@ public struct RouteCongestion: Equatable, Sendable {
     /// Normalises what was reported: a zone or road whose ends are not finite, or that is empty
     /// or reversed, is dropped, and the rest are ordered by start. Zones that start at the same
     /// mile keep the order they came in.
-    public init(zones: [CongestionZone], roads: [RoadStretch] = [], checkedAt: Date, origin: Origin) {
+    ///
+    /// The minor stretches and the unmarked delay are kept together or not at all. They are all
+    /// `nil` when `minorStretches` is `nil`, when any minor stretch cannot be drawn (its ends
+    /// are not finite, or it is empty or reversed), or when `unmarkedDelayMinutes` is not a
+    /// finite number of at least zero. A minor stretch is never dropped on its own, because its
+    /// delay would then be missing from both the stretches and the unmarked delay. The zones
+    /// and roads are never affected by them.
+    public init(
+        zones: [CongestionZone],
+        roads: [RoadStretch] = [],
+        checkedAt: Date,
+        origin: Origin,
+        minorStretches: [MinorStretch]? = nil,
+        unmarkedLevel: TrafficLevel? = nil,
+        unmarkedDelayMinutes: Double? = nil
+    ) {
         self.zones = zones
             .filter(\.isUsable)
             .enumerated()
@@ -72,6 +102,19 @@ public struct RouteCongestion: Equatable, Sendable {
             .map(\.element)
         self.checkedAt = checkedAt
         self.origin = origin
+        let delayIsReadable = unmarkedDelayMinutes.map { $0.isFinite && $0 >= 0 } ?? true
+        if let minorStretches, minorStretches.allSatisfy(\.isUsable), delayIsReadable {
+            self.minorStretches = minorStretches
+                .enumerated()
+                .sorted { ($0.element.startMiles, $0.offset) < ($1.element.startMiles, $1.offset) }
+                .map(\.element)
+            self.unmarkedLevel = unmarkedLevel
+            self.unmarkedDelayMinutes = unmarkedDelayMinutes
+        } else {
+            self.minorStretches = nil
+            self.unmarkedLevel = nil
+            self.unmarkedDelayMinutes = nil
+        }
     }
 
     /// True once an answer the device received at `receivedAt`, whose traffic the service

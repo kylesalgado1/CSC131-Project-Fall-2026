@@ -114,6 +114,10 @@ public struct BackendRouteProvider: RouteProviding {
     /// zero is no delay, a blank road name is no name, an unknown direction is no direction,
     /// an unknown kind is `.other`, and a zone without an id is named after its offsets. A
     /// road that cannot be read is left out, and missing `roads` is no road names.
+    ///
+    /// The minor-stretch extension (`minorStretches`, `unmarkedDelaySeconds`, `unmarkedLevel`)
+    /// is read by `minorExtension` after the zones, and never changes them: an extension that
+    /// cannot be read leaves only its own three members `nil`.
     static func congestion(from wire: WireCongestion?, geometry: RouteGeometry) -> RouteCongestion? {
         guard let wire, !geometry.isFallback,
               let text = wire.checkedAt, let checkedAt = BackendDate.parse(text),
@@ -147,12 +151,85 @@ public struct BackendRouteProvider: RouteProviding {
             }
             return RoadStretch(startMiles: stretch.startMiles, endMiles: stretch.endMiles, name: name)
         }
+        let minor = minorExtension(from: wire, lengthMeters: length, on: route)
         return RouteCongestion(
             zones: zones.sorted { ($0.startMiles, $0.endMiles) < ($1.startMiles, $1.endMiles) },
             roads: roads.sorted { ($0.startMiles, $0.endMiles) < ($1.startMiles, $1.endMiles) },
             checkedAt: checkedAt,
-            origin: origin
+            origin: origin,
+            minorStretches: minor?.stretches,
+            unmarkedLevel: minor?.unmarkedLevel,
+            unmarkedDelayMinutes: minor?.unmarkedDelayMinutes
         )
+    }
+
+    /// The minor-stretch extension of one congestion answer, read as one unit.
+    struct MinorExtension: Equatable {
+        /// The minor stretches, ordered by where they start; empty when the backend found none.
+        let stretches: [MinorStretch]
+        /// The backend's level for the delay no stretch carries, or `nil` when it sent none.
+        let unmarkedLevel: TrafficLevel?
+        /// That delay in minutes, or `nil` when the backend sent none.
+        let unmarkedDelayMinutes: Double?
+    }
+
+    /// Reads the minor-stretch extension. `nil`, which the Map reads as an older server, when
+    /// `minorStretches` is missing or is not a list, or when anything in the extension is
+    /// present but cannot be read: a minor stretch that is not an object, whose offsets are not
+    /// finite numbers, or whose stretch is empty or reversed once it is kept inside the route;
+    /// an `unmarkedLevel` that is not exactly "light", "moderate" or "heavy"; or an
+    /// `unmarkedDelaySeconds` that is not a finite number of at least zero. A minor stretch is
+    /// never dropped on its own, because its delay would then be told nowhere.
+    ///
+    /// A `null` or missing `unmarkedLevel` or `unmarkedDelaySeconds` is no value, and the
+    /// stretches are still read. The other members of a stretch are read as a zone's are: a
+    /// delay that is not a finite number above zero is no delay, a blank road name is no name,
+    /// an unknown direction is no direction, an unknown kind is `.other`, and a stretch without
+    /// an id is named after its offsets. Any `severity` it carries is ignored.
+    static func minorExtension(from wire: WireCongestion, lengthMeters: Double, on route: RadarRoute) -> MinorExtension? {
+        guard let wireStretches = wire.minorStretches, !wire.unmarkedIsMalformed else { return nil }
+        var level: TrafficLevel?
+        if let spelling = wire.unmarkedLevel {
+            guard let exact = unmarkedLevel(for: spelling) else { return nil }
+            level = exact
+        }
+        var delayMinutes: Double?
+        if let seconds = wire.unmarkedDelaySeconds {
+            guard seconds.isFinite, seconds >= 0 else { return nil }
+            delayMinutes = seconds / 60
+        }
+        var stretches: [MinorStretch] = []
+        stretches.reserveCapacity(wireStretches.count)
+        for item in wireStretches {
+            guard let stretch = stretch(from: item.startMeters, to: item.endMeters, lengthMeters: lengthMeters, on: route) else {
+                return nil
+            }
+            stretches.append(MinorStretch(
+                id: displayName(item.id) ?? "minor-\(wholeNumber(stretch.startMeters))-\(wholeNumber(stretch.endMeters))",
+                startMiles: stretch.startMiles,
+                endMiles: stretch.endMiles,
+                delayMinutes: item.delaySeconds.flatMap { $0.isFinite && $0 > 0 ? $0 / 60 : nil },
+                roadName: displayName(item.roadName),
+                direction: compassDirection(for: item.direction),
+                kind: congestionKind(for: item.kind)
+            ))
+        }
+        return MinorExtension(
+            stretches: stretches.sorted { ($0.startMiles, $0.endMiles) < ($1.startMiles, $1.endMiles) },
+            unmarkedLevel: level,
+            unmarkedDelayMinutes: delayMinutes
+        )
+    }
+
+    /// The wire's level for the unmarked delay, by its exact spelling. Unlike the trip's own
+    /// level (`trafficLevel(for:)`), no other casing is accepted: anything else is unreadable.
+    static func unmarkedLevel(for spelling: String) -> TrafficLevel? {
+        switch spelling {
+        case "light": return .light
+        case "moderate": return .moderate
+        case "heavy": return .heavy
+        default: return nil
+        }
     }
 
     // MARK: Guidance (Traffic Radar contract, section 2.1)

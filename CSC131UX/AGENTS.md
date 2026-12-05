@@ -149,6 +149,21 @@ in `docs/BACKEND_INTEGRATION.md`.
   `editor.departure`, and `map.nextTripDeparture`. `DepartureUITests` repeats them.
 
 ## Map, places, and scenario rules (from step 0006)
+- The overview route line is coloured by traffic only through `RouteLineColoring` (pure), and
+  the line, the legend (`MapRouteText.lineLegend`) and the spoken summary all read one
+  `RouteLinePlan`. It never looks better than the traffic row: its worst colour is never better
+  than the row's level (`TrafficStatus.make(...).level`). On a light trip, or without a usable
+  minor-stretch extension, the base is the row's level and current zones from
+  `routeCongestion` can only make a stretch worse, exactly as before the extension. On a
+  moderate or heavy trip whose congestion carries `minorStretches` and an `unmarkedLevel` no
+  worse than the row's, checked at the same moment as the reading, the base is
+  `unmarkedLevel`, zones and minor stretches are marks drawn at `worse(own, base)`, and the
+  floor raises the marks to the row's colour when nothing else reaches it. A neutral row (no
+  reading, fallback, out of date, demo) keeps the usual blue; a level without current
+  congestion colours the whole line. `routeCongestion` is set only with the route on screen
+  and cleared with it; a traffic re-ask whose geometry differs sets it to `nil`. The app picks
+  no threshold of its own and never grades a level or severity: `unmarkedLevel` comes from the
+  backend. Polylines are keyed on their points.
 - Home and campus are `CommutePlace` values (valid by construction) in `UserPreferences.places`.
   Parse typed text only through `PlaceInput` (strict decimal degrees) and change places only
   through the model's `applyPlaceInput(_:for:)`, `setPlace(_:for:)`, and `resetPlacesToSample()`,
@@ -752,7 +767,9 @@ in `docs/BACKEND_INTEGRATION.md`.
   is in range. Never compute a severity on the device, and never show unknown as clear: a
   missing, unreadable, fallback or out-of-date answer lights no lamp and says why in words.
   An unreadable zone makes the whole answer "not reported"; never drop one zone and draw the
-  rest.
+  rest. Minor stretches (`RouteCongestion.minorStretches`) are for the overview line only:
+  they never light a lamp, never change `RadarReading`, the driving map, the scene or the
+  announcer, and an unreadable one drops only the minor-stretch extension, never the zones.
 - The engine in `Radar/` is pure (`RadarRoute`, `VehicleTracker`, `RadarTraffic`,
   `RadarReading`, `RadarScene`, `RadarRange`, `RadarAnnouncer`, `RadarText`,
   `RadarPresentation`, and for the driving map `RouteGuidance`, `DrivingHighlights`,

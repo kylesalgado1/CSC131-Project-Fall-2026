@@ -94,6 +94,8 @@ public enum AccessibilityID {
     public static let mapNextTripSignal = "map.nextTripSignal"
     /// The route section's lit traffic level, a combined element.
     public static let mapTraffic = "map.traffic"
+    /// What the route line's traffic colours mean, under the traffic row.
+    public static let mapTrafficLegend = "map.trafficLegend"
     public static let settingsTestCommuteField = "settings.testCommuteField"
     public static let settingsTestCommuteStepper = "settings.testCommuteStepper"
     public static let settingsTestCommuteIssue = "settings.testCommuteIssue"

@@ -43,7 +43,7 @@ code before the HTTP status. Bodies, coordinates, and credentials are never logg
 | Request | When | Sent | Used for |
 | --- | --- | --- | --- |
 | `POST /verdict` | A saved trip or the editor's preview needs a leave-home time and its ideal arrival is within the server's planning horizon (11.5 hours unless the server says otherwise) | Home coordinates, destination coordinates, the ideal arrival (`arriveBy`) | The recommendation: when to leave, the predicted arrival, the reason, confidence, notes, lateness, and the traffic source. The optional `traffic` level in this answer is not read; the Map's traffic light uses the one on `/route` |
-| `POST /route` | The Map needs the line from home to campus; and, on the Map's minute tick, once the last answer is 10 minutes old (`TrafficReading.lifetime`, on the device clock), for a fresh traffic level. That re-ask waits for the usual backoff after a passing failure and is not made at all after any other failure until something else asks for the route | The two coordinates | The driving route's points, distance, and source, and the optional `traffic` level (`light`, `moderate`, or `heavy`, with live and free-flow minutes, the check time, and `tomtom` or `fixture`; absent, `null`, or unreadable means no level, and never costs the route). The traffic re-ask takes only the new level: the route already on screen is kept even when the answer's path differs or is a fallback. The optional `congestion` and `guidance` are read only by the traffic radar and its driving map (below) |
+| `POST /route` | The Map needs the line from home to campus; and, on the Map's minute tick, once the last answer is 10 minutes old (`TrafficReading.lifetime`, on the device clock), for a fresh traffic level. That re-ask waits for the usual backoff after a passing failure and is not made at all after any other failure until something else asks for the route | The two coordinates | The driving route's points, distance, and source, and the optional `traffic` level (`light`, `moderate`, or `heavy`, with live and free-flow minutes, the check time, and `tomtom` or `fixture`; absent, `null`, or unreadable means no level, and never costs the route). The traffic re-ask takes only the new level: the route already on screen is kept even when the answer's path differs or is a fallback. The optional `congestion` is read by the traffic radar, its driving map and the overview line's traffic colours, and `guidance` only by the driving map (below) |
 | `GET /places` | The From or To field at the top of the Map is being typed into (Live mode only): 350 ms after typing pauses, with at least 3 characters, or at once on Search; Try Again after a failure | `q`, the trimmed text (cut between whole characters to at most 100 Unicode scalars, which is how the backend counts, with every reserved character percent-encoded), and `lat` and `lng` of the trip's other end, both or neither, to rank nearby places first | Up to 8 places, each with an id, a name, an address, and a coordinate; an entry without a name or a usable coordinate is dropped. Picking one stores only its name and coordinate as home (From) or campus (To). A 503 `search_unavailable` (search not set up) or a 404 without `not_found` means the server has no place search and offers no Try Again, and so does a 400 (the server refused the text itself, which asking again would not change); a 502 `search_unavailable` (the search service behind the backend failed) is transient |
 | `POST /devices` | The first time trips are synchronized with a server | `platform: ios` | An anonymous installation id and its credential |
 | `PUT /devices/me/push` | The push token or the notification permission changed | The push token (or none), the push environment, whether notifications are allowed | Whether the server can reach this device |
@@ -57,7 +57,15 @@ code before the HTTP status. Bodies, coordinates, and credentials are never logg
 is under way, from Start to End (its contract is [`TRAFFIC_RADAR.md`](TRAFFIC_RADAR.md)). It
 reads two more members of the same answer. `congestion`: the congested stretches of the route
 with their severity, delay, road name and direction, and when the traffic service was read.
-`null` or missing means unknown; an empty list of zones means confirmed clear. `guidance`: the
+`null` or missing means unknown; an empty list of zones means confirmed clear. Since
+2026-12-04 `congestion` may also carry `minorStretches` (stretches slower than free flow but
+lighter than a zone, with no severity), `unmarkedDelaySeconds` (the trip's delay no zone or
+minor stretch carries) and `unmarkedLevel` (the level the backend gives that delay alone).
+Only the Map's overview line and its legend read them (`RouteLineColoring`); the radar, its
+lamp, the driving map and the voice alerts use zones alone. They are read as one unit: one
+unreadable minor stretch, an `unmarkedLevel` outside the three exact spellings or a negative
+`unmarkedDelaySeconds` drops all three and leaves the zones as they were. An older server
+omits them and the line is drawn as before. `guidance`: the
 turn-by-turn directions of the router that drew the path, `{ source, lengthMeters, steps }`,
 each step `{ atMeters, maneuver, road }` with one of 16 maneuver spellings (`turn_right`,
 `ramp_left`, `arrive` and so on; the full list is in section 2.1 of the contract). `null` or
@@ -68,7 +76,11 @@ still has its own router's directions. A step that cannot be read (not an object
 other than `tomtom`, `osrm` or `fixture`, or an unusable `lengthMeters` makes the whole
 `guidance` unusable; one step is never dropped on its own, and unusable guidance never costs
 the route. The driving map's arrival time scales the answer's own `traffic` drive time by the
-share of the route left, only while that reading is less than 10 minutes old.
+share of the route left, only while that reading is less than 10 minutes old. On the fixture
+server `POST /fixture/congestion` takes an optional `minorStretches` list next to its zones
+(`startFraction` and `endFraction` from 0 to 1, an optional `delayMinutes` and `roadName`); a
+POST replaces both lists, and the fixture's minor stretches go through the backend's own
+rules, so one of 4 minutes or more is sent as a moderate zone.
 
 The radar makes no request of its own kind. Starting a trip asks for the route only when the
 last request is 5 minutes old, and during the trip it asks every 5 minutes; after a passing

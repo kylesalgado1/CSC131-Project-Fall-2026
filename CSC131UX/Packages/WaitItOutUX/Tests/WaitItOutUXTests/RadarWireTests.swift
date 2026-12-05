@@ -44,7 +44,8 @@ final class RadarWireTests: XCTestCase {
         source: String = #""tomtom""#,
         length: String = "20000",
         zones: String? = "[]",
-        roads: String? = "[]"
+        roads: String? = "[]",
+        extension members: String? = nil
     ) -> String {
         var text = #"{"checkedAt":"# + (checkedAt ?? "\"" + TestBackend.iso(checked) + "\"") + #","source":"# + source + #","lengthMeters":"# + length
         if let zones {
@@ -53,12 +54,41 @@ final class RadarWireTests: XCTestCase {
         if let roads {
             text += #","roads":"# + roads
         }
+        if let members {
+            text += "," + members
+        }
         return text + "}"
+    }
+
+    /// One minor stretch: a zone's members without `severity`. By default mile 1 to mile 2.
+    private func minor(
+        id: String? = #""m-1""#,
+        start: String = "1600",
+        end: String = "3200",
+        delay: String = "90",
+        road: String = #""J Street""#,
+        direction: String = #""north""#,
+        kind: String = #""jam""#
+    ) -> String {
+        let idMember = id.map { #""id":"# + $0 + "," } ?? ""
+        return "{" + idMember + #""startMeters":"# + start + #","endMeters":"# + end + #","delaySeconds":"# + delay
+            + #","roadName":"# + road + #","direction":"# + direction + #","kind":"# + kind + "}"
+    }
+
+    /// The three extension members as one fragment of the `congestion` object.
+    private func members(minorStretches: String = "[]", delay: String = "289", level: String = #""light""#) -> String {
+        #""minorStretches":"# + minorStretches + #","unmarkedDelaySeconds":"# + delay + #","unmarkedLevel":"# + level
     }
 
     private func answer(_ body: String) async throws -> RouteAnswer {
         let provider = BackendRouteProvider(client: TestBackend.client(transport: ScriptedHTTPTransport(.http(status: 200, body: body)), clock: clock))
         return try await provider.routeAnswer(from: home, to: campus)
+    }
+
+    /// The congestion of an answer, which must be reported.
+    private func reported(_ body: String) async throws -> RouteCongestion {
+        let result = try await answer(body)
+        return try XCTUnwrap(result.congestion, "The congestion is reported")
     }
 
     private func zones(_ list: String) async throws -> [CongestionZone] {
@@ -379,5 +409,123 @@ final class RadarWireTests: XCTestCase {
         XCTAssertEqual(reported.zones.map(\.id), ["sooner", "later"])
         XCTAssertEqual(reported.roads.map(\.name), ["J Street", "I-80 East"], "A blank or reversed road is dropped")
         XCTAssertEqual(reported.roads.first?.endMiles ?? -1, 6.25, accuracy: 1e-9)
+    }
+
+    // MARK: The minor-stretch extension
+
+    func testTheMinorStretchExtensionIsMapped() async throws {
+        let list = "[" + minor(id: #""m-2""#, start: "16000", end: "17600", delay: "null", road: "null", direction: "null", kind: #""road_work""#) + "," + minor() + "]"
+        let result = try await answer(body(congestion: congestion(zones: "[" + zone() + "]", extension: members(minorStretches: list))))
+        let reported = try XCTUnwrap(result.congestion)
+        XCTAssertEqual(reported.zones.map(\.id), ["tt-1"])
+        let stretches = try XCTUnwrap(reported.minorStretches)
+        XCTAssertEqual(stretches.map(\.id), ["m-1", "m-2"], "Ordered by where they start")
+        XCTAssertEqual(stretches[0].startMiles, 1, accuracy: 1e-9)
+        XCTAssertEqual(stretches[0].endMiles, 2, accuracy: 1e-9)
+        XCTAssertEqual(stretches[0].delayMinutes, 1.5)
+        XCTAssertEqual(stretches[0].roadName, "J Street")
+        XCTAssertEqual(stretches[0].direction, .north)
+        XCTAssertEqual(stretches[0].kind, .jam)
+        XCTAssertEqual(stretches[1].startMiles, 10, accuracy: 1e-9)
+        XCTAssertEqual(stretches[1].endMiles, 11, accuracy: 1e-9)
+        XCTAssertNil(stretches[1].delayMinutes, "Graded minor with no delay")
+        XCTAssertNil(stretches[1].roadName)
+        XCTAssertNil(stretches[1].direction)
+        XCTAssertEqual(stretches[1].kind, .roadWork)
+        XCTAssertEqual(reported.unmarkedLevel, .light)
+        XCTAssertEqual(try XCTUnwrap(reported.unmarkedDelayMinutes), 289.0 / 60, accuracy: 1e-9)
+
+        let zero = try await answer(body(congestion: congestion(extension: members(delay: "0", level: #""moderate""#))))
+        XCTAssertEqual(zero.congestion?.unmarkedDelayMinutes, 0, "No delay left over is a value")
+        XCTAssertEqual(zero.congestion?.unmarkedLevel, .moderate)
+    }
+
+    func testAnOlderServerHasNoExtensionWhichIsNotAnEmptyOne() async throws {
+        let older = try await reported(body(congestion: congestion(zones: "[" + zone() + "]")))
+        XCTAssertEqual(older.zones.map(\.id), ["tt-1"])
+        XCTAssertNil(older.minorStretches, "Missing, not empty")
+        XCTAssertNil(older.unmarkedLevel)
+        XCTAssertNil(older.unmarkedDelayMinutes)
+
+        let nothing = try await reported(body(congestion: congestion(extension: members(delay: "null", level: "null"))))
+        XCTAssertEqual(nothing.minorStretches, [], "Asked and nothing minor found")
+        XCTAssertNil(nothing.unmarkedLevel, "A null level is no level, not an unreadable extension")
+        XCTAssertNil(nothing.unmarkedDelayMinutes)
+
+        let listOnly = try await reported(body(congestion: congestion(extension: #""minorStretches":["# + minor() + "]")))
+        XCTAssertEqual(listOnly.minorStretches?.map(\.id), ["m-1"], "Missing level and delay leave the stretches")
+        XCTAssertNil(listOnly.unmarkedLevel)
+
+        let levelOnly = try await reported(body(congestion: congestion(extension: #""unmarkedDelaySeconds":289,"unmarkedLevel":"light""#)))
+        XCTAssertNil(levelOnly.minorStretches)
+        XCTAssertNil(levelOnly.unmarkedLevel, "Without the list the extension is not read")
+    }
+
+    func testAnUnreadableExtensionLeavesOnlyTheZones() async throws {
+        let good = minor()
+        let cases: [(String, String)] = [
+            ("a null stretch", members(minorStretches: "[" + good + ",null]")),
+            ("a stretch that is no object", members(minorStretches: "[" + good + #","x"]"#)),
+            ("an offset that is no number", members(minorStretches: "[" + good + "," + minor(start: #""a""#) + "]")),
+            ("a missing offset", members(minorStretches: #"[{"endMeters":3200}]"#)),
+            ("a reversed stretch", members(minorStretches: "[" + minor(start: "3200", end: "1600") + "]")),
+            ("an empty stretch", members(minorStretches: "[" + minor(start: "1600", end: "1600") + "]")),
+            ("a stretch wholly past the route", members(minorStretches: "[" + minor(start: "30000", end: "40000") + "]")),
+            ("a list that is no list", members(minorStretches: #""x""#)),
+            ("a list that is an object", members(minorStretches: "{}")),
+            ("a level in capitals", members(minorStretches: "[" + good + "]", level: #""Light""#)),
+            ("a level that is not a level", members(minorStretches: "[" + good + "]", level: #""slow""#)),
+            ("a blank level", members(minorStretches: "[" + good + "]", level: #""""#)),
+            ("a level that is no text", members(minorStretches: "[" + good + "]", level: "3")),
+            ("a negative delay", members(minorStretches: "[" + good + "]", delay: "-1")),
+            ("a delay that is text", members(minorStretches: "[" + good + "]", delay: #""289""#)),
+            ("a delay that is no number", members(minorStretches: "[" + good + "]", delay: "true")),
+            ("a delay too large to be a number", members(minorStretches: "[" + good + "]", delay: "1e999")),
+        ]
+        for (name, fragment) in cases {
+            let result = try await answer(body(congestion: congestion(zones: "[" + zone() + "]", extension: fragment)))
+            let reported = try XCTUnwrap(result.congestion, "\(name): the congestion is still reported")
+            XCTAssertEqual(reported.zones.map(\.id), ["tt-1"], "\(name): the zones are untouched")
+            XCTAssertEqual(reported.zones.first?.severity, .moderate, name)
+            XCTAssertNil(reported.minorStretches, name)
+            XCTAssertNil(reported.unmarkedLevel, name)
+            XCTAssertNil(reported.unmarkedDelayMinutes, name)
+        }
+    }
+
+    func testAMinorStretchIsReadLeniently() async throws {
+        let list = "[" + minor(id: nil, start: "-500", end: "3200.4", delay: "-30", road: #""  ""#, direction: #""up""#, kind: #""closure""#)
+            + "," + #"{"id":"s","startMeters":4800,"endMeters":6400,"severity":"heavy","delaySeconds":120}"# + "]"
+        let lenient = try await reported(body(congestion: congestion(extension: members(minorStretches: list))))
+        let stretches = try XCTUnwrap(lenient.minorStretches)
+        XCTAssertEqual(stretches.map(\.id), ["minor-0-3200", "s"], "Named after the offsets kept inside the route")
+        XCTAssertEqual(stretches[0].startMiles, 0)
+        XCTAssertNil(stretches[0].delayMinutes)
+        XCTAssertNil(stretches[0].roadName)
+        XCTAssertNil(stretches[0].direction)
+        XCTAssertEqual(stretches[1].delayMinutes, 2, "A severity on a minor stretch is ignored")
+        XCTAssertEqual(lenient.zones, [], "It never becomes a zone")
+    }
+
+    func testABadZoneSeverityStillCostsTheWholeCongestion() async throws {
+        let list = "[" + zone(severity: #""light""#) + "]"
+        let result = try await answer(body(congestion: congestion(zones: list, extension: members(minorStretches: "[" + minor() + "]"))))
+        XCTAssertNil(result.congestion, "A good extension never rescues an unreadable zone")
+    }
+
+    /// A new server's answer read with and without the three new members: the same zones and
+    /// roads, so the extension can never change what the radar shows.
+    func testANewServersZonesAreTheZonesAnOlderBuildReads() async throws {
+        let zones = "[" + zone(id: #""a""#, start: "1600", end: "4800") + "," + zone(id: #""b""#, start: "8000", end: "9600", severity: #""heavy""#, delay: "null") + "]"
+        let roads = #"[{"startMeters":0,"endMeters":10000,"name":"J Street"},{"startMeters":10000,"endMeters":20000,"name":"US-50 East"}]"#
+        let extended = members(minorStretches: "[" + minor(start: "5000", end: "6000") + "," + minor(id: #""m-2""#, start: "12000", end: "13000", delay: "null") + "]", delay: "300", level: #""moderate""#)
+        let newer = try await reported(body(congestion: congestion(zones: zones, roads: roads, extension: extended)))
+        let older = try await reported(body(congestion: congestion(zones: zones, roads: roads)))
+        XCTAssertEqual(newer.zones, older.zones)
+        XCTAssertEqual(newer.roads, older.roads)
+        XCTAssertEqual(newer.checkedAt, older.checkedAt)
+        XCTAssertEqual(newer.origin, older.origin)
+        XCTAssertEqual(newer.minorStretches?.count, 2)
+        XCTAssertEqual(RadarTraffic.resolve(reasons: [], congestion: newer).congestion?.zones, older.zones)
     }
 }

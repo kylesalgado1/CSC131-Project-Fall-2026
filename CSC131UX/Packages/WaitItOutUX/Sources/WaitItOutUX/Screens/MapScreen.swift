@@ -275,6 +275,10 @@ public struct MapScreen: View {
         // dashed straight line keeps its schematic label: a straight line is never a route.
         let route = model.routeState.geometry
         let driving = driving
+        // The route coloured by the traffic that came with it, or nothing while that is not
+        // known, when the line keeps its usual colour. Follows the minute tick, so a report that
+        // goes out of date stops colouring the line.
+        let stretches = model.routeLineStretches(at: now ?? model.currentDate())
         return Map(position: $cameraPosition, interactionModes: .all) {
             if let driving {
                 drivingContent(driving, home: home, campus: campus, mapRoute: route)
@@ -290,9 +294,23 @@ public struct MapScreen: View {
                     // Keyed on the path: MapKit can keep drawing an earlier polyline when only
                     // its coordinates change, which left the old route on screen after the
                     // start moved. A new path is a new line.
-                    ForEach([route.points], id: \.self) { points in
-                        MapPolyline(coordinates: points.map(\.locationCoordinate))
-                            .stroke(Color.accentColor, lineWidth: 4)
+                    if stretches.isEmpty {
+                        ForEach([route.points], id: \.self) { points in
+                            MapPolyline(coordinates: points.map(\.locationCoordinate))
+                                .stroke(Color.accentColor, lineWidth: 4)
+                        }
+                    } else {
+                        // A dark casing under the traffic colours keeps yellow readable on the
+                        // light map tiles; the stretches never overlap except where zones touch,
+                        // and the heavier is drawn last.
+                        ForEach([route.points], id: \.self) { points in
+                            MapPolyline(coordinates: points.map(\.locationCoordinate))
+                                .stroke(Color.black.opacity(0.45), style: StrokeStyle(lineWidth: Self.trafficLineWidth + 2.5, lineCap: .round, lineJoin: .round))
+                        }
+                        ForEach(stretches) { stretch in
+                            MapPolyline(coordinates: stretch.coordinates.map(\.locationCoordinate))
+                                .stroke(stretch.tone.tint.color, style: StrokeStyle(lineWidth: Self.trafficLineWidth, lineCap: .round, lineJoin: .round))
+                        }
                     }
                     Annotation(MapRouteText.annotation(for: route), coordinate: (route.middlePoint ?? home.coordinate.midpoint(to: campus.coordinate)).locationCoordinate, anchor: .center) {
                         // The supplied vehicle art faces north; it is turned to the road's
@@ -348,7 +366,7 @@ public struct MapScreen: View {
             }
         }
         .accessibilityIdentifier(AccessibilityID.mapView)
-        .accessibilityLabel(driving.map(drivingMapDescription) ?? (model.isStartPending ? MapRouteText.pendingStartMapDescription(destination: campus.name) : nil) ?? "Map with \(PlaceRole.home.title.lowercased()) \(home.name) and \(PlaceRole.campus.title.lowercased()) \(campus.name), \(MapRouteText.mapLineDescription(for: model.routeState))")
+        .accessibilityLabel(driving.map(drivingMapDescription) ?? (model.isStartPending ? MapRouteText.pendingStartMapDescription(destination: campus.name) : nil) ?? "Map with \(PlaceRole.home.title.lowercased()) \(home.name) and \(PlaceRole.campus.title.lowercased()) \(campus.name), \(MapRouteText.mapLineDescription(for: model.routeState, coloring: model.routeLineSpokenSummary(at: now ?? model.currentDate())))")
         // After the map's own label, so the light and Re-center stay elements of their own
         // for VoiceOver rather than being read as part of the map.
         .overlay(alignment: .topTrailing) {
@@ -439,6 +457,10 @@ public struct MapScreen: View {
             }
         }
     }
+
+    /// The overview route's line width while it is coloured by traffic, a little wider than
+    /// the usual line so the colours read at a glance.
+    static let trafficLineWidth: CGFloat = 5
 
     /// The route's line width while driving.
     static let drivingLineWidth: CGFloat = 7
